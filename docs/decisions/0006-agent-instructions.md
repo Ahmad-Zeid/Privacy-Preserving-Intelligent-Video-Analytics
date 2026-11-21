@@ -19,7 +19,7 @@ conventions, forbidden licenses, edits to the other team's code, hard-coded thre
 - **Tasks/status live in GitHub Issues**, not in any context file.
 - **Personal config** (`CLAUDE.local.md`, `AGENTS.local.md`, `.claude/settings.local.json`) is
   gitignored.
-- AGENTS.md files change only through PRs; root AGENTS.md changes need one approval from each team.
+- AGENTS.md files change only through PRs; root AGENTS.md changes should be seen by both teams.
 
 ## Consequences
 When an agent learns something the team needs, it goes into the PR as a line in the relevant

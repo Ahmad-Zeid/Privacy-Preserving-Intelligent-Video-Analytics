@@ -11,11 +11,12 @@ Seven people, five weeks, training on Colab/Kaggle/HPC. A `main` + `dev`
 protect until the demo, and an extra integration branch doubles merge work and drift.
 
 ## Decision
-- One repository. `main` is the only long-lived branch; it is protected (PR, 1 approval, CODEOWNERS
-  review, CI green, no force-push).
-- Short-lived branches `t1/*`, `t2/*`, `joint/*`, squash-merged within days.
-- Milestones and deployments are **git tags** (`v0-tracks`, `v1-e2e`, `freeze`, `course-final`,
-  `airbus-demo`).
+- One repository. `main` is the only long-lived branch; GitHub enforces only that changes arrive
+  through a PR and that history can't be force-pushed or deleted. Review and green CI are expected
+  but not hard requirements, so the team can skip them when it makes sense.
+- Short-lived branches with any clear name (e.g. `ahmad/head-blur`), merged within days (squash by default; merge commits allowed).
+- Milestones and deployments are **GitHub releases** (`v1-e2e`, `freeze`, `course-final`,
+  `airbus-demo`), created by the integration lead.
 - Full end-to-end run on `main` every Friday.
 
 ## Consequences

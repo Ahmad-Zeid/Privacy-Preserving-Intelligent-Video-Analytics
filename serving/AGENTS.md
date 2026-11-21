@@ -13,7 +13,7 @@ Owners: `@Ahmad-Zeid` `@wardhashish` `@nour-sakr` `@rozanwehbe`. Root rules in `
 **Rules specific to serving:**
 - `pipeline/` is the **only** place that imports both `perception` and `behavior`. It glues them by
   file paths/JSONL, and validates every intermediate file with `contracts.validate`.
-- Deploy from a git tag, not a branch. Record the tag in the deployment.
+- Deploy from a GitHub release (a tagged commit), not a branch. Record the release name in the deployment.
 - AWS: m7i-flex.large (CPU) + S3. S3 lifecycle rule deletes uploads after 7 days (privacy). Stop
   instances when idle. $20 budget alarm. AWS keys only in env vars / AWS profiles, never in code.
 - Measure throughput (frames/s, cost per video-minute) rather than assume it; it's a reported metric.

@@ -34,8 +34,8 @@ Changes break the other team's code, so:
 
 1. Open an issue with the **Contract change** template first. Say who is affected and how.
 2. PR touches `schemas.py`, the fixtures, and the tests together, and bumps `SCHEMA_VERSION`.
-3. **One approval from each team** (CODEOWNERS can only require "one of the owners", so the second
-   team's approval is enforced by the PR checklist — reviewers, don't merge without it).
+3. **Someone from each team agrees** before it merges, since a contract change can break the other
+   team's code.
 4. Add a line to `docs/decisions/` if the change is more than a typo.
 
 Prefer **adding an optional field** over renaming or removing one: optional fields don't break readers.

@@ -1,5 +1,5 @@
-# Who must review what. Later lines win. GitHub requires ONE approval from the listed owners;
-# for joint paths, the PR checklist requires one approval from EACH team (not enforceable here).
+# Who gets asked to review what (GitHub requests them automatically; review is not enforced).
+# Later lines win.
 # Team 1 — Video AI & System Integration: @Ahmad-Zeid @wardhashish @nour-sakr @rozanwehbe
 # Team 2 — Behavioral AI & Pattern Recognition: @HananZ29 @Tia-Charaf @mms161
 
@@ -17,7 +17,7 @@
 /evaluation/team2/      @HananZ29 @Tia-Charaf @mms161
 /notebooks/team2/       @HananZ29 @Tia-Charaf @mms161
 
-# Joint — needs one approval from EACH team (checked by reviewers, see PR template)
+# Joint — ask someone from each team
 /contracts/             @Ahmad-Zeid @wardhashish @nour-sakr @rozanwehbe @HananZ29 @Tia-Charaf @mms161
 /configs/               @Ahmad-Zeid @wardhashish @nour-sakr @rozanwehbe @HananZ29 @Tia-Charaf @mms161
 /AGENTS.md              @Ahmad-Zeid @wardhashish @nour-sakr @rozanwehbe @HananZ29 @Tia-Charaf @mms161
