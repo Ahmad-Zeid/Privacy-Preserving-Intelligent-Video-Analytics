@@ -10,8 +10,12 @@ follow are in [AGENTS.md](AGENTS.md); this file is the how-to.
 ## 1. Branches: three steps
 
 1. **Start a task:** create a branch off `main` with any clear name, e.g. `ahmad/head-blur`.
-2. **Finish it:** open a PR. Wait for the automatic checks to pass and one teammate to approve.
-3. **Merge** (squash). The branch is deleted automatically.
+2. **Finish it:** open a PR. Ideally wait for the automatic checks to pass and a teammate to look at it.
+3. **Merge.** The branch is deleted automatically.
+
+GitHub only enforces two things on `main`: changes come in through a PR, and history can't be
+force-pushed or deleted. Review and passing checks are team habits, not hard blocks. Skip them when it
+makes sense (a typo, an urgent fix), but by default ask for a review, especially on shared folders.
 
 That's all most people need. A few habits that help:
 
@@ -35,15 +39,19 @@ later runs a live system next to a staging one, we add a `dev` → staging branc
    templates. Experiments use the **Experiment** template (hypothesis, config, metric, compute).
 2. **Branch** from up-to-date `main`. Link the issue in the PR (`Closes #12`).
 3. **PR** using the template. Keep it small: one concern, aim for < 400 changed lines.
-4. **CI** (`make check`: ruff + pytest) must be green.
+4. **CI** (`make check`: ruff + pytest) should be green. A red check means something's broken; fix it
+   before or right after merging.
 5. **Review.** CODEOWNERS requests the right team automatically. Reviewer checks the PR checklist,
    especially: no data/weights, no forbidden licenses, contracts untouched (or properly reviewed),
    thresholds in config.
-6. **Squash-merge**, delete the branch.
+6. **Merge.** Both options are allowed:
+   - **Squash and merge** (default choice): the whole PR becomes one commit on `main`. History stays
+     one-line-per-change, the "wip" and "fix typo" commits disappear, and undoing a PR is one revert.
+   - **Create a merge commit**: keeps every commit from your branch. Use it when the individual commits
+     are meaningful and you want to keep them.
 
-**Joint folders** (`contracts/`, `configs/`, `evaluation/common|e2e/`, root files): one approval from
-**each** team. GitHub can only enforce "one of the owners", so the second approval is on the reviewer's
-honour — don't merge without it.
+**Joint folders** (`contracts/`, `configs/`, `evaluation/common|e2e/`, root files): get a look from
+someone on **each** team before merging, since changes there affect both teams.
 
 **Before requesting review**, read your whole diff yourself. Reviewers: be suspicious of new dependencies, huge diffs, copy-pasted
 boilerplate, tests that test nothing, and silently changed thresholds.

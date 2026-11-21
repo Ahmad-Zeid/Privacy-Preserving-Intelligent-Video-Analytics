@@ -5,7 +5,7 @@ Closes #
 ## Team / area
 - [ ] Team 1 (`perception/`, `serving/`)
 - [ ] Team 2 (`behavior/`)
-- [ ] Joint (`contracts/`, `configs/`, `evaluation/common|e2e/`, `AGENTS.md`, root) → **needs one approval from each team**
+- [ ] Joint (`contracts/`, `configs/`, `evaluation/common|e2e/`, `AGENTS.md`, root) → **get a look from each team**
 
 ## How I checked it
 <!-- Tests added/updated, `make check` output, W&B run link for experiments, sample output validated with `python -m contracts.validate`. -->
