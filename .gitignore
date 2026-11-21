@@ -1,0 +1,50 @@
+# --- Never in git: data, video, weights (see docs/decisions/0003) ---
+/datasets/
+/outputs/
+/runs/
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+*.engine
+*.npy
+*.npz
+*.h5
+*.zip
+*.tar
+*.tar.gz
+# Pipeline outputs: only the small samples in contracts/fixtures/ are tracked
+*.jsonl
+!contracts/fixtures/*.jsonl
+
+# --- Experiment tracking ---
+wandb/
+mlruns/
+lightning_logs/
+
+# --- Secrets and personal agent config ---
+.env
+.env.*
+!.env.example
+CLAUDE.local.md
+AGENTS.local.md
+.claude/settings.local.json
+
+# --- Python / tooling ---
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+.ipynb_checkpoints/
+.DS_Store
+.vscode/
+.idea/

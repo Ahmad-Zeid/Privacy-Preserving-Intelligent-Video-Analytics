@@ -1,0 +1,11 @@
+# Zones for one camera view. Copy to configs/zones/<camera_id>.yaml.
+# Polygons are in image pixels of that camera's original resolution, listed clockwise.
+camera_id: example_cam
+image_size: [1920, 1080]
+zones:
+  zone_a:
+    kind: restricted
+    polygon: [[1200, 600], [1900, 600], [1900, 1070], [1200, 1070]]
+  aircraft_bay:
+    kind: tool_control
+    polygon: [[100, 700], [800, 700], [800, 1070], [100, 1070]]

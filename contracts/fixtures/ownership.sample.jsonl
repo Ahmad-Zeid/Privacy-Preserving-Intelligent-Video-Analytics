@@ -1,0 +1,3 @@
+{"video_id": "staged_take_01_cam1", "t": 0.0, "objects": [{"object_track_id": 3, "owner_track_id": 7, "owner_score": 0.62, "state": "carried"}]}
+{"video_id": "staged_take_01_cam1", "t": 0.3, "objects": [{"object_track_id": 3, "owner_track_id": 7, "owner_score": 0.75, "state": "carried"}]}
+{"video_id": "staged_take_01_cam1", "t": 0.6, "objects": [{"object_track_id": 3, "owner_track_id": 7, "owner_score": 0.81, "state": "attended"}]}

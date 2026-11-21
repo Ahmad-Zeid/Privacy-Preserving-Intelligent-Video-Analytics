@@ -1,0 +1,67 @@
+[project]
+name = "faceblind-va"
+version = "0.1.0"
+description = "Face-blind video analytics PoC (Airbus x AUB Advanced ML, Fall 2026)"
+readme = "README.md"
+requires-python = ">=3.11"
+# Core deps only: everything in contracts/ and configs/ must work with just these,
+# so CI and a fresh Colab runtime stay fast. Heavy deps go in the extras below.
+dependencies = [
+    "numpy>=1.26",
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+# Team 1: detection, tracking, pose, head blur, re-ID.
+# torch/torchvision are unpinned on purpose: Colab and Kaggle ship their own CUDA builds,
+# and pinning would make pip reinstall torch on every runtime.
+perception = [
+    "torch>=2.4",
+    "torchvision>=0.19",
+    "opencv-python-headless>=4.9",
+    "supervision>=0.25",
+    "rfdetr>=1.2",
+    "rtmlib>=0.0.13",
+]
+# Team 2: action recognition and ownership models.
+behavior = [
+    "torch>=2.4",
+    "torchvision>=0.19",
+]
+# Team 1: API and end-to-end runner.
+serving = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "python-multipart>=0.0.9",
+    "boto3>=1.34",
+]
+tracking = [
+    "wandb>=0.18",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+    "pre-commit>=3.7",
+    "nbstripout>=0.7",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["contracts", "perception", "serving", "behavior", "evaluation"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+extend-exclude = ["notebooks"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

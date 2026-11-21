@@ -1,0 +1,24 @@
+# Who must review what. Later lines win. GitHub requires ONE approval from the listed owners;
+# for joint paths, the PR checklist requires one approval from EACH team (not enforceable here).
+# Team 1 — Video AI & System Integration: @Ahmad-Zeid @wardhashish @nour-sakr @rozanwehbe
+# Team 2 — Behavioral AI & Pattern Recognition: @HananZ29 @Tia-Charaf @mms161
+
+# Default (root files, docs, data scripts, tests not covered below): anyone from either team
+*                       @Ahmad-Zeid @wardhashish @nour-sakr @rozanwehbe @HananZ29 @Tia-Charaf @mms161
+
+# Team 1
+/perception/            @Ahmad-Zeid @wardhashish @nour-sakr @rozanwehbe
+/serving/               @Ahmad-Zeid @wardhashish @nour-sakr @rozanwehbe
+/evaluation/team1/      @Ahmad-Zeid @wardhashish @nour-sakr @rozanwehbe
+/notebooks/team1/       @Ahmad-Zeid @wardhashish @nour-sakr @rozanwehbe
+
+# Team 2
+/behavior/              @HananZ29 @Tia-Charaf @mms161
+/evaluation/team2/      @HananZ29 @Tia-Charaf @mms161
+/notebooks/team2/       @HananZ29 @Tia-Charaf @mms161
+
+# Joint — needs one approval from EACH team (checked by reviewers, see PR template)
+/contracts/             @Ahmad-Zeid @wardhashish @nour-sakr @rozanwehbe @HananZ29 @Tia-Charaf @mms161
+/configs/               @Ahmad-Zeid @wardhashish @nour-sakr @rozanwehbe @HananZ29 @Tia-Charaf @mms161
+/AGENTS.md              @Ahmad-Zeid @wardhashish @nour-sakr @rozanwehbe @HananZ29 @Tia-Charaf @mms161
+/.github/               @Ahmad-Zeid

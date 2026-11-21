@@ -1,0 +1,28 @@
+name: Contract change
+description: Change tracks / ownership / events schemas or configs/indicators.yaml structure
+labels: ["contract-change", "joint"]
+body:
+  - type: textarea
+    id: change
+    attributes:
+      label: Proposed change
+      description: Field-level diff. Prefer adding optional fields over renaming/removing.
+    validations: { required: true }
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+    validations: { required: true }
+  - type: textarea
+    id: impact
+    attributes:
+      label: Who breaks and how
+      description: Which producers/consumers must change (perception, behavior, serving, evaluation).
+    validations: { required: true }
+  - type: checkboxes
+    id: approvals
+    attributes:
+      label: Sign-off (before the PR merges)
+      options:
+        - label: Approved by someone from Team 1
+        - label: Approved by someone from Team 2

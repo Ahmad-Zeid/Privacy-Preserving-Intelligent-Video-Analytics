@@ -1,0 +1,42 @@
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - name: Install core + dev deps (no torch; CI is CPU-only and fast)
+        run: uv sync --locked
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+      - name: Tests
+        run: uv run pytest -q
+      - name: Validate contract fixtures
+        run: make validate-fixtures
+      - name: Block media, weights and large files
+        run: |
+          bad=$(git ls-files | grep -Ei '\.(mp4|avi|mov|mkv|pt|pth|ckpt|onnx|safetensors|npy|npz|h5|zip|tar|gz|jpg|jpeg|png)$' || true)
+          if [ -n "$bad" ]; then echo "Media/weights must not be committed:"; echo "$bad"; exit 1; fi
+          big=$(git ls-files -z | xargs -0 du -k 2>/dev/null | awk '$1 > 1000 {print $2}')
+          if [ -n "$big" ]; then echo "Files over 1 MB:"; echo "$big"; exit 1; fi
+      - name: Block forbidden packages (licenses, see docs/decisions/0004)
+        run: |
+          if grep -RniE --exclude-dir=.venv --exclude-dir=.git '^\s*(import|from)\s+ultralytics|ultralytics[<>=~ ]|"ultralytics' --include='*.py' --include='*.toml' --include='*.txt' --include='*.ipynb' . ; then
+            echo "Ultralytics is AGPL-3.0 and forbidden."; exit 1; fi
+          if grep -RniE --exclude-dir=.venv --exclude-dir=.git 'videomae' --include='*.py' --include='*.yaml' --include='*.ipynb' . ; then
+            echo "VideoMAE weights are CC BY-NC and forbidden."; exit 1; fi

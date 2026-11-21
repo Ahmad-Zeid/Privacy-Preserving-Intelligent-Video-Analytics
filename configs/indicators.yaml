@@ -1,0 +1,54 @@
+# Event indicators (JOINT file; read by Team 2's event engine in behavior/events/).
+#
+# Every threshold lives here so Airbus can plug in their own indicators without code changes.
+# Keys under `indicators:` are the `type` values written to events.jsonl.
+# Distances are metres on the floor plane; times are seconds of video.
+# Start values come from docs/background/planning-notes-2026-11-10.md §3 (PETS 2006 uses 30 s;
+# we start at 10 s for demo-length staged scenes).
+
+version: 1
+
+defaults:
+  sample_fps: 10
+  event_match_tolerance_s: 2.0 # used by evaluation when matching predicted to true events
+
+indicators:
+  unattended_object:
+    enabled: true
+    description: Object is still and its owner is more than `owner_distance_m` away for `min_duration_s`.
+    owner_distance_m: 2.0
+    min_duration_s: 10.0
+
+  abandoned_object:
+    enabled: true
+    description: Object is still and its owner is more than `owner_distance_m` away, or out of view, for `min_duration_s`.
+    owner_distance_m: 3.0
+    min_duration_s: 10.0
+    put_down_action_boost: true # an earlier put-down action strengthens the event
+
+  handoff:
+    enabled: true
+    description: Ownership moves from A to B while both are present and both touch the object.
+    min_contact_overlap_s: 0.5
+
+  taken_by_non_owner:
+    enabled: true
+    description: A non-owner picks up and moves the object without a handoff from the owner.
+    min_contact_and_comotion_s: 1.0
+
+  object_left_in_zone:
+    enabled: true
+    description: Unattended/abandoned rule restricted to listed zones (e.g. tool/FOD near aircraft).
+    base_rule: unattended_object
+    zones: [] # zone names from configs/zones/<camera>.yaml
+
+  restricted_zone_entry:
+    enabled: true
+    description: A tracked person's foot point enters a restricted polygon.
+    zones: []
+
+  loitering:
+    enabled: true
+    description: A person stays inside a zone longer than `min_duration_s`.
+    min_duration_s: 60.0
+    zones: []

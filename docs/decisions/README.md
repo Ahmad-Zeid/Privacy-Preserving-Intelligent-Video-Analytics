@@ -1,0 +1,19 @@
+# Decision log
+
+One file per decision, numbered. A decision record is short: context, decision, consequences.
+Once **Accepted** it is not edited; to change it, write a new record that says `Supersedes: NNNN` and
+mark the old one `Superseded by: MMMM`. If a decision changes a rule in `AGENTS.md`, update `AGENTS.md`
+in the same PR.
+
+To add one: copy `0000-template.md` to the next number, open a PR with the `decision` label. Team-only
+decisions need one approval from that team; anything touching contracts, configs, data or workflow needs
+one approval from each team.
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-pipeline-team-split.md) | Split teams along the pipeline (Team 1 → tracks, Team 2 → ownership + events) | Accepted |
+| [0002](0002-one-repo-trunk-based.md) | One repo, protected `main`, short-lived branches, no `dev` branch | Accepted |
+| [0003](0003-data-and-experiment-storage.md) | No data/weights in git; Drive for data, W&B for runs and weights | Accepted |
+| [0004](0004-model-and-dataset-licenses.md) | Allowed and forbidden models/datasets (licenses) | Accepted |
+| [0005](0005-contracts-v0-1-and-layout.md) | Contracts draft v0.1; `evaluation/` instead of `eval/` | Proposed — needs both teams |
+| [0006](0006-agent-instructions.md) | AGENTS.md is the shared source of project context; personal config stays local | Accepted |
