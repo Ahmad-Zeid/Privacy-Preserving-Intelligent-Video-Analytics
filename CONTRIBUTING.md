@@ -1,28 +1,32 @@
 # How we work
 
 Seven people, two teams, five weeks. The process below exists to keep `main` working and stop the
-two teams from stepping on each other. Rules everyone must
+two teams from stepping on each other.
+
+> **This is our starting point, not a fixed law.** If something slows us down, propose a change in a
+> PR and we'll update this file. Rules everyone must
 follow are in [AGENTS.md](AGENTS.md); this file is the how-to.
 
-## 1. Branches: trunk-based, no `dev`
+## 1. Branches: three steps
 
-```
-main  ──●────●─────●──────●────●──►   always green, protected, tagged at each milestone
-         \  /       \    /
-  t1/rfdetr-pseudolabel  t2/gru-ownership      (live 1–3 days, then squash-merged)
-```
+1. **Start a task:** create a branch off `main` with any clear name, e.g. `ahmad/head-blur`.
+2. **Finish it:** open a PR. Wait for the automatic checks to pass and one teammate to approve.
+3. **Merge** (squash). The branch is deleted automatically.
 
-- **`main` is the only long-lived branch.** It's protected: no direct pushes, PR + 1 approval + green CI.
-- **Short-lived branches** off `main`: `t1/<topic>`, `t2/<topic>`, `joint/<topic>`. Merge within a few
-  days; rebase or merge `main` into yours daily so you never drift.
-- **Milestones are tags, not branches**: `v0-tracks`, `v1-e2e`, `freeze`, `course-final`, `airbus-demo`.
-  The AWS deployment runs a tag, so "what's deployed" is always a fixed commit.
-- **Why no `dev` branch?** It earns its keep when something in production must be protected from
-  in-progress work. Here, CI on every PR already guarantees `main` works, tags pin what's deployed and
-  what each experiment ran on, and a `dev → main` hop would just double the merge work and the drift
-  over five weeks. If you need a stable reference, use a tag.
-- Unfinished but mergeable work: merge it behind a config flag (`enabled: false`) rather than letting a
-  branch live for a week.
+That's all most people need. A few habits that help:
+
+- Keep branches short (a few days). Pull the latest `main` into your branch every day or so.
+- Work that isn't finished but doesn't break anything can be merged switched off in config
+  (`enabled: false`), instead of keeping a branch open for a week.
+- **Releases:** at each milestone the integration lead creates a GitHub release (a named bookmark on a
+  commit, e.g. `v1-e2e`, `airbus-demo`). The AWS deployment uses a release, so we always know exactly
+  which version is running. Nobody else needs to touch these.
+
+**Why only `main` and no `dev` branch?** A `dev` branch exists to stop untested work from reaching the
+stable branch. Here the automatic checks and review on every PR already do that, so `dev` would only add
+a second merge and let two branches drift apart. It also keeps one answer to "which code produced this
+model?": a commit on `main`. Most professional teams work this way (trunk-based development). If Airbus
+later runs a live system next to a staging one, we add a `dev` → staging branch then.
 
 ## 2. Issues, PRs, reviews
 
@@ -55,7 +59,7 @@ GH_TOKEN = userdata.get("GH_TOKEN")              # read-only token for this priv
 os.environ["WANDB_API_KEY"] = userdata.get("WANDB_API_KEY")
 
 # 2. Get the code at a known branch
-BRANCH = "t1/rfdetr-pseudolabel"
+BRANCH = "ahmad/rfdetr-pseudolabel"
 !git clone -q -b $BRANCH https://$GH_TOKEN@github.com/Ahmad-Zeid/Privacy-Preserving-Intelligent-Video-Analytics.git repo
 %cd repo
 !pip install -q -e ".[perception,tracking]"     # keeps Colab's own torch
@@ -101,7 +105,7 @@ train(config="configs/detector/rfdetr_s_pseudolabel.yaml", data_root=DATA_ROOT, 
 | Staged footage, CVAT exports, labels | shared private Google Drive `faceblind-va/data/` (restricted to the 7 of us) | faces of real people |
 | Model weights, checkpoints | W&B artifacts (and Drive for big ones) | tied to the run that made them |
 | Experiment metrics | W&B | comparable across people |
-| Deployed system | AWS (S3 + EC2), from a git tag | Team 1 owns it |
+| Deployed system | AWS (S3 + EC2), from a GitHub release | Team 1 owns it |
 
 ## 6. Weekly rhythm
 
@@ -109,7 +113,7 @@ train(config="configs/detector/rfdetr_s_pseudolabel.yaml", data_root=DATA_ROOT, 
 |---|---|---|
 | Daily | merge/rebase `main` into your branch; push at least once | everyone |
 | Mon | each team picks the week's issues; check milestone | each team |
-| Fri | **full end-to-end run** on the sample clips from latest `main`; tag if it's a milestone; file issues for whatever broke | integration lead (Team 1) + one Team 2 member |
+| Fri | **full end-to-end run** on the sample clips from latest `main`; create a release if it's a milestone; file issues for whatever broke | integration lead (Team 1) + one Team 2 member |
 | Any time | contract change → issue first, both teams review | — |
 
 ## 7. Project context files

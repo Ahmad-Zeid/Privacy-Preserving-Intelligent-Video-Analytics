@@ -73,9 +73,10 @@ Each team's folder has its own `AGENTS.md` with team-specific context. Read it w
 
 ## 5. How work flows
 
-- `main` is protected and must always pass CI. No `dev` branch. Work on short-lived branches:
-  `t1/<topic>`, `t2/<topic>`, `joint/<topic>` (e.g. `t1/rfdetr-pseudolabel`, `t2/gru-ownership`).
-- Every change: issue → branch → PR → CI green → 1 approval (CODEOWNERS picks the team) → squash-merge.
+- `main` is protected and must always pass CI. Work on short-lived branches with a clear name
+  (e.g. `ahmad/head-blur`).
+- Every change: branch → PR → CI green → 1 approval (CODEOWNERS picks the team) → squash-merge.
+  Link the issue if there is one.
   Joint folders need one approval from **each** team.
 - PRs stay small (aim < 400 changed lines, excluding generated files). One concern per PR.
 - Full detail, Colab workflow and experiment conventions: [CONTRIBUTING.md](CONTRIBUTING.md).
