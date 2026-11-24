@@ -1,0 +1,17 @@
+# PLACEHOLDER rules for the end-to-end skeleton (python -m behavior.run).
+# Team 2 replaces these with real ownership models and the full event engine.
+# Event thresholds themselves come from configs/indicators.yaml; these are the extra
+# assumptions the simple rules need.
+
+# No camera calibration yet, so distances are estimated in "person heights":
+# a person's box height in pixels is taken to be this many metres.
+person_height_m: 1.7
+
+ownership:
+  max_assign_distance_m: 1.5 # a new bag's owner = nearest person within this distance, else unknown
+  carried_overlap: 0.5 # bag counts as carried if this fraction of its box is inside the owner's box...
+  carried_motion_m: 0.2 # ...and it moved at least this far in the last second
+  owner_grace_s: 1.0 # owner missing for less than this still counts as visible (detector flicker)
+
+events:
+  still_max_motion_m: 0.3 # a bag is "still" if it stays within this distance of where it was put down
