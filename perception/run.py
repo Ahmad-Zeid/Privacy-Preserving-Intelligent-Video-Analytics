@@ -2,7 +2,7 @@
 
 Order (must not change): decode at sample_fps -> detect -> pose -> BLUR HEADS -> track -> write.
 
-python -m perception.run VIDEO --out tracks.jsonl [--preview blurred.mp4] [--start 180 --end 200]
+python -m perception.run VIDEO --out tracks.jsonl [--blurred-video b.mp4] [--start 180 --end 200]
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ def run(
     video_id: str | None = None,
     start_s: float = 0.0,
     end_s: float | None = None,
-    preview: Path | None = None,
+    blurred_video: Path | None = None,
 ) -> int:
     video_id = video_id or video.name.split(".r13")[0].removesuffix(video.suffix)
     cap = cv2.VideoCapture(str(video))
@@ -46,16 +46,14 @@ def run(
     tracker = GroupedTracker(cfg["tracking"], fps=src_fps / step)
     writer = None
     out.parent.mkdir(parents=True, exist_ok=True)
-    if preview:
-        import supervision as sv
-
-        preview.parent.mkdir(parents=True, exist_ok=True)
-        writer = cv2.VideoWriter(
-            str(preview), cv2.VideoWriter_fourcc(*"mp4v"), src_fps / step, (w, h)
-        )
+    if blurred_video:
+        # Head-blurred frames, no drawings: the only video that leaves perception (renderers
+        # draw on this, never on the raw video).
+        blurred_video.parent.mkdir(parents=True, exist_ok=True)
+        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+        writer = cv2.VideoWriter(str(blurred_video), fourcc, src_fps / step, (w, h))
         if not writer.isOpened():
-            raise RuntimeError(f"cannot write preview video to {preview}")
-        box_ann, label_ann = sv.BoxAnnotator(thickness=2), sv.LabelAnnotator(text_scale=0.6)
+            raise RuntimeError(f"cannot write video to {blurred_video}")
 
     cap.set(cv2.CAP_PROP_POS_FRAMES, first)
     n, t0 = 0, time.perf_counter()
@@ -86,14 +84,7 @@ def run(
             f.write(rec.model_dump_json(exclude_none=True) + "\n")
 
             if writer is not None:
-                img = frame  # already head-blurred
-                if tracked is not None:
-                    labels = [
-                        f"#{t} {c}"
-                        for t, c in zip(tracked.tracker_id, tracked.data["cls"], strict=True)
-                    ]
-                    img = label_ann.annotate(box_ann.annotate(img, tracked), tracked, labels)
-                writer.write(img)
+                writer.write(frame)  # already head-blurred
             n += 1
     if writer is not None:
         writer.release()
@@ -110,10 +101,10 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--video-id")
     p.add_argument("--start", type=float, default=0.0, help="seconds")
     p.add_argument("--end", type=float, help="seconds")
-    p.add_argument("--preview", type=Path, help="write a head-blurred annotated video here")
+    p.add_argument("--blurred-video", type=Path, help="also save the head-blurred frames here")
     a = p.parse_args(argv)
     cfg = yaml.safe_load(a.config.read_text())
-    run(a.video, a.out, cfg, a.video_id, a.start, a.end, a.preview)
+    run(a.video, a.out, cfg, a.video_id, a.start, a.end, a.blurred_video)
 
 
 if __name__ == "__main__":
