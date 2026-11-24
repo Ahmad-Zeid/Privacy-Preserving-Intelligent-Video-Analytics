@@ -1,0 +1,32 @@
+# Team 1 perception pipeline: video -> tracks.jsonl (python -m perception.run).
+# Baseline ("walking skeleton"): off-the-shelf models, no training.
+
+sample_fps: 10 # process this many frames per second of video
+
+detector:
+  model: medium # RF-DETR size: nano | small | medium | base | large (never XL/2XL: license)
+  threshold: 0.2 # keep weak boxes: ByteTrack uses them to continue tracks, head blur uses them too
+  classes: [person, backpack, handbag, suitcase] # COCO names kept in tracks.jsonl
+
+tracking:
+  # One ByteTrack per group, so a person box can never take over a bag's track (and vice versa).
+  groups:
+    person: [person]
+    bag: [backpack, handbag, suitcase]
+  lost_track_seconds: 3.0 # how long a track with no matching box is remembered
+  track_activation_threshold: 0.5 # min confidence to START a track (default 0.7 missed bags)
+  high_conf_det_threshold: 0.5 # boxes above this are matched first; weaker ones only extend tracks
+  minimum_consecutive_frames: 2 # frames a new track must be seen before it gets an ID
+
+privacy:
+  pose_model: https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/rtmpose-m_simcc-body7_pt-body7_420e-256x192-e48f03d0_20230504.zip
+  pose_input_size: [192, 256]
+  keypoint_threshold: 0.3 # head/shoulder joints below this are ignored
+  head_box:
+    size_vs_shoulders: 1.3 # head box side >= this x shoulder width
+    size_vs_joint_span: 2.5 # ... and >= this x spread of the head joints
+    size_vs_person_height: 0.15 # ... and >= this x person box height
+    fallback_top_fraction: 0.3 # no head joint found: blur this top fraction of the person box
+  blur:
+    pixelate_blocks: 4 # shrink the head to N x N pixels first (destroys detail)
+    gaussian_sigma: 6
