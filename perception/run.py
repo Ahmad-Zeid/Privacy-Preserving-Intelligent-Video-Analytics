@@ -1,0 +1,120 @@
+"""Video -> tracks.jsonl (Team 1 baseline pipeline).
+
+Order (must not change): decode at sample_fps -> detect -> pose -> BLUR HEADS -> track -> write.
+
+python -m perception.run VIDEO --out tracks.jsonl [--preview blurred.mp4] [--start 180 --end 200]
+"""
+
+from __future__ import annotations
+
+import argparse
+import time
+from pathlib import Path
+
+import cv2
+import numpy as np
+import yaml
+
+from contracts.schemas import TracksFrame
+from perception.detector.rfdetr_detector import Detector
+from perception.privacy.head_blur import HeadBlurrer
+from perception.tracking.grouped_bytetrack import GroupedTracker
+from perception.tracks_writer import frame_record
+
+DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "configs" / "perception.yaml"
+
+
+def run(
+    video: Path,
+    out: Path,
+    cfg: dict,
+    video_id: str | None = None,
+    start_s: float = 0.0,
+    end_s: float | None = None,
+    preview: Path | None = None,
+) -> int:
+    video_id = video_id or video.name.split(".r13")[0].removesuffix(video.suffix)
+    cap = cv2.VideoCapture(str(video))
+    src_fps = cap.get(cv2.CAP_PROP_FPS)
+    w, h = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    step = max(1, round(src_fps / cfg["sample_fps"]))
+    first = round(start_s * src_fps)
+    last = round(end_s * src_fps) if end_s is not None else None
+
+    detector = Detector(cfg["detector"])
+    blurrer = HeadBlurrer(cfg["privacy"])
+    tracker = GroupedTracker(cfg["tracking"], fps=src_fps / step)
+    writer = None
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if preview:
+        import supervision as sv
+
+        preview.parent.mkdir(parents=True, exist_ok=True)
+        writer = cv2.VideoWriter(
+            str(preview), cv2.VideoWriter_fourcc(*"mp4v"), src_fps / step, (w, h)
+        )
+        if not writer.isOpened():
+            raise RuntimeError(f"cannot write preview video to {preview}")
+        box_ann, label_ann = sv.BoxAnnotator(thickness=2), sv.LabelAnnotator(text_scale=0.6)
+
+    cap.set(cv2.CAP_PROP_POS_FRAMES, first)
+    n, t0 = 0, time.perf_counter()
+    with open(out, "w", encoding="utf-8") as f:
+        for frame_idx in range(first, last if last is not None else 10**9):
+            ok, frame = cap.read()
+            if not ok:
+                break
+            if (frame_idx - first) % step:
+                continue
+            det = detector(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+            det.xyxy = np.clip(det.xyxy, 0, [w, h, w, h])
+            is_person = det.data["cls"] == "person"
+            kpts = np.full((len(det), 17, 3), np.nan)
+            heads = np.full((len(det), 4), np.nan)
+            # Blur heads of ALL person detections (even weak ones) before tracking sees the frame.
+            kpts[is_person], heads[is_person] = blurrer(frame, det.xyxy[is_person])
+            det.data["kpts"], det.data["head"] = kpts, heads
+
+            tracked = tracker(det)
+            t = frame_idx / src_fps
+            if tracked is None:
+                rec = TracksFrame(video_id=video_id, frame=frame_idx, t=round(t, 3), tracks=[])
+            else:
+                d = tracked
+                rec = frame_record(video_id, frame_idx, t, d.tracker_id, d.data["cls"], d.xyxy,
+                                   d.confidence, d.data["kpts"], d.data["head"])  # fmt: skip
+            f.write(rec.model_dump_json(exclude_none=True) + "\n")
+
+            if writer is not None:
+                img = frame  # already head-blurred
+                if tracked is not None:
+                    labels = [
+                        f"#{t} {c}"
+                        for t, c in zip(tracked.tracker_id, tracked.data["cls"], strict=True)
+                    ]
+                    img = label_ann.annotate(box_ann.annotate(img, tracked), tracked, labels)
+                writer.write(img)
+            n += 1
+    if writer is not None:
+        writer.release()
+    dt = time.perf_counter() - t0
+    print(f"{n} frames in {dt:.1f}s ({n / dt:.1f} fps) -> {out}")
+    return n
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    p.add_argument("video", type=Path)
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    p.add_argument("--video-id")
+    p.add_argument("--start", type=float, default=0.0, help="seconds")
+    p.add_argument("--end", type=float, help="seconds")
+    p.add_argument("--preview", type=Path, help="write a head-blurred annotated video here")
+    a = p.parse_args(argv)
+    cfg = yaml.safe_load(a.config.read_text())
+    run(a.video, a.out, cfg, a.video_id, a.start, a.end, a.preview)
+
+
+if __name__ == "__main__":
+    main()

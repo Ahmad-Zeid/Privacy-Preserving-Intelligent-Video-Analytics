@@ -21,8 +21,10 @@ perception = [
     "torchvision>=0.19",
     "opencv-python-headless>=4.9",
     "supervision>=0.25",
-    "rfdetr>=1.2",
+    "rfdetr>=1.12",
     "rtmlib>=0.0.13",
+    # ByteTrack moved out of supervision (removed in 0.31) into Roboflow's `trackers` (Apache 2.0).
+    "trackers>=2.7",
 ]
 # Team 2: action recognition and ownership models.
 behavior = [
