@@ -11,13 +11,27 @@ get reliable tracks in a new scene?
 | Subfolder | Content |
 |---|---|
 | `labeling/` | SAM 3 (or 3.1) offline pre-labels → CVAT import/export → active-learning frame selection (random / least-confident / teacher–student disagreement); labeling-time measurement |
-| `detector/` | RF-DETR S/M training and eval. Regimes: COCO zero-shot, raw SAM 3 pseudo-labels, human-corrected AL frames (3 rounds × 3 strategies × 3 seeds) |
+| `detector/` | RF-DETR S/M training and eval. Regimes: COCO zero-shot, raw SAM 3 pseudo-labels, human-corrected AL frames (3 rounds × 3 strategies; one seed first, more only for report results) |
 | `privacy/` | Head blur: RTMPose head keypoints + YuNet boxes → blur. Runs **before** every downstream model |
 | `tracking/` | ByteTrack via `supervision`; appearance-aware variant using `reid/` embeddings; IDF1/HOTA via TrackEval |
 | `reid/` | MEVID re-ID: frozen DINOv2 (baseline), OSNet (torchreid), fine-tuned DINOv2 ViT. Ablations: heads blurred vs not; same vs changed outfit |
 
 **Pipeline order (must not change):** decode at 10 fps → detect → pose → **blur heads** → track + re-ID
 → write `tracks.jsonl`. Re-ID and anything else downstream only ever sees blurred crops.
+
+**Who owns what** (full plan, interfaces and weekly rhythm: `docs/decisions/0007-team1-work-split.md`).
+This is the starting split and still flexible; expect roles and scope to shift as results come in.
+
+| Role | Workstream | Models trained | Systems piece | Owner |
+|---|---|---|---|---|
+| P1 | Detection | RF-DETR on raw SAM 3 pseudo-labels (no human labels) | `serving/`: API, AWS, dashboard | TBD |
+| P2 | Detection | RF-DETR on active-learning frames (human-corrected) | `labeling/`: CVAT, golden test set, labeling time | TBD |
+| P3 | Identity | OSNet on MEVID; heads-blurred vs. not | `privacy/`: head blur, missed-head rate | TBD |
+| P4 | Identity | Frozen → fine-tuned DINOv2 ViT; best embedding in the tracker | `tracking/`, `run.py`, `tracks.jsonl` | `@Ahmad-Zeid` |
+
+**Team 1 interfaces** (change only with a PR note + a review from the other workstream):
+detector = frame → `sv.Detections`; re-ID = list of blurred crops → `(N, D)` embeddings;
+pipeline = video path + config → `tracks.jsonl`.
 
 **Known facts / gotchas** (add to this list via PR as you learn things):
 - SAM 3 is gated on Hugging Face: each person requests access. Needs Python ≥ 3.12, PyTorch ≥ 2.7,
