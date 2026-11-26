@@ -4,7 +4,7 @@ Owners: `@Ahmad-Zeid` `@wardhashish` `@nour-sakr` `@rozanwehbe`. Root rules in `
 
 **Job:** run the whole pipeline on an uploaded clip and show the result.
 
-**Area owners** (`docs/decisions/0007-team1-work-split.md`): `api/` and `dashboard/` → P1;
+**Area owners** (`docs/decisions/0007-team1-work-split.md`): `api/` and `dashboard/` → P1 (`@wardhashish`);
 `pipeline/` → P4 (`@Ahmad-Zeid`). The full pipeline run on the golden test set happens every Friday,
 rotating P1 → P4.
 
