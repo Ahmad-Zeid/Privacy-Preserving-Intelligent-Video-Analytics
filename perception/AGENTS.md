@@ -24,9 +24,9 @@ This is the starting split and still flexible; expect roles and scope to shift a
 
 | Role | Workstream | Models trained | Systems piece | Owner |
 |---|---|---|---|---|
-| P1 | Detection | RF-DETR on raw SAM 3 pseudo-labels (no human labels) | `serving/`: API, AWS, dashboard | TBD |
-| P2 | Detection | RF-DETR on active-learning frames (human-corrected) | `labeling/`: CVAT, golden test set, labeling time | TBD |
-| P3 | Identity | OSNet on MEVID; heads-blurred vs. not | `privacy/`: head blur, missed-head rate | TBD |
+| P1 | Detection | RF-DETR on raw SAM 3 pseudo-labels (no human labels) | `serving/`: API, AWS, dashboard | `@wardhashish` |
+| P2 | Detection | RF-DETR on active-learning frames (human-corrected) | `labeling/`: CVAT, golden test set, labeling time | `@nour-sakr` |
+| P3 | Identity | OSNet on MEVID; heads-blurred vs. not | `privacy/`: head blur, missed-head rate | `@rozanwehbe` |
 | P4 | Identity | Frozen → fine-tuned DINOv2 ViT; best embedding in the tracker | `tracking/`, `run.py`, `tracks.jsonl` | `@Ahmad-Zeid` |
 
 **Team 1 interfaces** (change only with a PR note + a review from the other workstream):
