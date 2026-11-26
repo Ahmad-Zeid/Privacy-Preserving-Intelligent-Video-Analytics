@@ -17,3 +17,4 @@ agreement from both teams.
 | [0004](0004-model-and-dataset-licenses.md) | Allowed and forbidden models/datasets (licenses) | Accepted |
 | [0005](0005-contracts-v0-1-and-layout.md) | Contracts draft v0.1; `evaluation/` instead of `eval/` | Proposed — needs both teams |
 | [0006](0006-agent-instructions.md) | AGENTS.md is the shared source of project context; personal config stays local | Accepted |
+| [0007](0007-team1-work-split.md) | Team 1 work split: two workstreams (detection, identity), four roles P1–P4 | Accepted |

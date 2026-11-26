@@ -4,6 +4,10 @@ Owners: `@Ahmad-Zeid` `@wardhashish` `@nour-sakr` `@rozanwehbe`. Root rules in `
 
 **Job:** run the whole pipeline on an uploaded clip and show the result.
 
+**Area owners** (`docs/decisions/0007-team1-work-split.md`): `api/` and `dashboard/` → P1;
+`pipeline/` → P4 (`@Ahmad-Zeid`). The full pipeline run on the golden test set happens every Friday,
+rotating P1 → P4.
+
 | Subfolder | Content |
 |---|---|
 | `pipeline/` | End-to-end runner: video → `perception` → `tracks.jsonl` → `behavior` → `ownership.jsonl` + `events.jsonl` → annotated video. Calls each stage through its file contract, so either side can be swapped |
