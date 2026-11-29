@@ -152,14 +152,23 @@ def test_object_left_in_zone_only_inside_zone():
 # ------------------------------------------------------------------ transfer indicators
 
 
-def test_handoff_when_owner_and_other_touch_together():
-    # Owner 1 holds the bag at x=500; person 3 joins and both touch it from t=2 to t=4.
-    frames = scene(
-        6, lambda t: [bag(500), person(1, 500)] + ([person(3, 505)] if 2 <= t < 4 else [])
-    )
+def handover(t):
+    """Owner 1 holds the bag at x=500; person 3 joins at t=2 (both touch it until t=4); then 1 walks
+    away and 3 carries the bag right at 0.5 m/s."""
+    x = 500 if t < 4 else 500 + 50 * (t - 4)
+    tracks = [bag(x), person(1, 500 if t < 4 else 100)]
+    if t >= 2:
+        tracks.append(person(3, x + 5))
+    return tracks
+
+
+def test_handoff_needs_joint_contact_then_confirmed_transfer():
+    frames = scene(8, handover)
     (ev,) = events(frames, owned_by(frames, 1), only="handoff")
     assert ev.persons == [1, 3] and ev.objects == [2]
-    assert ev.t_end - ev.t_start >= IND["handoff"]["min_contact_overlap_s"]
+    assert ev.evidence.values["confirmation"] == "receiver_moved_object_alone"
+    assert ev.evidence.values["joint_contact_s"] >= IND["handoff"]["min_contact_overlap_s"]
+    assert events(frames, owned_by(frames, 1), only="taken_by_non_owner") == []
 
 
 def test_no_handoff_when_only_owner_touches():
@@ -189,19 +198,6 @@ def test_taken_needs_the_object_to_move():
     assert events(frames, owned_by(frames, 1), only="taken_by_non_owner") == []
 
 
-def test_no_taken_after_a_handoff_to_the_same_person():
-    def scene_fn(t):  # owner 1 hands the bag to 3 (both touch for 1 s), then 3 walks off with it
-        x = 500 if t < 3 else 500 + 50 * (t - 3)
-        tracks = [bag(x), person(3, x)]
-        tracks.append(person(1, 500 if t < 3 else 100))
-        return tracks
-
-    frames = scene(8, scene_fn)
-    own = owned_by(frames, 1)
-    assert len(events(frames, own, only="handoff")) == 1
-    assert events(frames, own, only="taken_by_non_owner") == []
-
-
 # ------------------------------------------------------------------ engine and CLI
 
 
@@ -229,12 +225,10 @@ def test_cli_writes_valid_files_on_fixture(tmp_path):
 
 
 def test_supporting_action_scores_land_in_evidence():
-    frames = scene(
-        6, lambda t: [bag(500), person(1, 500)] + ([person(3, 505)] if 2 <= t < 4 else [])
-    )
+    frames = scene(8, handover)
     own = owned_by(frames, 1)
     actions = {
-        3: [(2.5, {"transfer": 0.8, "carry": 0.1}), (5.9, {"transfer": 0.99})],  # 2nd after t_end
+        3: [(2.5, {"transfer": 0.8, "carry": 0.1}), (7.9, {"transfer": 0.99})],  # 2nd after t_end
         1: [(1.0, {"transfer": 0.6})],
     }
     evs = run_events(frames, own, IND_CFG, CFG, None, actions)
@@ -242,3 +236,177 @@ def test_supporting_action_scores_land_in_evidence():
     assert ev.evidence.model_scores == {"action:transfer": 0.8}
     (plain,) = events(frames, own, only="handoff")
     assert plain.evidence.model_scores == {}
+
+
+# ------------------------------------------------------------ audit regressions and edge cases
+
+
+def owner_timeline(frames, owner_at, oid=2, state="attended"):
+    """Hand-written ownership whose owner changes over time: owner_at(t) -> id or None."""
+    return [
+        OwnershipFrame(
+            video_id=fr.video_id,
+            t=fr.t,
+            objects=[
+                ObjectOwnership(
+                    object_track_id=oid, owner_track_id=owner_at(fr.t), owner_score=1.0, state=state
+                )
+            ],
+        )
+        for fr in frames
+    ]
+
+
+def stranger_takes_it(t):
+    """Owner 1 leaves at t=5; at t=24 stranger 3 reaches the bag and from t=25 walks off with it."""
+    x = 500 if t < 25 else 500 + 60 * (t - 25)
+    tracks = [bag(x)] + ([person(1, 560)] if t < 5 else [])
+    if t >= 24:
+        tracks.append(person(3, x))
+    return tracks
+
+
+def test_unattended_ends_when_someone_picks_the_object_up():
+    evs = events(scene(35, stranger_takes_it))
+    (un,) = [e for e in evs if e.type == "unattended_object"]
+    assert un.t_end < 24.0  # not "unattended" once someone holds it or while it is carried away
+    assert all(e.t_end < 24.0 for e in evs if e.type == "abandoned_object")
+    (taken,) = [e for e in evs if e.type == "taken_by_non_owner"]
+    assert taken.persons == [3, 1] and taken.t_start >= 24.0
+
+
+def test_taken_survives_an_ownership_switch_to_the_taker():
+    frames = scene(8, taker_walks_off)
+    own = owner_timeline(frames, lambda t: 3 if t >= 2.5 else 1, state="carried")
+    (ev,) = events(frames, own, only="taken_by_non_owner")
+    assert ev.persons == [3, 1] and ev.evidence.values["owner_before_contact"] == 1
+    assert events(frames, own, only="handoff") == []  # owner 1 never touched it
+
+
+def helper_holds_briefly(t):
+    """A helper (3) holds the bag together with its owner (1) from t=2 to t=4, then leaves."""
+    return [bag(500), person(1, 500)] + ([person(3, 505)] if 2 <= t < 4 else [])
+
+
+def test_joint_contact_without_transfer_is_not_a_handoff():
+    frames = scene(8, helper_holds_briefly)
+    assert events(frames, owned_by(frames, 1), only="handoff") == []
+    assert events(frames, owned_by(frames, 1), only="taken_by_non_owner") == []
+
+
+def test_handoff_confirmed_by_ownership_change():
+    frames = scene(8, helper_holds_briefly)
+    own = owner_timeline(frames, lambda t: 3 if t >= 3.5 else 1)
+    (ev,) = events(frames, own, only="handoff")
+    assert ev.persons == [1, 3]
+    assert ev.evidence.values["confirmation"] == "ownership_changed_to_receiver"
+
+
+def test_owner_picking_up_own_object_is_no_event():
+    def owner_carries(t):
+        x = 500 if t < 3 else 500 + 50 * (t - 3)
+        return [bag(x), person(1, x)]
+
+    frames = scene(8, owner_carries)
+    evs = events(frames, owned_by(frames, 1, state="carried"))
+    assert [e for e in evs if e.type in ("handoff", "taken_by_non_owner")] == []
+
+
+def test_unknown_owner_produces_no_ownership_or_transfer_events():
+    def nobody_owns(t):
+        x = 500 if t < 15 else 500 + 60 * (t - 15)
+        return [bag(x)] + ([person(3, x)] if t >= 14 else [])
+
+    frames = scene(25, nobody_owns)
+    assert events(frames, owner_timeline(frames, lambda t: None, state="unknown")) == []
+
+
+def test_owner_returning_ends_unattended():
+    frames = scene(40, lambda t: [bag(500)] + ([person(1, 560)] if t < 2 or t >= 25 else []))
+    (ev,) = events(frames, only="unattended_object")
+    assert ev.t_end < 25.0
+    assert events(frames, only="abandoned_object")[0].t_end < 25.0
+
+
+def test_brief_owner_absence_triggers_nothing():
+    frames = scene(30, lambda t: [bag(500)] + ([person(1, 560)] if not 5 <= t < 9 else []))
+    kinds = {e.type for e in events(frames)}
+    assert not kinds & {"unattended_object", "abandoned_object"}
+
+
+def without_bag(t0, t1):
+    def scene_fn(t):
+        return [b for b in owner_walks_off(t) if not (t0 <= t < t1 and b.cls != "person")]
+
+    return scene_fn
+
+
+def test_brief_object_occlusion_keeps_one_event():
+    assert len(events(scene(30, without_bag(15, 15.5)), only="unattended_object")) == 1
+
+
+def test_long_object_absence_is_not_counted_as_unattended_time():
+    # The bag vanishes for 6 s (e.g. full occlusion): two stretches; the gap is not counted.
+    evs = events(scene(50, without_bag(20, 26)), only="unattended_object")
+    assert len(evs) == 2 and evs[0].t_end < 20.0 and evs[1].t_start >= 26.0
+
+
+def test_irregular_timestamps_and_dropped_frames():
+    rng = np.random.default_rng(0)
+    frames = [
+        TracksFrame(
+            video_id="synthetic",
+            frame=i,
+            t=round(i / FPS + rng.uniform(-0.03, 0.03), 3),
+            tracks=owner_walks_off(i / FPS),
+        )
+        for i in range(1, 300)
+        if rng.random() > 0.3  # about 30% of frames dropped
+    ]
+    (ev,) = events(frames, only="unattended_object")
+    assert ev.t_end - ev.t_start >= IND["unattended_object"]["min_duration_s"]
+
+
+def test_multiple_objects_are_independent():
+    def two_bags(t):
+        return [bag(500, oid=2), bag(620, oid=4)] + ([person(1, 560)] if t < 5 else [])
+
+    evs = events(scene(30, two_bags), only="unattended_object")
+    assert sorted(e.objects[0] for e in evs) == [2, 4]
+
+
+def test_zone_entry_exit_reentry_and_unobserved_entry():
+    frames = scene(30, lambda t: [person(1, 600 if 5 <= t < 10 or t >= 20 else 200)])
+    evs = events(frames, zones=ZONE, only="restricted_zone_entry")
+    assert [round(e.t_start) for e in evs] == [5, 20]
+    assert all(e.evidence.values["entry_observed"] for e in evs)
+    (inside,) = events(
+        scene(5, lambda t: [person(1, 600)]), zones=ZONE, only="restricted_zone_entry"
+    )
+    assert inside.evidence.values["entry_observed"] is False
+
+
+def test_sustained_loitering_is_one_event_and_walking_through_is_none():
+    min_s = IND["loitering"]["min_duration_s"]
+    stay = scene(2.5 * min_s, lambda t: [person(1, 600)])
+    assert len(events(stay, zones=ZONE, only="loitering")) == 1
+    walk = scene(20, lambda t: [person(1, 100 + 60 * t)])  # crosses the zone in a few seconds
+    assert events(walk, zones=ZONE, only="loitering") == []
+    assert len(events(walk, zones=ZONE, only="restricted_zone_entry")) == 1
+
+
+def test_event_still_running_at_video_end_is_flagged():
+    (ev,) = events(scene(30, owner_walks_off), only="unattended_object")
+    assert ev.evidence.values["ongoing_at_video_end"] is True
+    frames = scene(30, lambda t: [person(1, 600 if 5 <= t < 10 else 200)])
+    (entry,) = events(frames, zones=ZONE, only="restricted_zone_entry")
+    assert "ongoing_at_video_end" not in entry.evidence.values
+
+
+def test_zone_resolution_mismatch_warns():
+    poly = np.array([[0, 0], [50, 0], [50, 50], [0, 50]])
+    small = {"z": Zone("z", "restricted", poly, (100, 100))}
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        events(scene(2, lambda t: [person(1, 600)]), zones=small)
+    assert any("zones were drawn on" in str(x.message) for x in w)

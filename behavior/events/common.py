@@ -27,9 +27,7 @@ class Scene:
     video_id: str
     frames: list[TracksFrame]
     ownership: list[OwnershipFrame]
-    indicators: dict[
-        str, Any
-    ]  # `indicators` section of indicators.yaml (rules may read a base rule)
+    indicators: dict[str, Any]  # `indicators` section of indicators.yaml (a rule may read a base)
     defaults: dict[str, Any]  # `defaults` section of indicators.yaml
     cfg: dict[str, Any]  # behavior_skeleton.yaml (person height etc.)
     zones: dict[str, Zone] = field(default_factory=dict)
@@ -44,10 +42,40 @@ class Scene:
         self.index = {t: i for i, t in enumerate(self.times)}
         # Ownership frames are written one per tracks frame; index them by time.
         self.owner_at = {fr.t: {o.object_track_id: o for o in fr.objects} for fr in self.ownership}
+        heights = [t.bbox[3] - t.bbox[1] for p in self.persons for t in p.values()]
+        h_m = self.cfg["person_height_m"]
+        self._median_px_per_m = float(np.median(heights)) / h_m if heights else None
+        self.first_seen: dict[int, float] = {}
+        for t, persons in zip(self.times, self.persons, strict=True):
+            for pid in persons:
+                self.first_seen.setdefault(pid, t)
 
     @property
     def max_gap_s(self) -> float:
         return float(self.defaults["max_gap_s"])
+
+    def owner(self, object_id: int, t: float) -> int | None:
+        o = self.owner_at.get(t, {}).get(object_id)
+        return o.owner_track_id if o is not None else None
+
+    def touching(self, i: int, object_id: int, overlap: float) -> set[int]:
+        """Persons in frame i whose box holds at least `overlap` of the object's box (a 2D proxy
+        for hand contact)."""
+        ob = self.objects[i].get(object_id)
+        if ob is None:
+            return set()
+        return {
+            p for p, tr in self.persons[i].items() if inside_fraction(ob.bbox, tr.bbox) >= overlap
+        }
+
+    def px_per_m_near(self, i: int, point: np.ndarray) -> float | None:
+        """Pixels per metre at `point`: from the nearest person in frame i (box height = person
+        height), else the median over the video, else None (no person ever seen)."""
+        boxes = [tr.bbox for tr in self.persons[i].values()]
+        if boxes:
+            b = min(boxes, key=lambda b: float(np.linalg.norm(foot(b) - point)))
+            return px_per_m(b, self.cfg["person_height_m"])
+        return self._median_px_per_m
 
     def object_box(self, object_id: int, t: float):
         """The object's box at time t, or None if it isn't tracked in that frame."""
@@ -136,3 +164,33 @@ def make_event(
         confidence=confidence,
         evidence=Evidence(rule=rule, values=values or {}, model_scores=model_scores or {}),
     )
+
+
+def split_on_motion(
+    scene: Scene, object_id: int, run: tuple[float, float], max_motion_m: float
+) -> list[tuple[float, float]]:
+    """Cut a run wherever the object moves more than `max_motion_m` from where the current piece
+    began, so "still" conditions are never satisfied by an object that is being moved."""
+    a, b = run
+    pieces, start, anchor, last = [], None, None, None
+    for i, t in enumerate(scene.times):
+        if t < a or t > b:
+            continue
+        ob = scene.objects[i].get(object_id)
+        if ob is None:
+            continue
+        pt = foot(ob.bbox)
+        scale = scene.px_per_m_near(i, pt)
+        if (
+            anchor is not None
+            and scale
+            and float(np.linalg.norm(pt - anchor)) / scale > max_motion_m
+        ):
+            pieces.append((start, last))
+            start, anchor = t, pt
+        elif anchor is None:
+            start, anchor = t, pt
+        last = t
+    if start is not None:
+        pieces.append((start, last))
+    return pieces

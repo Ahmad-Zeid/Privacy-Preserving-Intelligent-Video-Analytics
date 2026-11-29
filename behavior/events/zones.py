@@ -18,6 +18,7 @@ class Zone:
     name: str
     kind: str
     polygon: np.ndarray  # (N, 2) pixels
+    image_size: tuple[int, int] | None = None  # (width, height) the polygon was drawn on
 
 
 def load_zones(path: str | Path | None) -> dict[str, Zone]:
@@ -25,8 +26,9 @@ def load_zones(path: str | Path | None) -> dict[str, Zone]:
     if path is None:
         return {}
     cfg = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    size = tuple(cfg["image_size"]) if cfg.get("image_size") else None
     return {
-        name: Zone(name, z.get("kind", "generic"), np.asarray(z["polygon"], dtype=float))
+        name: Zone(name, z.get("kind", "generic"), np.asarray(z["polygon"], dtype=float), size)
         for name, z in (cfg.get("zones") or {}).items()
     }
 

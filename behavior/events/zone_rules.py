@@ -37,7 +37,9 @@ def _presence_runs(
 
 
 def restricted_zone_entry(scene: Scene, spec: dict[str, Any]) -> list[Event]:
-    """Fires on entry; the event lasts until the person leaves the zone."""
+    """Fires on entry; the event lasts until the person leaves the zone (a re-entry after more than
+    `max_gap_s` outside is a new event). `entry_observed` is False when the person was already
+    inside at their first observation, so the crossing itself was not seen."""
     zones = select_zones(spec, scene.zones)
     return [
         make_event(
@@ -49,7 +51,11 @@ def restricted_zone_entry(scene: Scene, spec: dict[str, Any]) -> list[Event]:
             zone=z.name,
             confidence=round(score, 2),
             rule="foot_point_in_polygon",
-            values={"zone_kind": z.kind, "time_inside_s": round(b - a, 1)},
+            values={
+                "zone_kind": z.kind,
+                "time_inside_s": round(b - a, 1),
+                "entry_observed": a > scene.first_seen.get(pid, a),
+            },
         )
         for pid, z, a, b, score in _presence_runs(scene, zones, 0.0)
     ]

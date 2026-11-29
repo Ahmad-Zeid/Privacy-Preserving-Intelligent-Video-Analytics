@@ -50,6 +50,8 @@ def run_events(
     """
     if not frames:
         return []
+    if zones:
+        check_zone_resolution(frames, zones)
     indicators = indicators_cfg["indicators"]
     scene = Scene(
         video_id=frames[0].video_id,
@@ -74,7 +76,28 @@ def run_events(
             for ev in new:
                 attach_action_scores(ev, spec["supporting_actions"], actions, window)
         events.extend(new)
+    end = scene.times[-1]
+    for ev in events:  # still true when the video stopped: the real end is unknown
+        if ev.t_end >= end - scene.max_gap_s:
+            ev.evidence.values["ongoing_at_video_end"] = True
     return sorted(events, key=lambda e: (e.t_start, e.type, e.event_id))
+
+
+def check_zone_resolution(frames: list[TracksFrame], zones: dict[str, Zone]) -> None:
+    """Warn when tracks fall outside the image the zones were drawn on (wrong camera file or
+    resolution); zones and boxes must be in the same original-video pixels."""
+    sizes = {z.image_size for z in zones.values() if z.image_size}
+    if not sizes or not frames:
+        return
+    w, h = max(s[0] for s in sizes), max(s[1] for s in sizes)
+    x2 = max((t.bbox[2] for f in frames for t in f.tracks), default=0.0)
+    y2 = max((t.bbox[3] for f in frames for t in f.tracks), default=0.0)
+    if x2 > 1.02 * w or y2 > 1.02 * h:
+        warnings.warn(
+            f"tracks reach ({x2:.0f}, {y2:.0f}) px but zones were drawn on {w}x{h}: "
+            "wrong zone file or resolution",
+            stacklevel=2,
+        )
 
 
 def attach_action_scores(
