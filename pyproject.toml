@@ -30,6 +30,9 @@ perception = [
 behavior = [
     "torch>=2.4",
     "torchvision>=0.19",
+    # Pose extraction for the keypoint-only action model (same RTMPose as Team 1's tracks).
+    "rtmlib>=0.0.13",
+    "opencv-python-headless>=4.9",
 ]
 # Team 1: API and end-to-end runner.
 serving = [

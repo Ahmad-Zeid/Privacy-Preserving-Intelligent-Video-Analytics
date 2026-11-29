@@ -1,0 +1,49 @@
+# Keypoint-only action model (Team 2, P1): ST-GCN on RTMPose keypoints + object-box nodes.
+# python -m behavior.actions.train --config configs/actions/stgcn.yaml --pose-dir $DATA_ROOT/poses --seed 0
+# W&B run name: <run_name>-s<seed>.
+
+run_name: stgcn-objnodes
+
+# PROVISIONAL class list. P2 fixes the final list from MEVA activity counts (classes under ~50
+# examples become rule-only). Must match the `label` values in the pose manifest, and the same list
+# is used by P2's RGB model so the two can be late-fused.
+classes:
+  - pick_up # person_picks_up_object
+  - put_down # person_puts_down_object
+  - carry # person_carries_heavy_object
+  - transfer # person_transfers_object
+  - enter # person_enters_through_structure
+  - exit # person_exits_through_structure
+  - sit_down # person_sits_down
+  - stand_up # person_stands_up
+  - phone # person_talks_on_phone, person_texts_on_phone
+
+data:
+  frames: 32 # each window is resampled to this many frames (~3.2 s at 10 fps)
+  min_keypoint_conf: 0.3 # joints below this RTMPose score are zeroed (same as Team 1's threshold)
+  height_bins_px: [100, 200] # person-height ablation bins: <100, 100-200, >=200 px
+  object_nodes: true # false = skeleton-only ablation (object box nodes left empty)
+  augment:
+    flip_prob: 0.5
+    scale_jitter: 0.1
+
+model:
+  channels: [64, 64, 128, 128, 256, 256]
+  strides: [1, 1, 2, 1, 2, 1]
+  temporal_kernel: 9
+  dropout: 0.1
+
+train:
+  epochs: 60
+  batch_size: 64
+  lr: 0.001
+  weight_decay: 0.0005
+  class_weighted_loss: true # inverse class frequency
+  num_workers: 2
+
+# Used by behavior.actions.predict when the model runs inside the pipeline on tracks.jsonl.
+inference:
+  window_s: 3.2 # look back this far from each scoring time
+  stride_s: 1.0 # score each person once per this many seconds
+  min_pose_frames: 8 # skip windows with fewer frames that have keypoints
+  max_object_distance_m: 1.5 # an object nearer than this to the person is the interacting object
