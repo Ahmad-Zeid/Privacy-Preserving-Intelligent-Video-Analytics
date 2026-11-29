@@ -226,3 +226,19 @@ def test_cli_writes_valid_files_on_fixture(tmp_path):
     )
     validate_file("ownership", tmp_path / "ownership.jsonl")
     validate_file("events", tmp_path / "events.jsonl")
+
+
+def test_supporting_action_scores_land_in_evidence():
+    frames = scene(
+        6, lambda t: [bag(500), person(1, 500)] + ([person(3, 505)] if 2 <= t < 4 else [])
+    )
+    own = owned_by(frames, 1)
+    actions = {
+        3: [(2.5, {"transfer": 0.8, "carry": 0.1}), (5.9, {"transfer": 0.99})],  # 2nd after t_end
+        1: [(1.0, {"transfer": 0.6})],
+    }
+    evs = run_events(frames, own, IND_CFG, CFG, None, actions)
+    (ev,) = [e for e in evs if e.type == "handoff"]
+    assert ev.evidence.model_scores == {"action:transfer": 0.8}
+    (plain,) = events(frames, own, only="handoff")
+    assert plain.evidence.model_scores == {}
