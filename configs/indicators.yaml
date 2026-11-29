@@ -11,6 +11,7 @@ version: 1
 defaults:
   sample_fps: 10
   event_match_tolerance_s: 2.0 # used by evaluation when matching predicted to true events
+  max_gap_s: 1.0 # a condition missing from the tracks for less than this (detector flicker) does not end it
 
 indicators:
   unattended_object:
@@ -30,22 +31,28 @@ indicators:
     enabled: true
     description: Ownership moves from A to B while both are present and both touch the object.
     min_contact_overlap_s: 0.5
+    contact_overlap: 0.3 # touching = this fraction of the object's box lies inside the person's box
 
   taken_by_non_owner:
     enabled: true
     description: A non-owner picks up and moves the object without a handoff from the owner.
     min_contact_and_comotion_s: 1.0
+    contact_overlap: 0.3
+    min_object_motion_m: 0.5 # the object must move at least this far while the non-owner touches it
 
   object_left_in_zone:
     enabled: true
     description: Unattended/abandoned rule restricted to listed zones (e.g. tool/FOD near aircraft).
     base_rule: unattended_object
+    # Zones: listed names, else every zone whose `kind` is in zone_kinds, else every zone of the camera.
     zones: [] # zone names from configs/zones/<camera>.yaml
+    zone_kinds: [tool_control]
 
   restricted_zone_entry:
     enabled: true
     description: A tracked person's foot point enters a restricted polygon.
     zones: []
+    zone_kinds: [restricted]
 
   loitering:
     enabled: true
