@@ -1,9 +1,10 @@
-"""Skeleton graph for the keypoint-only action model: COCO-17 joints + 2 object nodes.
+"""Skeleton graphs for the keypoint action models.
 
-The object nodes are the top-left and bottom-right corners of the interacting object's box (no
-pixels), linked to both wrists. Pure skeletons do badly on object interactions (see
-docs/background/team2-literature-review.md section 2), and the box is information we already have
-in tracks.jsonl.
+- Pose (the required model): the 17 COCO joints only.
+- Pose + Object (extension): 17 joints + 2 object nodes, the top-left and bottom-right corners
+  of the selected nearby object's box (no pixels), linked to both wrists. Skeleton-only models do
+  badly on object interactions (docs/background/team2-literature-review.md section 2); this
+  extension tests whether object geometry, without appearance, closes that gap.
 """
 
 from __future__ import annotations
@@ -12,7 +13,7 @@ import numpy as np
 
 NUM_JOINTS = 17  # COCO order, as in contracts/schemas.py NUM_KEYPOINTS
 OBJ_TL, OBJ_BR = 17, 18
-NUM_NODES = 19
+NUM_NODES_WITH_OBJECT = 19
 L_WRIST, R_WRIST = 9, 10
 L_HIP, R_HIP = 11, 12
 
@@ -44,23 +45,32 @@ OBJECT_EDGES = [
     (OBJ_BR, L_WRIST),
     (OBJ_BR, R_WRIST),
 ]
-EDGES = COCO_EDGES + OBJECT_EDGES
 
 # Left/right joint pairs, swapped by the horizontal-flip augmentation.
 FLIP_PAIRS = [(1, 2), (3, 4), (5, 6), (7, 8), (9, 10), (11, 12), (13, 14), (15, 16)]
 
 
-def adjacency(num_nodes: int = NUM_NODES, edges: list[tuple[int, int]] = EDGES) -> np.ndarray:
-    """Symmetrically normalised adjacency with self-loops: D^-1/2 (A + I) D^-1/2."""
-    a = np.eye(num_nodes, dtype=np.float32)
-    for i, j in edges:
+def num_nodes(object_nodes: bool) -> int:
+    return NUM_NODES_WITH_OBJECT if object_nodes else NUM_JOINTS
+
+
+def edges(object_nodes: bool) -> list[tuple[int, int]]:
+    return COCO_EDGES + OBJECT_EDGES if object_nodes else list(COCO_EDGES)
+
+
+def adjacency(object_nodes: bool) -> np.ndarray:
+    """Symmetrically normalised adjacency with self-loops, D^-1/2 (A + I) D^-1/2 (one partition:
+    ST-GCN's "uniform" labelling, not its 3-subset spatial partitioning)."""
+    n = num_nodes(object_nodes)
+    a = np.eye(n, dtype=np.float32)
+    for i, j in edges(object_nodes):
         a[i, j] = a[j, i] = 1.0
     d = 1.0 / np.sqrt(a.sum(axis=1))
     return (a * d[:, None] * d[None, :]).astype(np.float32)
 
 
-def flip_permutation() -> np.ndarray:
-    perm = np.arange(NUM_NODES)
+def flip_permutation(n: int) -> np.ndarray:
+    perm = np.arange(n)
     for i, j in FLIP_PAIRS:
         perm[i], perm[j] = j, i
     return perm

@@ -1,0 +1,51 @@
+# ST-GCN Pose + Object: methodological EXTENSION. 17 joints + 2 nodes for the corners of the
+# nearest object box (label-free selection), still no pixels. Trained from scratch; compared with
+# stgcn_pose.yaml on the same split, classes and training settings.
+# python -m behavior.actions.train --config configs/actions/stgcn_pose_object.yaml --pose-dir DIR --out-dir DIR --seed 0
+
+run_name: stgcn-pose-object
+
+# PROVISIONAL class list. P2 owns the final taxonomy (classes under ~50 MEVA examples become
+# rule-only) and whether the task is single- or multi-label (MEVA activities can overlap in time).
+# It must match the `label` values in the pose manifest and P2's RGB model, for late fusion.
+classes:
+  - pick_up # person_picks_up_object
+  - put_down # person_puts_down_object
+  - carry # person_carries_heavy_object
+  - transfer # person_transfers_object
+  - enter # person_enters_through_structure
+  - exit # person_exits_through_structure
+  - sit_down # person_sits_down
+  - stand_up # person_stands_up
+  - phone # person_talks_on_phone, person_texts_on_phone
+
+data:
+  fps: 10 # must equal Team 1's perception.yaml sample_fps: the model sees one time scale
+  frames: 32 # window = 32 grid points at 10 fps = 3.1 s; same in training and deployment
+  min_keypoint_conf: 0.3 # joints below this RTMPose score are zeroed (Team 1's keypoint_threshold)
+  height_bins_px: [100, 200] # person-size ablation bins, fixed before seeing results
+  object_nodes: true # 19-node graph
+  object_max_distance_m: 1.5 # object selection (label-free): nearest candidate within this
+  person_height_m: 1.7 # metres per person box height, for the distance above
+  augment:
+    flip_prob: 0.5
+    scale_jitter: 0.1
+
+model:
+  channels: [64, 64, 128, 128, 256, 256]
+  strides: [1, 1, 2, 1, 2, 1]
+  temporal_kernel: 9
+  dropout: 0.1
+
+train:
+  epochs: 60
+  batch_size: 64
+  lr: 0.001
+  weight_decay: 0.0005
+  class_weighted_loss: true # inverse class frequency, from the train split only
+  num_workers: 2
+
+# behavior.actions.predict on tracks.jsonl (window length comes from data.frames / data.fps).
+inference:
+  stride_s: 1.0 # score each person once per this many seconds
+  min_pose_frames: 8 # skip windows with fewer grid points that have keypoints

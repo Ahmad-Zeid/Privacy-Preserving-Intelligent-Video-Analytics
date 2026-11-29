@@ -1,8 +1,9 @@
 """ST-GCN (Yan, Xiong, Lin, AAAI 2018), small and written from scratch for MEVA-sized data.
 
-Input (N, C, T, V): C = x, y, confidence; T frames; V = 19 graph nodes (17 joints + 2 object
-corners). Each block = graph conv (fixed normalised adjacency x learnable edge importance) then a
-temporal conv, with a residual connection. Output: class logits.
+Input (N, C, T, V): C = x, y, confidence; T frames; V = 17 joints (pose model) or 19 (pose +
+object-corner nodes). Each block = spatial graph conv (normalised adjacency x learnable edge
+importance, ST-GCN's single "uniform" partition) then a temporal conv over frames, with a residual
+connection. Global average over time and nodes, then a linear classifier. Output: class logits.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from behavior.actions.graph import NUM_NODES, adjacency
+from behavior.actions.graph import adjacency, num_nodes
 
 
 class GraphConv(nn.Module):
@@ -56,11 +57,12 @@ class STGCN(nn.Module):
         strides: tuple[int, ...] = (1, 1, 2, 1, 2, 1),
         temporal_kernel: int = 9,
         dropout: float = 0.1,
-        num_nodes: int = NUM_NODES,
+        object_nodes: bool = False,
     ):
         super().__init__()
-        a = torch.from_numpy(adjacency(num_nodes))
-        self.data_bn = nn.BatchNorm1d(in_channels * num_nodes)
+        a = torch.from_numpy(adjacency(object_nodes))
+        self.num_nodes = num_nodes(object_nodes)
+        self.data_bn = nn.BatchNorm1d(in_channels * self.num_nodes)
         blocks, c_prev = [], in_channels
         for c, s in zip(channels, strides, strict=True):
             blocks.append(STGCNBlock(c_prev, c, a, s, temporal_kernel, dropout))
@@ -76,12 +78,14 @@ class STGCN(nn.Module):
         return self.head(x.mean(dim=(2, 3)))
 
 
-def build_model(model_cfg: dict, num_classes: int) -> STGCN:
-    """`model_cfg` = the `model` section of configs/actions/stgcn.yaml."""
+def build_model(cfg: dict, num_classes: int) -> STGCN:
+    """`cfg` = a whole configs/actions/*.yaml; the graph follows `data.object_nodes`."""
+    model_cfg = cfg["model"]
     return STGCN(
         num_classes=num_classes,
         channels=tuple(model_cfg["channels"]),
         strides=tuple(model_cfg["strides"]),
         temporal_kernel=model_cfg["temporal_kernel"],
         dropout=model_cfg["dropout"],
+        object_nodes=cfg["data"]["object_nodes"],
     )

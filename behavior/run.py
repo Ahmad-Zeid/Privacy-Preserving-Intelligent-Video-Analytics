@@ -39,7 +39,7 @@ def run(
     if actions_model is not None:
         from behavior.actions.predict import ActionModel, score_tracks  # torch only when asked
 
-        actions = score_tracks(frames, ActionModel.load(actions_model), cfg["person_height_m"])
+        actions = score_tracks(frames, ActionModel.load(actions_model))
 
     ownership = compute_ownership(frames, cfg, indicators)
     zones = load_zones(zones_path)
