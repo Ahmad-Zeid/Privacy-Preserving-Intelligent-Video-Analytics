@@ -1,0 +1,29 @@
+# P3: frozen baseline: ImageNet OSNet x1.0, NO MEVID training, heads not blurred.
+# python -m perception.reid.train_osnet --config configs/reid/osnet_mevid.yaml --data-root ... --out-dir ...
+# Settings follow torchreid's OSNet recipe (Adam/AMSGrad, softmax + triplet, 256x128), scaled down to
+# fit a free Colab/Kaggle T4.
+
+model:
+  name: osnet_x1_0
+  # torchreid's ImageNet checkpoint; the notebook downloads it here with gdown.
+  imagenet_weights: ~/.cache/torch/checkpoints/osnet_x1_0_imagenet.pth
+
+blur_heads:
+  enabled: false
+  top_fraction: 0.25 # MEVID crops are tight person boxes: blur this top share (blur strength from configs/perception.yaml)
+
+data:
+  image_size: [256, 128] # height, width
+  train_frames_per_tracklet: 16 # evenly spaced frames kept per training tracklet
+  eval_frames_per_tracklet: 8 # frames averaged into one tracklet feature at test time
+  num_workers: 2
+
+train:
+  epochs: 0 # evaluate only
+  ids_per_batch: 16 # P
+  imgs_per_id: 4 # K -> batch of 64
+  lr: 0.0015
+  weight_decay: 0.0005
+  label_smoothing: 0.1
+  triplet_weight: 1.0
+  triplet_margin: 0.3
