@@ -68,7 +68,9 @@ def _read_names(path: Path) -> list[str]:
 
 
 def _read_table(path: Path, ncols: int | None = None) -> np.ndarray:
-    arr = np.loadtxt(path, dtype=np.int64, ndmin=2 if ncols else 1)
+    # MEVID writes integers in float format (np.savetxt default: "0.000000000000000000e+00"),
+    # so read floats and round, as Kitware's own loader does.
+    arr = np.rint(np.loadtxt(path, dtype=np.float64, ndmin=2 if ncols else 1)).astype(np.int64)
     if ncols and arr.shape[1] != ncols:
         raise ValueError(f"{path.name}: expected {ncols} columns, got {arr.shape[1]}")
     return arr

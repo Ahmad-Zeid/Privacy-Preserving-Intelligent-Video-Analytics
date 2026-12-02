@@ -82,6 +82,18 @@ def test_load_mevid_splits_and_paths(tmp_path):
     assert split.summary()["train"] == {"ids": 1, "outfits": 1, "tracklets": 1, "images": 4}
 
 
+def test_load_mevid_reads_float_formatted_tables(tmp_path):
+    # The real MEVID files store integers as floats, e.g. "0.000000000000000000e+00".
+    _fake_mevid(tmp_path)
+    for name in ("track_train_info.txt", "track_test_info.txt", "query_IDX.txt"):
+        f = tmp_path / name
+        rows = [[int(v) for v in ln.split()] for ln in f.read_text().splitlines() if ln.strip()]
+        np.savetxt(f, np.array(rows, dtype=float))
+    split = load_mevid(tmp_path)
+    assert (split.query[0].pid, split.query[0].camid, len(split.query[0].img_paths)) == (2, 330, 3)
+    assert (split.gallery[0].outfit, split.gallery[0].camid) == (2, 424)
+
+
 def test_load_mevid_reports_missing_files(tmp_path):
     with pytest.raises(FileNotFoundError, match="query_IDX.txt"):
         load_mevid(tmp_path)
