@@ -131,3 +131,16 @@ def test_osnet_embeddings_shape_and_norm():
     assert f.shape == (3, 512)
     assert np.allclose(np.linalg.norm(f, axis=1), 1.0, atol=1e-5)
     assert emb.embed([]).shape == (0, 512)
+
+
+def test_pk_sampler_covers_every_image_once_per_epoch():
+    pytest.importorskip("torch")
+    pytest.importorskip("cv2")
+    from perception.reid.train_osnet import PKSampler
+
+    labels = [lab for lab in range(10) for _ in range(20)]  # 10 people x 20 images
+    order = list(PKSampler(labels, p=2, k=4))
+    assert len(order) == 200 and sorted(order) == list(range(200))  # each image exactly once
+    for b in range(0, len(order), 8):  # every batch: 2 people x 4 images
+        batch = [labels[i] for i in order[b : b + 8]]
+        assert sorted({lab: batch.count(lab) for lab in batch}.values()) == [4, 4]

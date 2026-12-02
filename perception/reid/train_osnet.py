@@ -89,7 +89,12 @@ class TrainImages(Dataset):
 
 
 class PKSampler(Sampler[int]):
-    """Batches of P identities x K images each, which the triplet loss needs."""
+    """Batches of P identities x K images each, which the triplet loss needs.
+
+    One epoch uses every training image about once (torchreid's RandomIdentitySampler): each
+    identity's images are shuffled and cut into chunks of K, then batches take one chunk from each
+    of P identities that still have chunks left.
+    """
 
     def __init__(self, labels: list[int], p: int, k: int):
         self.by_label = defaultdict(list)
@@ -98,18 +103,20 @@ class PKSampler(Sampler[int]):
         self.p, self.k = p, k
 
     def __iter__(self):
-        labels = list(self.by_label)
-        random.shuffle(labels)
-        for s in range(0, len(labels) - self.p + 1, self.p):
-            for lab in labels[s : s + self.p]:
-                idx = self.by_label[lab]
-                if len(idx) >= self.k:
-                    yield from random.sample(idx, self.k)
-                else:  # too few images: repeat some
-                    yield from random.choices(idx, k=self.k)
+        chunks = {}
+        for lab, idx in self.by_label.items():
+            idx = list(idx) if len(idx) >= self.k else random.choices(idx, k=self.k)
+            random.shuffle(idx)
+            chunks[lab] = [idx[i : i + self.k] for i in range(0, len(idx) - self.k + 1, self.k)]
+        available = [lab for lab in chunks if chunks[lab]]
+        while len(available) >= self.p:
+            for lab in random.sample(available, self.p):
+                yield from chunks[lab].pop()
+                if not chunks[lab]:
+                    available.remove(lab)
 
-    def __len__(self) -> int:
-        return (len(self.by_label) // self.p) * self.p * self.k
+    def __len__(self) -> int:  # upper bound: the last few chunks are dropped when < P ids remain
+        return sum(max(len(v), self.k) // self.k * self.k for v in self.by_label.values())
 
 
 def batch_hard_triplet(feats: torch.Tensor, labels: torch.Tensor, margin: float) -> torch.Tensor:
@@ -120,7 +127,14 @@ def batch_hard_triplet(feats: torch.Tensor, labels: torch.Tensor, margin: float)
     return torch.relu(hardest_pos - hardest_neg + margin).mean()
 
 
-def train(model: nn.Module, split, cfg: dict, reader: CropReader, device: str) -> list[dict]:
+def train(
+    model: nn.Module,
+    split,
+    cfg: dict,
+    reader: CropReader,
+    device: str,
+    checkpoint: Path | None = None,
+) -> list[dict]:
     t = cfg["train"]
     ds = TrainImages(split.train, cfg, reader)
     model.classifier = nn.Linear(model.feature_dim, len(ds.label_of))
@@ -157,6 +171,8 @@ def train(model: nn.Module, split, cfg: dict, reader: CropReader, device: str) -
         row = {"epoch": epoch + 1, "loss": total / max(n, 1), "sec": time.perf_counter() - t0}
         history.append(row)
         print(json.dumps(row), flush=True)
+        if checkpoint is not None:  # survive a Colab disconnect: keep the latest weights
+            torch.save(model.state_dict(), checkpoint)
     return history
 
 
@@ -216,9 +232,8 @@ def run(
         loaded, _ = load_pretrained(model, Path(weights).expanduser())
         print(f"loaded {len(loaded)} ImageNet tensors from {weights}")
 
-    history = train(model, split, cfg, reader, device) if cfg["train"]["epochs"] > 0 else []
-    if history:
-        torch.save(model.state_dict(), out_dir / "model.pth")
+    ckpt = out_dir / "model.pth"
+    history = train(model, split, cfg, reader, device, ckpt) if cfg["train"]["epochs"] > 0 else []
 
     h, w = cfg["data"]["image_size"]
     embedder = OSNetEmbedder(model=model, image_size=(h, w), device=device)
