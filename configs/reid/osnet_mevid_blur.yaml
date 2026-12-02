@@ -27,3 +27,4 @@ train:
   label_smoothing: 0.1
   triplet_weight: 1.0
   triplet_margin: 0.3
+  log_every: 100 # print progress every 100 batches

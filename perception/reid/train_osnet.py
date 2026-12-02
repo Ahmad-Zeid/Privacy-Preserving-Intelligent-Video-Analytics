@@ -167,6 +167,15 @@ def train(
             loss.backward()
             opt.step()
             total, n = total + loss.item(), n + 1
+            if n % t["log_every"] == 0:  # progress inside the epoch, so a slow run is visible
+                sec = time.perf_counter() - t0
+                left = (len(loader) - n) * sec / n
+                prog = {"epoch": epoch + 1, "batch": n, "of": len(loader), "loss": total / n}
+                prog |= {
+                    "img_per_s": round(n * x.shape[0] / sec),
+                    "epoch_min_left": round(left / 60, 1),
+                }
+                print(json.dumps(prog), flush=True)
         sched.step()
         row = {"epoch": epoch + 1, "loss": total / max(n, 1), "sec": time.perf_counter() - t0}
         history.append(row)
