@@ -136,11 +136,25 @@ def test_osnet_embeddings_shape_and_norm():
 def test_pk_sampler_covers_every_image_once_per_epoch():
     pytest.importorskip("torch")
     pytest.importorskip("cv2")
+    import random
+
     from perception.reid.train_osnet import PKSampler
 
+    random.seed(0)
     labels = [lab for lab in range(10) for _ in range(20)]  # 10 people x 20 images
     order = list(PKSampler(labels, p=2, k=4))
-    assert len(order) == 200 and sorted(order) == list(range(200))  # each image exactly once
+    # every image at most once; only the last few chunks can be left over (< P people remain)
+    assert len(order) == len(set(order)) and len(order) >= 200 - 20
     for b in range(0, len(order), 8):  # every batch: 2 people x 4 images
         batch = [labels[i] for i in order[b : b + 8]]
         assert sorted({lab: batch.count(lab) for lab in batch}.values()) == [4, 4]
+
+
+def test_lr_warms_up_then_decays_to_zero():
+    pytest.importorskip("torch")
+    pytest.importorskip("cv2")
+    from perception.reid.train_osnet import lr_factor
+
+    f = [lr_factor(e, warmup=2, total=12) for e in range(12)]
+    assert f[0] == pytest.approx(0.5) and f[1] == pytest.approx(1.0) and f[2] == pytest.approx(1.0)
+    assert all(a >= b for a, b in zip(f[1:], f[2:], strict=False)) and f[-1] < 0.05

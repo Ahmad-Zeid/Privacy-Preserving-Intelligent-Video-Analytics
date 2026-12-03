@@ -14,17 +14,19 @@ blur_heads:
 
 data:
   image_size: [256, 128] # height, width
-  train_frames_per_tracklet: 16 # evenly spaced frames kept per training tracklet
+  train_frames_per_tracklet: 8 # evenly spaced frames kept per training tracklet (~50k images)
   eval_frames_per_tracklet: 8 # frames averaged into one tracklet feature at test time
   num_workers: 2
 
 train:
-  epochs: 20
+  epochs: 12 # ~4.5 min each on a free T4, fits one Colab session
   ids_per_batch: 16 # P
   imgs_per_id: 4 # K -> batch of 64
-  lr: 0.0015
+  lr: 0.00035 # 0.0015 collapsed the model (loss stuck at chance level, Dec 3 run)
+  warmup_epochs: 2 # linear warm-up, then cosine decay
   weight_decay: 0.0005
   label_smoothing: 0.1
   triplet_weight: 1.0
   triplet_margin: 0.3
   log_every: 100 # print progress every 100 batches
+  eval_every: 3 # score on the test set every 3 epochs (~2 min) to see it learning

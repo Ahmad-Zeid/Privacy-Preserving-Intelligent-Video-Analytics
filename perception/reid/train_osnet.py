@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import subprocess
 import time
@@ -127,6 +128,13 @@ def batch_hard_triplet(feats: torch.Tensor, labels: torch.Tensor, margin: float)
     return torch.relu(hardest_pos - hardest_neg + margin).mean()
 
 
+def lr_factor(epoch: int, warmup: int, total: int) -> float:
+    """Linear warm-up over `warmup` epochs, then cosine decay to 0 at `total`."""
+    if epoch < warmup:
+        return (epoch + 1) / warmup
+    return 0.5 * (1 + math.cos(math.pi * (epoch - warmup) / max(total - warmup, 1)))
+
+
 def train(
     model: nn.Module,
     split,
@@ -135,6 +143,7 @@ def train(
     device: str,
     checkpoint: Path | None = None,
 ) -> list[dict]:
+    """Train in place. With `checkpoint`, saves after every epoch and resumes from it if present."""
     t = cfg["train"]
     ds = TrainImages(split.train, cfg, reader)
     model.classifier = nn.Linear(model.feature_dim, len(ds.label_of))
@@ -151,10 +160,20 @@ def train(
     opt = torch.optim.Adam(
         model.parameters(), lr=t["lr"], weight_decay=t["weight_decay"], amsgrad=True
     )
-    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=t["epochs"])
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt, lambda e: lr_factor(e, t["warmup_epochs"], t["epochs"])
+    )
     ce = nn.CrossEntropyLoss(label_smoothing=t["label_smoothing"])
-    history = []
-    for epoch in range(t["epochs"]):
+    history, first = [], 0
+    if checkpoint is not None and checkpoint.exists():  # resume after a Colab disconnect
+        state = torch.load(checkpoint, map_location=device, weights_only=False)
+        model.load_state_dict(state["model"])
+        opt.load_state_dict(state["opt"])
+        sched.load_state_dict(state["sched"])
+        history, first = state["history"], state["epoch"]
+        print(f"resumed from {checkpoint} after epoch {first}", flush=True)
+
+    for epoch in range(first, t["epochs"]):
         model.train()
         t0, total, n = time.perf_counter(), 0.0, 0
         for x, y in loader:
@@ -172,16 +191,31 @@ def train(
                 left = (len(loader) - n) * sec / n
                 prog = {"epoch": epoch + 1, "batch": n, "of": len(loader), "loss": total / n}
                 prog |= {
+                    # spread of the features across the batch: near 0 = collapsed model
+                    "feat_std": round(float(feats.detach().std(0).mean()), 4),
+                    "lr": opt.param_groups[0]["lr"],
                     "img_per_s": round(n * x.shape[0] / sec),
                     "epoch_min_left": round(left / 60, 1),
                 }
                 print(json.dumps(prog), flush=True)
         sched.step()
         row = {"epoch": epoch + 1, "loss": total / max(n, 1), "sec": time.perf_counter() - t0}
+        if t["eval_every"] and (epoch + 1) % t["eval_every"] == 0 and epoch + 1 < t["epochs"]:
+            h, w = cfg["data"]["image_size"]
+            s = score(
+                OSNetEmbedder(model=model, image_size=(h, w), device=device), split, cfg, reader
+            )
+            row |= {
+                "test_mAP": round(s["standard"]["mAP"], 4),
+                "test_rank1": round(s["standard"]["rank1"], 4),
+                "test_same_outfit_mAP": round(s["same_outfit"]["mAP"], 4),
+            }
         history.append(row)
         print(json.dumps(row), flush=True)
-        if checkpoint is not None:  # survive a Colab disconnect: keep the latest weights
-            torch.save(model.state_dict(), checkpoint)
+        if checkpoint is not None:  # survive a Colab disconnect: keep everything needed to resume
+            state = {"model": model.state_dict(), "opt": opt.state_dict()}
+            state |= {"sched": sched.state_dict(), "history": history, "epoch": epoch + 1}
+            torch.save(state, checkpoint)
     return history
 
 
@@ -241,8 +275,10 @@ def run(
         loaded, _ = load_pretrained(model, Path(weights).expanduser())
         print(f"loaded {len(loaded)} ImageNet tensors from {weights}")
 
-    ckpt = out_dir / "model.pth"
-    history = train(model, split, cfg, reader, device, ckpt) if cfg["train"]["epochs"] > 0 else []
+    history = []
+    if cfg["train"]["epochs"] > 0:
+        history = train(model, split, cfg, reader, device, out_dir / "checkpoint.pth")
+        torch.save(model.state_dict(), out_dir / "model.pth")
 
     h, w = cfg["data"]["image_size"]
     embedder = OSNetEmbedder(model=model, image_size=(h, w), device=device)
