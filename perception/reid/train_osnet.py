@@ -164,14 +164,17 @@ def train(
         opt, lambda e: lr_factor(e, t["warmup_epochs"], t["epochs"])
     )
     ce = nn.CrossEntropyLoss(label_smoothing=t["label_smoothing"])
-    history, first = [], 0
+    history, first, low = [], 0, 0
     if checkpoint is not None and checkpoint.exists():  # resume after a Colab disconnect
         state = torch.load(checkpoint, map_location=device, weights_only=False)
-        model.load_state_dict(state["model"])
-        opt.load_state_dict(state["opt"])
-        sched.load_state_dict(state["sched"])
-        history, first = state["history"], state["epoch"]
-        print(f"resumed from {checkpoint} after epoch {first}", flush=True)
+        if state.get("config") == cfg:
+            model.load_state_dict(state["model"])
+            opt.load_state_dict(state["opt"])
+            sched.load_state_dict(state["sched"])
+            history, first = state["history"], state["epoch"]
+            print(f"resumed from {checkpoint} after epoch {first}", flush=True)
+        else:  # a checkpoint from other settings must not be continued
+            print(f"{checkpoint} was made with a different config: starting fresh", flush=True)
 
     for epoch in range(first, t["epochs"]):
         model.train()
@@ -179,9 +182,11 @@ def train(
         for x, y in loader:
             x, y = x.to(device, non_blocking=True), y.to(device, non_blocking=True)
             logits, feats = model(x)
-            loss = ce(logits, y) + t["triplet_weight"] * batch_hard_triplet(
-                feats, y, t["triplet_margin"]
-            )
+            loss = ce(logits, y)
+            if t["triplet_weight"] > 0:
+                loss = loss + t["triplet_weight"] * batch_hard_triplet(
+                    feats, y, t["triplet_margin"]
+                )
             opt.zero_grad(set_to_none=True)
             loss.backward()
             opt.step()
@@ -198,6 +203,12 @@ def train(
                     "epoch_min_left": round(left / 60, 1),
                 }
                 print(json.dumps(prog), flush=True)
+                low = low + 1 if prog["feat_std"] < t["collapse_feat_std"] else 0
+                if low >= t["collapse_patience"]:  # stop early instead of wasting the GPU session
+                    raise RuntimeError(
+                        f"model collapsed: feat_std < {t['collapse_feat_std']} for {low} progress "
+                        "lines in a row (every crop gets the same embedding). Stopping."
+                    )
         sched.step()
         row = {"epoch": epoch + 1, "loss": total / max(n, 1), "sec": time.perf_counter() - t0}
         if t["eval_every"] and (epoch + 1) % t["eval_every"] == 0 and epoch + 1 < t["epochs"]:
@@ -213,7 +224,7 @@ def train(
         history.append(row)
         print(json.dumps(row), flush=True)
         if checkpoint is not None:  # survive a Colab disconnect: keep everything needed to resume
-            state = {"model": model.state_dict(), "opt": opt.state_dict()}
+            state = {"model": model.state_dict(), "opt": opt.state_dict(), "config": cfg}
             state |= {"sched": sched.state_dict(), "history": history, "epoch": epoch + 1}
             torch.save(state, checkpoint)
     return history

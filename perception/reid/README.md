@@ -34,11 +34,14 @@ that matters for tracking within one video, changed-outfit is known to be near-u
   pose-based head box per crop is possible later if we want the exact pipeline behaviour.
 - **Logging is a local `metrics.json`** (git commit, config, seed, dataset summary, scores), saved to
   Drive by the notebook. W&B sign-up is blocked from Lebanon (CoreWeave block page), so W&B is off.
-- Training recipe: softmax (label smoothing 0.1) + batch-hard triplet (margin 0.3), Adam/AMSGrad,
-  256×128, P16×K4 batches. **lr 3.5e-4 with 2 warm-up epochs then cosine, 12 epochs, 8 frames per
-  tracklet (~50k images/epoch, ~4.5 min on a free T4).** torchreid's lr 1.5e-3 collapsed the model on
-  MEVID (Dec 3: loss stuck at the chance level ln(104) + margin ≈ 4.9 from epoch 2). Progress lines print
-  `feat_std` (near 0 = collapsed) and test scores every 3 epochs (monitoring only, no model selection).
+- Training recipe: **softmax only** (label smoothing 0.1), as torchreid trains OSNet by default; Adam/AMSGrad
+  lr 3.5e-4, 2 warm-up epochs then cosine, 12 epochs, 8 frames per tracklet (~50k images/epoch, ~4.5 min
+  on a free T4), 256×128, P16×K4 batches.
+- **Why no triplet loss:** with softmax + batch-hard triplet (margin 0.3) the model collapsed in epoch 1 on
+  MEVID, twice (Dec 2–3, at lr 1.5e-3 and 3.5e-4): every crop got the same embedding (`feat_std` → 0) and
+  the loss sat at ln(104) + 0.3 = 4.9, i.e. the classifier guessing the class prior plus the bare margin.
+  The code keeps `triplet_weight` as an option. Progress lines print `feat_std`; the run stops itself if
+  it stays under 0.01 for 3 lines. Test scores every 3 epochs are for monitoring only, no model selection.
 - `checkpoint.pth` is saved to Drive after every epoch; rerunning the same command resumes from it after
   a Colab disconnect (the data must be downloaded again).
 - MEVID data is MEVA (CC BY 4.0, credit Kitware and IARPA); the licence file ships in Kitware/MEVID.
