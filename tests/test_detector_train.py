@@ -1,0 +1,91 @@
+"""Detector training wrapper, with a fake RF-DETR (no torch, no downloads)."""
+
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from perception.detector.train import best_scores, leaderboard, train
+
+CONFIG = Path(__file__).resolve().parents[1] / "configs/detector/rfdetr_s_pseudolabel.yaml"
+
+
+@pytest.fixture
+def data_root(tmp_path):
+    coco = {
+        "images": [{"id": 1, "file_name": "a.jpg", "width": 10, "height": 10}],
+        "annotations": [{"id": 1, "image_id": 1, "category_id": 1, "bbox": [0, 0, 5, 5]}],
+        "categories": [{"id": 1, "name": "person"}],
+    }
+    for split in ("train", "valid"):
+        d = tmp_path / "data/labels/sam3_pseudo_v1" / split
+        d.mkdir(parents=True)
+        (d / "_annotations.coco.json").write_text(json.dumps(coco))
+    return tmp_path / "data"
+
+
+@pytest.fixture
+def calls(monkeypatch):
+    """Replace rfdetr with a fake that records train() calls and writes the files RF-DETR writes."""
+    seen = []
+
+    class FakeModel:
+        def train(self, **kw):
+            seen.append(kw)
+            out = Path(kw["output_dir"])
+            (out / "last.ckpt").touch()
+            (out / "metrics.csv").write_text("epoch,val/mAP_50_95\n0,0.3\n1,0.5\n2,0.4\n")
+
+    monkeypatch.setitem(sys.modules, "rfdetr", SimpleNamespace(RFDETRSmall=FakeModel))
+    return seen
+
+
+def test_run_is_recorded_and_resumes(data_root, calls):
+    run = train(CONFIG, data_root, seed=3)
+    out = data_root.parent / "runs/rfdetr-s-pseudolabel-s3"
+    assert json.loads((out / "run.json").read_text()) == run
+    assert run["seed"] == 3 and run["git_commit"]
+    assert run["dataset"]["train"]["classes"] == ["person"]
+    assert run["best_val"] == {"val/mAP_50_95": 0.5}
+    assert calls[0]["resume"] is None and calls[0]["seed"] == 3
+
+    train(CONFIG, data_root, seed=3)
+    assert len(calls) == 1  # finished: not repeated
+
+    del run["best_val"]  # as after a disconnect
+    (out / "run.json").write_text(json.dumps(run))
+    train(CONFIG, data_root, seed=3)
+    assert calls[1]["resume"] == str(out / "last.ckpt")
+
+
+def test_leaderboard_sorts_finished_runs(tmp_path):
+    for name, score in {"a": 0.2, "b": 0.6, "unfinished": None}.items():
+        (tmp_path / name).mkdir()
+        run = {"best_val": {"val/mAP_50": 0.9, "val/mAP_50_95": score}} if score else {}
+        (tmp_path / name / "run.json").write_text(json.dumps(run))
+    assert leaderboard(tmp_path) == [(0.6, "b"), (0.2, "a")]
+
+
+def test_changed_labels_do_not_continue_an_old_run(data_root, calls):
+    train(CONFIG, data_root)
+    ann = data_root / "labels/sam3_pseudo_v1/train/_annotations.coco.json"
+    ann.write_text(ann.read_text().replace("person", "backpack"))
+    with pytest.raises(ValueError, match="other settings or data"):
+        train(CONFIG, data_root)
+    assert len(calls) == 1
+
+
+def test_missing_split_is_reported(data_root, calls):
+    (data_root / "labels/sam3_pseudo_v1/valid/_annotations.coco.json").unlink()
+    with pytest.raises(FileNotFoundError, match="valid"):
+        train(CONFIG, data_root)
+
+
+def test_best_scores_skips_empty_cells(tmp_path):
+    f = tmp_path / "metrics.csv"
+    f.write_text(
+        "epoch,train/loss,val/mAP_50_95,val/ema_mAP_50_95\n0,9,,\n0,,0.2,0.1\n1,,0.1,0.3\n"
+    )
+    assert best_scores(f) == {"val/mAP_50_95": 0.2, "val/ema_mAP_50_95": 0.3}

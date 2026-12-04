@@ -82,8 +82,12 @@ train(config="configs/detector/rfdetr_s_pseudolabel.yaml", data_root=DATA_ROOT, 
 ```
 
 - Start from [notebooks/colab_template.ipynb](notebooks/colab_template.ipynb).
-- **`GH_TOKEN`**: the repo is private, so each person creates a GitHub fine-grained personal access
-  token with read-only *Contents* access to this repo only, and stores it in Colab/Kaggle Secrets.
+- **`GH_TOKEN`**: the repo is private, so each person creates a GitHub **classic** personal access token
+  with the `repo` scope and a short expiry, and stores it in Colab/Kaggle Secrets. (Fine-grained tokens
+  only work for the repo owner.) It can open all your private repos, so never share it.
+- **Colab from VS Code** (Google's Colab extension): Secrets don't work there. Ask for tokens with `getpass`,
+  and upload the code as one file made with `git bundle create outputs/faceblind.bundle HEAD`, which
+  needs no `GH_TOKEN`. Example: `notebooks/team1/wh-rfdetr-pseudolabel.ipynb`.
 - **Fix a bug you find on Colab in the repo, not the notebook**: edit locally, push
   to your branch, `!git pull` in Colab, re-run. Never let code exist only inside a notebook.
 - Name notebooks `notebooks/team1/<initials>-<topic>.ipynb`. One owner per notebook, so no merge

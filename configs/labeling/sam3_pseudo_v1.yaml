@@ -1,0 +1,21 @@
+# P1: SAM 3 pseudo-labels for RF-DETR (no human labels). Used by perception/labeling/sam3_labels.py.
+# Changed something here? Change `output` too, so old and new labels never mix.
+
+output: labels/sam3_pseudo_v1 # under data_root; detector configs point here
+model: facebook/sam3
+classes: [person, backpack, handbag, suitcase] # words SAM 3 looks for = classes of the pipeline
+score_threshold: 0.5 # drop boxes SAM 3 is less sure about
+duplicate_iou: 0.7 # same bag found as backpack AND handbag: keep the surer one
+
+# Every MEVA clip of Team 2's provisional split (branch mariam/meva-split), split by date and hour so one
+# moment is never in two of them. Nobody trains on or picks models with the test clips.
+clips:
+  valid: data/splits/detector_valid.txt # 149 clips, labeled first
+  test: data/splits/detector_test.txt # 111 clips, only for the final score
+  train: data/splits/detector_train.txt # 324 clips
+every_seconds: # one frame every N seconds of each 5-minute clip
+  valid: 20
+  test: 20
+  train: 5
+max_width: 1280 # SAM 3 sees the full frame; the saved picture is shrunk (RF-DETR trains at 512-704 px)
+download_workers: 4 # clips downloaded and decoded ahead while the GPU labels

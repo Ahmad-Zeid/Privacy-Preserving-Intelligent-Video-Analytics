@@ -24,6 +24,19 @@ def blur_region(img: np.ndarray, box: np.ndarray, cfg: dict[str, Any]) -> None:
     roi[:] = cv2.GaussianBlur(big, (0, 0), cfg["gaussian_sigma"])
 
 
+def blur_crop_head(crop: np.ndarray, top_fraction: float, blur_cfg: dict[str, Any]) -> np.ndarray:
+    """Blur the top `top_fraction` of a person crop (copy), with the same blur as the pipeline.
+
+    Used for the re-ID "heads blurred" ablation on MEVID crops, which are tight person boxes, so the
+    head sits in the top part. Same over-blurring fallback the pipeline uses when no head joint is
+    found (`head_box.fallback_top_fraction`), with no pose model, so it is fast over 100k crops.
+    """
+    out = crop.copy()
+    h, w = out.shape[:2]
+    blur_region(out, np.array([0, 0, w, max(2, round(top_fraction * h))]), blur_cfg)
+    return out
+
+
 class HeadBlurrer:
     def __init__(self, cfg: dict[str, Any]):
         from rtmlib import RTMPose
