@@ -3,6 +3,8 @@
     from perception.labeling.sam3_labels import label
     label(config="configs/labeling/sam3_pseudo_v1.yaml", data_root="/content/data", backup=DRIVE)
 
+or, on a machine with several GPUs: python -m perception.labeling.sam3_labels --help
+
 Needs a GPU and a Hugging Face token (HF_TOKEN) with access to SAM 3. Writes the dataset folder that
 perception/detector/train.py reads. Each finished clip is also saved as one archive in `backup`, so
 the same command continues after a disconnect, even on a new machine.
@@ -10,10 +12,13 @@ the same command continues after a disconnect, even on a new machine.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import random
 import shutil
+import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -26,6 +31,8 @@ from typing import Any
 
 import numpy as np
 import yaml
+
+from perception.gpus import gpu_env, gpu_ids, run_on_gpus
 
 REPO = Path(__file__).resolve().parents[2]
 HELD_OUT = [REPO / "data/splits/golden_clips.txt", REPO / "data/splits/detector_test.txt"]
@@ -206,8 +213,13 @@ def label(
     backup: str | Path | None = None,
     max_clips: int | None = None,
     labeler=None,
+    shard: tuple[int, int] | None = None,
 ) -> Path:
-    """Label the config's clips, return the dataset folder. `max_clips` per split: for a trial."""
+    """Label the config's clips, return the dataset folder. `max_clips` per split: for a trial.
+
+    `shard` (i, n): only every n-th clip, starting at i, and no annotation files. Then run once more
+    without it to put the parts together.
+    """
     cfg = yaml.safe_load(Path(config).read_text())
     clips = {s: (REPO / f).read_text().split() for s, f in cfg["clips"].items()}
     check_clips(clips)
@@ -218,11 +230,14 @@ def label(
     cfg_file = saved / "config.json"
     if cfg_file.exists() and json.loads(cfg_file.read_text()) != cfg:
         raise ValueError(f"{saved} was made with other settings: use a new `output`")
-    cfg_file.write_text(json.dumps(cfg, indent=2) + "\n")
+    if not cfg_file.exists():
+        cfg_file.write_text(json.dumps(cfg, indent=2) + "\n")
 
     for split, ids in clips.items():
         random.Random(0).shuffle(ids)  # so a part of the list is already a varied dataset
         ids = ids[:max_clips]
+        if shard:
+            ids = ids[shard[0] :: shard[1]]
         todo = []
         for clip in ids:
             archive = saved / f"{clip}.tar"
@@ -249,11 +264,44 @@ def label(
             left = (time.perf_counter() - start) / n * (len(todo) - n) / 60
             line = f"{split} {n}/{len(todo)} {clip}: {len(found)} frames, {boxes} boxes"
             print(f"{line}, {left:.0f} min left", flush=True)
+        if shard:
+            continue
         done = [f for c in ids for f in json.loads((out / f"clips/{c}.json").read_text())]
         (out / split).mkdir(exist_ok=True)
         ann = json.dumps(to_coco(done, cfg["classes"]))
         (out / split / "_annotations.coco.json").write_text(ann)
     return out
+
+
+def label_on_all_gpus(
+    config: str | Path,
+    data_root: str | Path,
+    backup: str | Path | None = None,
+    max_clips: int | None = None,
+    gpus: list[str] | None = None,
+) -> Path:
+    """Like label(), with one process per GPU."""
+    gpus = gpus or gpu_ids()
+    if len(gpus) > 1:
+        label(
+            config, data_root, backup, max_clips=0
+        )  # writes the settings file once, labels nothing
+        cmd = [sys.executable, "-m", "perception.labeling.sam3_labels"]
+        cmd += [
+            "--config",
+            str(Path(config).resolve()),
+            "--data-root",
+            str(Path(data_root).resolve()),
+        ]
+        cmd += ["--backup", str(Path(backup).resolve())] if backup else []
+        cmd += ["--max-clips", str(max_clips)] if max_clips is not None else []
+
+        def work(i, gpu):
+            part = [*cmd, "--shard", str(i), str(len(gpus))]
+            subprocess.run(part, env=gpu_env(gpu), cwd=REPO, check=True)
+
+        run_on_gpus(range(len(gpus)), work, gpus)
+    return label(config, data_root, backup, max_clips)
 
 
 def preview(dataset_dir: str | Path, split: str = "train", n: int = 8) -> list[np.ndarray]:
@@ -274,3 +322,21 @@ def preview(dataset_dir: str | Path, split: str = "train", n: int = 8) -> list[n
             cv2.putText(bgr, text, (x, max(y - 6, 20)), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
         out.append(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
     return out
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    p.add_argument("--config", type=Path, required=True)
+    p.add_argument("--data-root", type=Path, required=True)
+    p.add_argument("--backup", type=Path)
+    p.add_argument("--max-clips", type=int, help="per split: for a trial")
+    p.add_argument("--shard", type=int, nargs=2, metavar=("I", "N"), help="used for each GPU")
+    a = p.parse_args(argv)
+    if a.shard:
+        label(a.config, a.data_root, a.backup, a.max_clips, shard=tuple(a.shard))
+    else:
+        label_on_all_gpus(a.config, a.data_root, a.backup, a.max_clips)
+
+
+if __name__ == "__main__":
+    main()
