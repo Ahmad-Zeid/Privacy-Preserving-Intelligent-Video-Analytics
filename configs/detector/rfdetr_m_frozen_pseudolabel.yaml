@@ -1,0 +1,22 @@
+# P1: like rfdetr_m_pseudolabel.yaml, but the image backbone stays frozen.
+# To compare settings, copy this file and change `name` plus what differs.
+
+name: rfdetr-m-frozen # run folder is <name>-s<seed>
+model: medium # nano | small | medium | base | large (never XL/2XL: license)
+dataset: labels/sam3_pseudo_v1 # under data_root, COCO format (layout: perception/detector/train.py)
+model_options: {freeze_encoder: true} # passed to the RF-DETR model
+
+labels:
+  damaged_train: 0.4 # share of pictures made blurry, noisy, dark, low-res or badly compressed
+  damaged_valid: 0.4 # same for validation, so models are picked for bad cameras too
+
+train: # passed as-is to RF-DETR's train()
+  epochs: 20
+  batch_size: 4 # x grad_accum_steps = 16 images per update
+  grad_accum_steps: 4
+  lr: 0.0001
+  early_stopping: true
+  early_stopping_patience: 5
+  num_workers: 4
+  checkpoint_interval: 100 # only the latest and best checkpoints: saves 1 GB of Drive per run
+  tensorboard: false
