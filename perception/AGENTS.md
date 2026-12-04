@@ -40,6 +40,9 @@ pipeline = video path + config → `tracks.jsonl`.
 - AUB V100 (sm_70): install PyTorch **CUDA 12.6** wheels; 12.8+ builds dropped Volta.
 - Kaggle: pick **T4**, not P100.
 - MEVA only boxes people who are *in an activity* — don't train or score a general tracker on it.
+- MEVA gives a person a new track ID for each activity: person counts from its annotations are track counts, not people.
+- MEVA types many bags as `other`, not `bag`, and writes types in lowercase (`person`, `bag`, `other`).
+- No test clip has a MEVA abandon activity; the only `person_abandons_package` clip is in `detector_valid.txt`.
 - Re-ID across outfit changes is effectively unsolved (MEVID best ≈ 4% mAP changed-clothes). Scope:
   reconnect a person within one video, same outfit.
 - RF-DETR: only N–L are Apache 2.0. Never XL/2XL. Never Ultralytics.
