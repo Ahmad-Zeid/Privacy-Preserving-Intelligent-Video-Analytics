@@ -30,6 +30,10 @@ perception = [
 behavior = [
     "torch>=2.4",
     "torchvision>=0.19",
+    "opencv-python-headless>=4.9",  # video frame loading in clip_loader
+    "transformers>=4.57",           # Qwen3-VL (requires 4.57+)
+    "accelerate>=0.26",             # device_map and 4-bit quant support
+    "Pillow>=10.0",                 # PIL images for VLM input
 ]
 # Team 1: API and end-to-end runner.
 serving = [
