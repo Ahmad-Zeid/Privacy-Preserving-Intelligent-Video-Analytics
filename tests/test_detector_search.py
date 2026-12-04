@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 
-from perception.detector.search import sample_trials, search, trial_config
+from perception.detector.search import repeat, sample_trials, search, trial_config
 from perception.detector.train import dataset_view
 
 CONFIG = Path(__file__).resolve().parents[1] / "configs/detector/search.yaml"
@@ -62,3 +62,17 @@ def test_dataset_view_filters_training_labels_only(tmp_path):
     assert [a["score"] for a in read("train")["annotations"]] == [0.9]
     assert len(read("train")["images"]) == 5 and len(read("valid")["images"]) == 2
     assert (view / "train/clip/0.jpg").read_text() == "picture"
+
+
+def test_repeat_trains_the_same_settings_with_other_seeds(tmp_path):
+    (tmp_path / "best").mkdir()
+    run = {"config": {"name": "x"}, "best_val": {"val/mAP_50_95": 0.5}}
+    (tmp_path / "best/run.json").write_text(json.dumps(run))
+    seen = []
+
+    def fake_run(cfg, data_root, out, seed, keep_weights):
+        seen.append((cfg["name"], out.name, seed))
+        return 0.6
+
+    assert repeat(tmp_path / "best", tmp_path, run=fake_run) == [0.5, 0.6, 0.6]
+    assert seen == [("x", "best-seed1", 1), ("x", "best-seed2", 2)]

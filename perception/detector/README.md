@@ -7,7 +7,7 @@ the frames, RF-DETR learns from them. P2 trains the same model on human-correcte
 
 | File | What |
 |---|---|
-| `../labeling/sam3_labels.py` | Downloads 473 MEVA clips (324 train, 149 valid), labels about 21,000 frames with SAM 3, writes a COCO dataset |
+| `../labeling/sam3_labels.py` | Downloads 584 MEVA clips (324 train, 149 valid, 111 test), labels about 24,000 frames with SAM 3, writes a COCO dataset |
 | `search.py` | Hyperparameter search over `train.py` |
 | `train.py` | Fine-tunes RF-DETR on a COCO dataset. **Shared with P2** |
 | `../../evaluation/team1/detection_map.py` | mAP per class: ready-made RF-DETR next to the fine-tuned one |
@@ -29,7 +29,14 @@ the frames, RF-DETR learns from them. P2 trains the same model on human-correcte
 |---|---|
 | `rfdetr_m_pseudolabel.yaml` | standard settings, the whole model learns: the first result |
 | `search.yaml` | 30 settings drawn at random from 11 options: size, full / frozen backbone / LoRA, picture size, learning rates, how sure SAM 3's labels must be. The best 8 get more time, the best 2 a full training |
-| `rfdetr_m_frozen_pseudolabel.yaml`, `rfdetr_m_lora_pseudolabel.yaml` | standard settings, only the tuning type changes: a clean comparison for the report |
+| `rfdetr_m_frozen_pseudolabel.yaml`, `rfdetr_m_lora_pseudolabel.yaml`, `rfdetr_m_clean_pseudolabel.yaml` | standard settings with one change (tuning type, or no damaged pictures): clean comparisons for the report |
+
+How we know a gain is real:
+- **Damaged pictures** (`damage.py`): 40% of training and validation pictures are made blurry, noisy, dark,
+  low-res or badly compressed, and every model is also scored on damaged pictures only.
+- **Untouched test videos:** 111 clips for the final score. SAM 3 labels them until the golden set exists.
+- **95% range** of the gain, from redrawing whole test videos (`gain_range`). Above 0 means not luck.
+- **Repeat runs** (`repeat`): the winner's settings with other seeds.
 
 `leaderboard(runs_dir)` ranks runs by validation mAP. Pick the winner there, then report its score on the
 golden set: never pick on the golden set itself.

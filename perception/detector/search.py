@@ -15,6 +15,7 @@ import copy
 import json
 import random
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -101,6 +102,20 @@ def search(
         ranked.sort(key=lambda r: -r[0])
         trials = [(i, choice) for _, i, choice in ranked]
     return results
+
+
+def repeat(
+    run_dir: str | Path, data_root: str | Path, seeds: tuple[int, ...] = (1, 2), run=run_trial
+) -> list[float]:
+    """Train a finished run's settings again with other seeds: how much of a score is luck?"""
+    first = json.loads((Path(run_dir) / "run.json").read_text())
+    scores = [run_score(first)]
+    for s in seeds:
+        out = Path(f"{run_dir}-seed{s}")
+        scores.append(run(first["config"], Path(data_root), out, s, keep_weights=False))
+    done = [s for s in scores if s is not None]
+    print(f"mAP of {len(done)} runs: {statistics.mean(done):.3f} +/- {statistics.pstdev(done):.3f}")
+    return done
 
 
 def main(argv: list[str] | None = None) -> None:

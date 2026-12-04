@@ -6,6 +6,10 @@ model: medium # nano | small | medium | base | large (never XL/2XL: license)
 dataset: labels/sam3_pseudo_v1 # under data_root, COCO format (layout: perception/detector/train.py)
 model_options: {backbone_lora: true} # passed to the RF-DETR model
 
+labels:
+  damaged_train: 0.4 # share of pictures made blurry, noisy, dark, low-res or badly compressed
+  damaged_valid: 0.4 # same for validation, so models are picked for bad cameras too
+
 train: # passed as-is to RF-DETR's train()
   epochs: 20
   batch_size: 4 # x grad_accum_steps = 16 images per update

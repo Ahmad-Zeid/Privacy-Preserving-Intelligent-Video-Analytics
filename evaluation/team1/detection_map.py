@@ -4,6 +4,9 @@
     compare("small", dataset_dir, out="scores.json")                           # ready-made only
     compare("small", dataset_dir, out="scores.json", checkpoint="best.pth")    # both
 
+Every model is scored twice: on the clean pictures, and on the same pictures made to look like a bad
+camera. The gain from fine-tuning comes with a 95% range: if it is all above 0, it isn't luck.
+
 `dataset_dir/<split>/` holds images and `_annotations.coco.json` (same layout as training). Needs
 pycocotools (installed with "rfdetr[train]"). On SAM 3 labels the fine-tuned model has an advantage,
 because it learned from the same teacher. Only the human-labeled golden set is a fair comparison.
@@ -18,10 +21,12 @@ from typing import Any
 
 import numpy as np
 
+from perception.detector.damage import damage
 from perception.detector.rfdetr_detector import SIZES
 from perception.detector.train import git_commit
 
 METRICS = ("AP", "AP50", "AP_small")
+RECALLS = np.linspace(0, 1, 101)
 
 
 def to_results(image_id: int, xyxy, scores, names, category_ids: dict[str, int]) -> list[dict]:
@@ -57,8 +62,75 @@ def summarize(precision: np.ndarray, class_names: list[str]) -> dict[str, dict[s
     return out
 
 
-def score(model, dataset_dir: Path, split: str) -> dict[str, dict[str, float | None]]:
-    """Run a model on every image of a split and compute its scores."""
+class ClassMatches:
+    """One class: which boxes were right, grouped by video, so whole videos can be redrawn."""
+
+    def __init__(self, scores, right, group, labels_per_group):
+        order = np.argsort(-np.asarray(scores), kind="stable")
+        self.right = np.asarray(right, bool)[:, order]  # [IoU threshold, detection]
+        self.group = np.asarray(group, int)[order]
+        self.labels = np.asarray(labels_per_group, float)
+
+    def ap(self, weight: np.ndarray) -> float:
+        """COCO's average precision with video g counted weight[g] times. NaN without labels."""
+        total = (self.labels * weight).sum()
+        if total == 0:
+            return float("nan")
+        if not len(self.group):
+            return 0.0
+        w = weight[self.group]
+        tp, fp = np.cumsum(self.right * w, 1), np.cumsum(~self.right * w, 1)
+        precision = tp / np.maximum(tp + fp, 1e-9)
+        precision = np.maximum.accumulate(precision[:, ::-1], 1)[:, ::-1]
+        out = []
+        for rec, pre in zip(tp / total, precision, strict=True):
+            at = np.searchsorted(rec, RECALLS)
+            out.append(np.where(at < len(pre), pre[np.minimum(at, len(pre) - 1)], 0).mean())
+        return float(np.mean(out))
+
+
+def gain_range(
+    before: list[ClassMatches], after: list[ClassMatches], n: int = 200, seed: int = 0
+) -> dict[str, float]:
+    """mAP gain with a 95% range, from redrawing the test videos n times (paired bootstrap)."""
+
+    def gain(weight):
+        return np.nanmean([a.ap(weight) for a in after]) - np.nanmean(
+            [b.ap(weight) for b in before]
+        )
+
+    videos, rng = len(before[0].labels), np.random.default_rng(seed)
+    draws = [
+        gain(np.bincount(rng.integers(videos, size=videos), minlength=videos)) for _ in range(n)
+    ]
+    low, high = np.percentile(draws, [2.5, 97.5])
+    values = {"gain": gain(np.ones(videos)), "low": low, "high": high}
+    return {k: round(float(v), 4) for k, v in values.items()} | {"videos": videos}
+
+
+def class_matches(ev) -> list[ClassMatches]:
+    """The detections COCOeval matched, per class. Pictures in one folder are one video."""
+    ids, areas = ev.params.imgIds, len(ev.params.areaRng)
+    videos = [str(Path(ev.cocoGt.imgs[i]["file_name"]).parent) for i in ids]
+    number = {v: n for n, v in enumerate(sorted(set(videos)))}
+    out = []
+    for k in range(len(ev.params.catIds)):
+        scores, right, group, labels = [], [], [], np.zeros(len(number))
+        for i, video in enumerate(videos):
+            e = ev.evalImgs[k * areas * len(ids) + i]  # first area range = all sizes
+            if e is not None:
+                labels[number[video]] += (np.asarray(e["gtIgnore"]) == 0).sum()
+                scores += list(e["dtScores"])
+                right.append(np.asarray(e["dtMatches"]) > 0)
+                group += [number[video]] * len(e["dtScores"])
+        hits = np.concatenate(right, 1) if right else np.zeros((len(ev.params.iouThrs), 0))
+        out.append(ClassMatches(scores, hits, group, labels))
+    return out
+
+
+def evaluate(model, dataset_dir: Path, split: str, damaged: bool):
+    """Run a model on every picture of a split and match its boxes to the labels (COCOeval)."""
+    import cv2
     from pycocotools.coco import COCO
     from pycocotools.cocoeval import COCOeval
 
@@ -67,14 +139,17 @@ def score(model, dataset_dir: Path, split: str) -> dict[str, dict[str, float | N
     category_ids = {c["name"]: c["id"] for c in coco.dataset["categories"]}
     results = []
     for image in coco.dataset["images"]:
-        det = model.predict(str(folder / image["file_name"]), threshold=0.001)
+        bgr = cv2.imread(str(folder / image["file_name"]))
+        if damaged:
+            bgr = damage(bgr, image["file_name"])
+        det = model.predict(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), threshold=0.001)
         names = det.data["class_name"]
         results += to_results(image["id"], det.xyxy, det.confidence, names, category_ids)
     coco.dataset.setdefault("info", {})
     ev = COCOeval(coco, coco.loadRes(results), "bbox")
     ev.evaluate()
     ev.accumulate()
-    return summarize(ev.eval["precision"], [coco.cats[i]["name"] for i in ev.params.catIds])
+    return ev
 
 
 def compare(
@@ -92,15 +167,36 @@ def compare(
     run: dict[str, Any] = {"git_commit": git_commit(), "model": size, "split": split}
     run |= {"dataset": str(dataset_dir), "checkpoint": str(checkpoint) if checkpoint else None}
     run["labels_sha256"] = hashlib.sha256(ann.read_bytes()).hexdigest()[:12]
-    run["ready_made"] = score(cls(), dataset_dir, split)
+    models = {"ready_made": cls}
     if checkpoint:
-        run["fine_tuned"] = score(cls.from_checkpoint(str(checkpoint)), dataset_dir, split)
+        models["fine_tuned"] = lambda: cls.from_checkpoint(str(checkpoint))
+    matches: dict[str, dict[str, list[ClassMatches]]] = {"clean": {}, "damaged": {}}
+    for name, load in models.items():
+        model, run[name] = load(), {}
+        for pictures in matches:
+            ev = evaluate(model, Path(dataset_dir), split, damaged=pictures == "damaged")
+            classes = [ev.cocoGt.cats[i]["name"] for i in ev.params.catIds]
+            run[name][pictures] = summarize(ev.eval["precision"], classes)
+            matches[pictures][name] = class_matches(ev)
+    if checkpoint:
+        run["gain"] = {p: gain_range(m["ready_made"], m["fine_tuned"]) for p, m in matches.items()}
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     Path(out).write_text(json.dumps(run, indent=2) + "\n")
-
-    models = [m for m in ("ready_made", "fine_tuned") if m in run]
-    print(f"{'':12}" + "".join(f"{m + ' ' + k:>22}" for k in METRICS for m in models))
-    for name in run["ready_made"]:
-        cells = [run[m][name][k] for k in METRICS for m in models]
-        print(f"{name:12}" + "".join(f"{'-' if c is None else f'{c:.3f}':>22}" for c in cells))
+    print_scores(run, list(models))
     return run
+
+
+def print_scores(run: dict[str, Any], models: list[str]) -> None:
+    for pictures in ("clean", "damaged"):
+        print(f"\n{pictures} pictures, {run['split']} videos")
+        print(f"{'':12}" + "".join(f"{m + ' ' + k:>22}" for k in METRICS for m in models))
+        for name in run[models[0]][pictures]:
+            cells = [run[m][pictures][name][k] for k in METRICS for m in models]
+            print(f"{name:12}" + "".join(f"{'-' if c is None else f'{c:.3f}':>22}" for c in cells))
+        if "gain" in run:
+            g = run["gain"][pictures]
+            verdict = "real" if g["low"] > 0 else "could be luck" if g["high"] > 0 else "worse"
+            verdict = verdict if g["videos"] >= 10 else "too few videos to tell"
+            print(
+                f"gain {g['gain']:+.3f}, 95% range {g['low']:+.3f} to {g['high']:+.3f}: {verdict}"
+            )
