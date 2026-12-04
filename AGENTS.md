@@ -53,7 +53,7 @@ Each team's folder has its own `AGENTS.md` with team-specific context. Read it w
 1. **Privacy.** No face detection *features*, face embeddings, emotion, "nervousness", demographic or
    appearance-based indicators. Face/head *location* is allowed only to blur it. Track IDs are scoped to
    one video and never linked across videos or days.
-2. **No data in git.** No videos, frames, crops, datasets, model weights, or pipeline outputs. The repo is
+2. **No data in git.** No videos, frames, crops, datasets, model weights, or pipeline outputs.
    Staged footage shows real faces of consenting classmates: it lives only in the shared
    private Drive, never in git, issues, PRs, or W&B media.
 3. **Licenses.** Do not use or `pip install` **Ultralytics YOLO** (AGPL), **VideoMAE weights**
