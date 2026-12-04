@@ -43,3 +43,9 @@ pipeline = video path + config → `tracks.jsonl`.
 - Re-ID across outfit changes is effectively unsolved (MEVID best ≈ 4% mAP changed-clothes). Scope:
   reconnect a person within one video, same outfit.
 - RF-DETR: only N–L are Apache 2.0. Never XL/2XL. Never Ultralytics.
+- SAM 3 runs through `transformers` (`Sam3Model`), already installed with the `perception` extra.
+- `make setup` removes the model packages: run `uv sync --extra perception` after it.
+- macOS, `CERTIFICATE_VERIFY_FAILED` on a model download: run
+  `export SSL_CERT_FILE="$(uv run python -c 'import certifi; print(certifi.where())')"` first.
+- `GH_TOKEN` on Colab: GitHub's fine-grained tokens don't work for collaborators on a personal repo, so
+  everyone except the repo owner needs a **classic** token with the `repo` scope.
