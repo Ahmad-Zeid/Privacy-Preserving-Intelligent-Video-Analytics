@@ -9,6 +9,7 @@ the frames, RF-DETR learns from them. P2 trains the same model on human-correcte
 |---|---|
 | `../labeling/sam3_labels.py` | Downloads 584 MEVA clips (324 train, 149 valid, 111 test), labels about 24,000 frames with SAM 3, writes a COCO dataset |
 | `search.py` | Hyperparameter search over `train.py` |
+| `run_all.py` | Everything in one command on a rented GPU machine: label, train, search, score. Uses every GPU (`../gpus.py`) |
 | `train.py` | Fine-tunes RF-DETR on a COCO dataset. **Shared with P2** |
 | `../../evaluation/team1/detection_map.py` | mAP per class: ready-made RF-DETR next to the fine-tuned one |
 | `rfdetr_detector.py` | The detector the pipeline uses today (COCO weights, no training) |
