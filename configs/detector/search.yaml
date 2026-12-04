@@ -1,0 +1,23 @@
+# P1: hyperparameter search for RF-DETR on SAM 3 pseudo-labels. Used by perception/detector/search.py.
+# Many short trials first; only the best get more pictures and more time (successive halving).
+
+base: configs/detector/rfdetr_m_pseudolabel.yaml # trial 0 is exactly this
+seed: 0
+
+stages: # `trials` = how many run in this stage, the best of the stage before
+  - {trials: 30, train_images: 2000, valid_images: 500, epochs: 3}
+  - {trials: 8, train_images: 6000, valid_images: 500, epochs: 6}
+  - {trials: 2, epochs: 20} # all pictures; these keep their trained weights
+
+space: # each trial draws one value per line
+  model: [small, medium, large]
+  model_options: [{}, {freeze_encoder: true}, {backbone_lora: true}] # full, frozen backbone, LoRA
+  train.resolution: [576, 704, 832] # bigger pictures show small bags better, but run slower
+  train.lr: [0.00005, 0.0001, 0.0002]
+  train.lr_encoder: [0.00005, 0.00015]
+  train.lr_scheduler: [step, cosine]
+  train.warmup_epochs: [0, 1]
+  train.weight_decay: [0.0001, 0.001]
+  train.drop_path: [0.0, 0.1]
+  train.scale_jitter: [true, false]
+  labels.min_score: [0.5, 0.6, 0.7, 0.8] # train only on SAM 3 labels at least this sure

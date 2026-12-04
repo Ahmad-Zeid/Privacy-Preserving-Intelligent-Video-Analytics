@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from perception.detector.train import best_scores, train
+from perception.detector.train import best_scores, leaderboard, train
 
 CONFIG = Path(__file__).resolve().parents[1] / "configs/detector/rfdetr_s_pseudolabel.yaml"
 
@@ -52,7 +52,20 @@ def test_run_is_recorded_and_resumes(data_root, calls):
     assert calls[0]["resume"] is None and calls[0]["seed"] == 3
 
     train(CONFIG, data_root, seed=3)
+    assert len(calls) == 1  # finished: not repeated
+
+    del run["best_val"]  # as after a disconnect
+    (out / "run.json").write_text(json.dumps(run))
+    train(CONFIG, data_root, seed=3)
     assert calls[1]["resume"] == str(out / "last.ckpt")
+
+
+def test_leaderboard_sorts_finished_runs(tmp_path):
+    for name, score in {"a": 0.2, "b": 0.6, "unfinished": None}.items():
+        (tmp_path / name).mkdir()
+        run = {"best_val": {"val/mAP_50": 0.9, "val/mAP_50_95": score}} if score else {}
+        (tmp_path / name / "run.json").write_text(json.dumps(run))
+    assert leaderboard(tmp_path) == [(0.6, "b"), (0.2, "a")]
 
 
 def test_changed_labels_do_not_continue_an_old_run(data_root, calls):

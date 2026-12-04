@@ -1,18 +1,26 @@
 """Label MEVA frames with SAM 3, for training RF-DETR without human labels (P1).
 
     from perception.labeling.sam3_labels import label
-    label(config="configs/labeling/sam3_pseudo_v1.yaml", data_root=DATA_ROOT)
+    label(config="configs/labeling/sam3_pseudo_v1.yaml", data_root="/content/data", backup=DRIVE)
 
 Needs a GPU and a Hugging Face token (HF_TOKEN) with access to SAM 3. Writes the dataset folder that
-perception/detector/train.py reads. Finished clips are skipped when the same command runs again.
+perception/detector/train.py reads. Each finished clip is also saved as one archive in `backup`, so
+the same command continues after a disconnect, even on a new machine.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import random
+import shutil
+import tarfile
 import tempfile
+import time
 import urllib.request
-from collections.abc import Iterator
+from collections import deque
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -20,7 +28,7 @@ import numpy as np
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
-GOLDEN = REPO / "data/splits/golden_clips.txt"
+HELD_OUT = [REPO / "data/splits/golden_clips.txt", REPO / "data/splits/detector_test.txt"]
 MEVA = "https://mevadata-public-01.s3.amazonaws.com/drops-123-r13"
 
 
@@ -30,11 +38,11 @@ def clip_url(clip: str) -> str:
     return f"{MEVA}/{date}/{end[:2]}/{clip}.r13.avi"
 
 
-def check_clips(clips: dict[str, list[str]], golden_file: Path = GOLDEN) -> None:
-    golden = set(golden_file.read_text().split()) if golden_file.exists() else set()
+def check_clips(clips: dict[str, list[str]], held_out: list[Path] = HELD_OUT) -> None:
+    test = {c for f in held_out if f.exists() for c in f.read_text().split()}
     used = clips["train"] + clips["valid"]
-    if bad := sorted(golden & set(used)):
-        raise ValueError(f"golden test clips must not be used for training: {bad}")
+    if bad := sorted(test & set(used)):
+        raise ValueError(f"test clips must not be used for training: {bad}")
     if len(used) != len(set(used)):
         raise ValueError("a clip is listed twice")
 
@@ -76,6 +84,8 @@ class Sam3Labeler:
 
         self.cfg = cfg
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
+        # Half precision only where the GPU really supports it (A100, L4; not T4).
+        self.amp = self.device == "cuda" and torch.cuda.is_bf16_supported(including_emulation=False)
         self.model = Sam3Model.from_pretrained(cfg["model"]).to(self.device).eval()
         self.processor = Sam3Processor.from_pretrained(cfg["model"])
         self.words = [
@@ -88,7 +98,7 @@ class Sam3Labeler:
 
         h, w = frame_rgb.shape[:2]
         boxes, scores, labels = [], [], []
-        with torch.inference_mode():
+        with torch.inference_mode(), torch.autocast("cuda", torch.bfloat16, enabled=self.amp):
             image = self.processor(images=frame_rgb, return_tensors="pt").to(self.device)
             vision = self.model.get_vision_features(pixel_values=image["pixel_values"])
             for n, word in enumerate(self.words):
@@ -97,7 +107,9 @@ class Sam3Labeler:
                     input_ids=word["input_ids"],
                     attention_mask=word["attention_mask"],
                 )
-                score = (out.pred_logits.sigmoid() * out.presence_logits.sigmoid())[0]
+                score = (out.pred_logits.float().sigmoid() * out.presence_logits.float().sigmoid())[
+                    0
+                ]
                 sure = score > self.cfg["score_threshold"]
                 boxes.append(out.pred_boxes[0][sure].float().cpu().numpy())
                 scores.append(score[sure].float().cpu().numpy())
@@ -129,49 +141,118 @@ def read_frames(video: Path, every_seconds: float) -> Iterator[tuple[int, np.nda
     cap.release()
 
 
-def label_clip(clip: str, labeler, out_dir: Path, every_seconds: float) -> list[dict[str, Any]]:
-    """Download one clip, save its sampled frames as JPEG in out_dir and label them."""
-    import cv2
-
-    frames = []
+def download_frames(clip: str, every_seconds: float) -> list[tuple[int, np.ndarray]]:
+    """Download one clip (3 tries) and return its sampled frames."""
     with tempfile.TemporaryDirectory() as tmp:
         video = Path(tmp) / "clip.avi"
-        urllib.request.urlretrieve(clip_url(clip), video)
-        for i, bgr in read_frames(video, every_seconds):
-            name = f"{clip}.{i:05d}.jpg"
-            cv2.imwrite(str(out_dir / name), bgr)
-            size = {"file_name": name, "width": bgr.shape[1], "height": bgr.shape[0]}
-            frames.append(size | labeler(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)))
-    return frames
+        for attempt in range(3):
+            try:
+                urllib.request.urlretrieve(clip_url(clip), video)
+                break
+            except OSError:
+                if attempt == 2:
+                    raise
+                time.sleep(5)
+        return list(read_frames(video, every_seconds))
 
 
-def label(config: str | Path, data_root: str | Path, labeler=None) -> Path:
-    """Label every clip in the config and return the dataset folder."""
+def prefetch(items: list[str], load: Callable[[str], Any], ahead: int) -> Iterator[tuple[str, Any]]:
+    """Yield (item, load(item)) in order, loading up to `ahead` items in the background."""
+    with ThreadPoolExecutor(ahead) as pool:
+        rest, queue = iter(items), deque()
+        while True:
+            while len(queue) < ahead and (item := next(rest, None)) is not None:
+                queue.append((item, pool.submit(load, item)))
+            if not queue:
+                return
+            item, future = queue.popleft()
+            yield item, future.result()
+
+
+def label_clip(
+    clip: str, frames: list[tuple[int, np.ndarray]], labeler, split_dir: Path, max_width: int
+) -> list[dict[str, Any]]:
+    """Label a clip's frames and save them as JPEG, shrunk to max_width, in split_dir/<clip>/."""
+    import cv2
+
+    (split_dir / clip).mkdir(parents=True, exist_ok=True)
+    out = []
+    for i, bgr in frames:
+        found = labeler(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+        scale = min(1.0, max_width / bgr.shape[1])
+        small = cv2.resize(bgr, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        name = f"{clip}/{i:05d}.jpg"
+        cv2.imwrite(str(split_dir / name), small, [cv2.IMWRITE_JPEG_QUALITY, 90])
+        found["boxes"] = [[round(v * scale, 1) for v in b] for b in found["boxes"]]
+        out.append({"file_name": name, "width": small.shape[1], "height": small.shape[0]} | found)
+    return out
+
+
+def save_archive(out: Path, split: str, clip: str, archive: Path) -> None:
+    """Pack a finished clip into one file. Written under another name first: never half a file."""
+    with tempfile.TemporaryDirectory() as tmp:
+        local = Path(tmp) / "clip.tar"
+        with tarfile.open(local, "w") as tar:
+            for part in (f"{split}/{clip}", f"clips/{clip}.json"):
+                tar.add(out / part, arcname=part)
+        partial = archive.with_suffix(".part")
+        shutil.copyfile(local, partial)
+        os.replace(partial, archive)
+
+
+def label(
+    config: str | Path,
+    data_root: str | Path,
+    backup: str | Path | None = None,
+    max_clips: int | None = None,
+    labeler=None,
+) -> Path:
+    """Label the config's clips, return the dataset folder. `max_clips` per split: for a trial."""
     cfg = yaml.safe_load(Path(config).read_text())
-    check_clips(cfg["clips"])
+    clips = {s: (REPO / f).read_text().split() for s, f in cfg["clips"].items()}
+    check_clips(clips)
     out = Path(data_root) / cfg["output"]
-    done_dir = out / "clips"  # one file per finished clip, so a disconnect loses one clip at most
-    done_dir.mkdir(parents=True, exist_ok=True)
-    cfg_file = out / "config.json"
+    (out / "clips").mkdir(parents=True, exist_ok=True)
+    saved = Path(backup) / cfg["output"] if backup else out
+    saved.mkdir(parents=True, exist_ok=True)
+    cfg_file = saved / "config.json"
     if cfg_file.exists() and json.loads(cfg_file.read_text()) != cfg:
-        raise ValueError(f"{out} was made with other settings: use a new `output`")
+        raise ValueError(f"{saved} was made with other settings: use a new `output`")
     cfg_file.write_text(json.dumps(cfg, indent=2) + "\n")
 
-    for split, clips in cfg["clips"].items():
+    for split, ids in clips.items():
+        random.Random(0).shuffle(ids)  # so a part of the list is already a varied dataset
+        ids = ids[:max_clips]
+        todo = []
+        for clip in ids:
+            archive = saved / f"{clip}.tar"
+            if not (out / f"clips/{clip}.json").exists():
+                if archive.exists():
+                    with tarfile.open(archive) as tar:
+                        tar.extractall(out, filter="data")
+                else:
+                    todo.append(clip)
+        print(
+            f"{split}: {len(ids) - len(todo)} clips already done, {len(todo)} to label", flush=True
+        )
+        every = cfg["every_seconds"][split]
+        if todo:
+            labeler = labeler or Sam3Labeler(cfg)
+        start = time.perf_counter()
+        loaded = prefetch(todo, lambda c, e=every: download_frames(c, e), cfg["download_workers"])
+        for n, (clip, frames) in enumerate(loaded, 1):
+            found = label_clip(clip, frames, labeler, out / split, cfg["max_width"])
+            (out / f"clips/{clip}.json").write_text(json.dumps(found))
+            if backup:
+                save_archive(out, split, clip, saved / f"{clip}.tar")
+            boxes = sum(len(f["boxes"]) for f in found)
+            left = (time.perf_counter() - start) / n * (len(todo) - n) / 60
+            line = f"{split} {n}/{len(todo)} {clip}: {len(found)} frames, {boxes} boxes"
+            print(f"{line}, {left:.0f} min left", flush=True)
+        done = [f for c in ids for f in json.loads((out / f"clips/{c}.json").read_text())]
         (out / split).mkdir(exist_ok=True)
-        frames = []
-        for clip in clips:
-            done = done_dir / f"{clip}.json"
-            if not done.exists():
-                labeler = labeler or Sam3Labeler(cfg)
-                found = label_clip(clip, labeler, out / split, cfg["every_seconds"])
-                done.write_text(json.dumps(found))
-            clip_frames = json.loads(done.read_text())
-            boxes = sum(len(f["boxes"]) for f in clip_frames)
-            print(f"{split} {clip}: {len(clip_frames)} frames, {boxes} boxes", flush=True)
-            frames += clip_frames
-        ann = to_coco(frames, cfg["classes"])
-        (out / split / "_annotations.coco.json").write_text(json.dumps(ann))
+        ann = json.dumps(to_coco(done, cfg["classes"]))
+        (out / split / "_annotations.coco.json").write_text(ann)
     return out
 
 
