@@ -12,5 +12,6 @@ train: # passed as-is to RF-DETR's train()
   lr: 0.0001
   early_stopping: true
   early_stopping_patience: 5
-  num_workers: 2
+  num_workers: 4
+  checkpoint_interval: 100 # only the latest and best checkpoints: saves 1 GB of Drive per run
   tensorboard: false

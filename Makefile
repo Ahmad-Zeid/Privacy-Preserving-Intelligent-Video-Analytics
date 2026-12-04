@@ -2,8 +2,9 @@
 
 # One-time: create .venv with core + dev deps and install git hooks.
 # Add team extras with e.g. `uv sync --extra perception`.
+# --inexact keeps the extras you already installed.
 setup:
-	uv sync
+	uv sync --inexact
 	uv run pre-commit install
 
 # Run this before every PR. CI runs the same thing.
