@@ -30,7 +30,7 @@ def test_trial_config_sets_nested_keys_without_touching_the_base():
 def test_best_trials_move_on_and_crashed_ones_do_not(tmp_path):
     ran = []
 
-    def fake_run(cfg, data_root, out, seed, keep_weights):
+    def fake_run(cfg, data_root, out, seed, keep_weights, gpu=""):
         ran.append((out.name, keep_weights))
         i = int(out.name[-2:])
         return None if i == 29 else i / 100  # the highest trial crashes
@@ -70,7 +70,7 @@ def test_repeat_trains_the_same_settings_with_other_seeds(tmp_path):
     (tmp_path / "best/run.json").write_text(json.dumps(run))
     seen = []
 
-    def fake_run(cfg, data_root, out, seed, keep_weights):
+    def fake_run(cfg, data_root, out, seed, keep_weights, gpu=""):
         seen.append((cfg["name"], out.name, seed))
         return 0.6
 
