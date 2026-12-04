@@ -24,11 +24,14 @@ import json
 import random
 import subprocess
 import tempfile
+import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import yaml
 
+from perception.detector.damage import damage
 from perception.detector.rfdetr_detector import SIZES
 
 
@@ -55,11 +58,23 @@ def describe_dataset(dataset_dir: Path) -> dict[str, Any]:
     return out
 
 
-def dataset_view(dataset_dir: Path, view: Path, options: dict[str, Any]) -> Path:
-    """The same dataset with fewer pictures or without weak labels. Pictures are linked, not copied.
+def _place(source: Path, target: Path, name: str, hurt: float) -> None:
+    """Link a picture into a dataset view, or write a damaged copy of it."""
+    if zlib.crc32(f"pick {name}".encode()) / 2**32 >= hurt:  # fixed choice per picture
+        target.symlink_to(source.resolve())
+        return
+    import cv2
 
-    Options: `min_score` drops training labels SAM 3 was less sure about (validation keeps all, so
-    runs stay comparable); `train_images` / `valid_images` keep a fixed random part.
+    cv2.imwrite(str(target), damage(cv2.imread(str(source)), name))
+
+
+def dataset_view(dataset_dir: Path, view: Path, options: dict[str, Any]) -> Path:
+    """The same dataset with some pictures damaged, fewer pictures, or without weak labels.
+
+    Options: `damaged_train` / `damaged_valid` is the share of pictures made to look like a bad
+    camera (the others are linked, not copied); `min_score` drops training labels SAM 3 was less
+    sure about (validation keeps all, so runs stay comparable); `train_images` / `valid_images` keep
+    a random part.
     """
     for split in ("train", "valid"):
         coco = json.loads((dataset_dir / split / "_annotations.coco.json").read_text())
@@ -71,9 +86,17 @@ def dataset_view(dataset_dir: Path, view: Path, options: dict[str, Any]) -> Path
         coco["annotations"] = [
             a for a in coco["annotations"] if a["image_id"] in ids and a.get("score", 1) >= floor
         ]
-        (view / split).mkdir(parents=True)
-        for top in {Path(i["file_name"]).parts[0] for i in coco["images"]}:
-            (view / split / top).symlink_to((dataset_dir / split / top).resolve())
+        hurt = options.get(f"damaged_{split}", 0)
+        names = [i["file_name"] for i in coco["images"]]
+        for folder in {(view / split / n).parent for n in names}:
+            folder.mkdir(parents=True, exist_ok=True)
+        with ThreadPoolExecutor() as pool:
+            jobs = [
+                pool.submit(_place, dataset_dir / split / n, view / split / n, n, hurt)
+                for n in names
+            ]
+            for job in jobs:
+                job.result()
         (view / split / "_annotations.coco.json").write_text(json.dumps(coco))
     return view
 
