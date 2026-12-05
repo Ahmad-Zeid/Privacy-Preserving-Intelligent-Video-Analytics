@@ -1,0 +1,38 @@
+#!/bin/bash
+# Runs ON the server (installed by Terraform as /usr/local/bin/faceblind-update; aws.sh deploy calls it).
+# Takes the release named in s3://BUCKET/code/current.txt, the weights in s3://BUCKET/models/,
+# rebuilds the containers and restarts them. Safe to run again.
+set -euo pipefail
+source /opt/faceblind/settings.env
+export AWS_DEFAULT_REGION="$REGION"
+
+release=$(aws s3 cp "s3://$BUCKET/code/current.txt" - | tr -d '[:space:]')
+echo "release: $release"
+rm -rf /opt/faceblind/app.new && mkdir -p /opt/faceblind/app.new
+aws s3 cp "s3://$BUCKET/code/$release.tar.gz" - | tar xz -C /opt/faceblind/app.new
+rm -rf /opt/faceblind/app.old
+[ -d /opt/faceblind/app ] && mv /opt/faceblind/app /opt/faceblind/app.old
+mv /opt/faceblind/app.new /opt/faceblind/app
+
+mkdir -p /opt/faceblind/models
+aws s3 sync "s3://$BUCKET/models/" /opt/faceblind/models/ --delete
+weights=""
+[ -f /opt/faceblind/models/detector.pth ] && weights=/models/detector.pth
+echo "detector weights: ${weights:-COCO-pretrained}"
+
+password=$(aws ssm get-parameter --name "$PASSWORD_PARAM" --with-decryption --query Parameter.Value --output text)
+hash=$(docker run --rm caddy:2 caddy hash-password --plaintext "$password")
+cd /opt/faceblind/app/serving/deploy
+cat > .env <<ENV
+DOMAIN='$DOMAIN'
+DASH_USER='$DASH_USER'
+DASH_HASH='$hash'
+DETECTOR_WEIGHTS='$weights'
+MODELS_DIR='/opt/faceblind/models'
+RELEASE='$release'
+LOG_GROUP='$LOG_GROUP'
+AWS_REGION='$REGION'
+ENV
+docker compose -f compose.yml -f compose.aws.yml up -d --build --remove-orphans
+docker image prune -f >/dev/null
+echo "running release $release at https://$DOMAIN"

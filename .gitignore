@@ -22,6 +22,14 @@
 *.jsonl
 !contracts/fixtures/*.jsonl
 
+# --- Infrastructure state: holds the dashboard password ---
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+serving/deploy/.env
+serving/deploy/models/
+
 # --- Experiment tracking ---
 wandb/
 mlruns/

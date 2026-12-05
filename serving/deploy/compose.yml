@@ -1,0 +1,35 @@
+# The server: the app (API, dashboard, pipeline) behind Caddy, which adds HTTPS and a password.
+# Settings come from .env next to this file (written by update.sh on the server).
+services:
+  app:
+    build:
+      context: ../..
+      dockerfile: serving/deploy/Dockerfile
+    restart: unless-stopped
+    environment:
+      FACEBLIND_DETECTOR_WEIGHTS: ${DETECTOR_WEIGHTS:-}
+      FACEBLIND_RELEASE: ${RELEASE:-local}
+    volumes:
+      - jobs:/app/outputs # uploads' results survive rebuilds
+      - model-cache:/root/.cache # downloaded model weights
+      - roboflow-cache:/root/.roboflow
+      - ${MODELS_DIR:-./models}:/models:ro # fine-tuned weights from S3
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [app]
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:-:80} # on your computer: plain http on port 80
+      DASH_USER: ${DASH_USER:-airbus}
+      DASH_HASH: ${DASH_HASH}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data # HTTPS certificates
+
+volumes:
+  jobs:
+  model-cache:
+  roboflow-cache:
+  caddy-data:

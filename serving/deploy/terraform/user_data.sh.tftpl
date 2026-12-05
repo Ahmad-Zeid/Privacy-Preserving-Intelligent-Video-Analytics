@@ -1,0 +1,21 @@
+#!/bin/bash
+# First boot: Docker, the AWS CLI, the update script, then the first deploy if code is already in S3.
+set -euxo pipefail
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y docker.io docker-compose-v2
+snap install aws-cli --classic
+systemctl enable --now docker
+
+mkdir -p /opt/faceblind
+cat > /opt/faceblind/settings.env <<'ENV'
+BUCKET=${bucket}
+REGION=${region}
+DOMAIN=${domain}
+DASH_USER=${dash_user}
+PASSWORD_PARAM=${password_param}
+LOG_GROUP=${log_group}
+ENV
+echo '${update_script}' | base64 -d > /usr/local/bin/faceblind-update
+chmod +x /usr/local/bin/faceblind-update
+/usr/local/bin/faceblind-update || echo "No release in S3 yet: run serving/deploy/aws.sh deploy"
