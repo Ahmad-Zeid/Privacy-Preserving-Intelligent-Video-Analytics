@@ -75,6 +75,8 @@ changing one part never changes another. Same seed + same clip list + same MEVA 
   70/15/15 window target; unchanged it reproduces the current split exactly) with other groupings, and
   checked them against: test 15–25 % of clips, all 3 sites in test, transfer ≥ ~100 windows in valid and
   test. MEVA has only 7 recording dates, and they are very uneven (2018-03-11 holds 41 % of the windows).
+  Reproduce the table with `data/scripts/simulate_split_alternatives.py` (settings in
+  `configs/splits/split_alternatives.yaml`).
 
   | Option | Clips train / valid / test | Test share of clips | Train windows left | Valid clips |
   |---|---|---|---|---|
