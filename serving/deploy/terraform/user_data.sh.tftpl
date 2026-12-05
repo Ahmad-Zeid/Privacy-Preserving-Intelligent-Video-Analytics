@@ -3,8 +3,10 @@
 set -euxo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y docker.io docker-compose-v2
-snap install aws-cli --classic
+# The GPU image already has Docker and the NVIDIA container toolkit; the plain one needs Docker.
+command -v docker >/dev/null || apt-get install -y docker.io
+docker compose version >/dev/null 2>&1 || apt-get install -y docker-compose-v2 || apt-get install -y docker-compose-plugin
+command -v aws >/dev/null || snap install aws-cli --classic
 systemctl enable --now docker
 
 mkdir -p /opt/faceblind

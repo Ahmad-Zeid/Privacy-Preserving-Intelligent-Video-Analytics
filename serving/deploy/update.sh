@@ -33,6 +33,12 @@ RELEASE='$release'
 LOG_GROUP='$LOG_GROUP'
 AWS_REGION='$REGION'
 ENV
-docker compose -f compose.yml -f compose.aws.yml up -d --build --remove-orphans
+files=(-f compose.yml -f compose.aws.yml)
+if nvidia-smi >/dev/null 2>&1; then # GPU server: CUDA PyTorch and the GPU in the container
+  echo "TORCH_INDEX='https://download.pytorch.org/whl/cu126'" >> .env
+  files+=(-f compose.gpu.yml)
+  echo "GPU: $(nvidia-smi --query-gpu=name --format=csv,noheader)"
+fi
+docker compose "${files[@]}" up -d --build --remove-orphans
 docker image prune -f >/dev/null
 echo "running release $release at https://$DOMAIN"

@@ -4,6 +4,8 @@
 
 terraform {
   required_version = ">= 1.6"
+  # State (resource ids and the password) stays on the computer that ran `tofu apply`, git-ignored.
+  backend "local" {}
   required_providers {
     aws    = { source = "hashicorp/aws", version = "~> 6.0" }
     random = { source = "hashicorp/random", version = "~> 3.6" }
@@ -19,12 +21,25 @@ provider "aws" {
 
 data "aws_caller_identity" "me" {}
 
-data "aws_ami" "ubuntu" {
+locals {
+  gpu = can(regex("^(g|p)[0-9]", var.instance_type)) # g4dn.xlarge, g6.xlarge, ...
+}
+
+data "aws_ami" "ubuntu" { # CPU servers: plain Ubuntu 24.04
   most_recent = true
   owners      = ["099720109477"] # Canonical
   filter {
     name   = "name"
     values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"]
+  }
+}
+
+data "aws_ami" "gpu" { # GPU servers: Ubuntu 24.04 with NVIDIA drivers, Docker and the container toolkit
+  most_recent = true
+  owners      = ["amazon"]
+  filter {
+    name   = "name"
+    values = ["Deep Learning Base OSS Nvidia Driver GPU AMI (Ubuntu 24.04)*"]
   }
 }
 
@@ -159,7 +174,7 @@ locals {
 
 # ---------------------------------------------------------------- the server
 resource "aws_instance" "server" {
-  ami                         = data.aws_ami.ubuntu.id
+  ami                         = local.gpu ? data.aws_ami.gpu.id : data.aws_ami.ubuntu.id
   instance_type               = var.instance_type
   iam_instance_profile        = aws_iam_instance_profile.server.name
   vpc_security_group_ids      = [aws_security_group.server.id]
@@ -189,7 +204,9 @@ resource "aws_instance" "server" {
   tags = { Name = "faceblind-va-server" }
 
   lifecycle {
-    ignore_changes = [ami] # a newer Ubuntu image must not replace a running server
+    # A newer image must not replace a running server. Switching CPU <-> GPU needs the other image:
+    #   tofu apply -var instance_type=g4dn.xlarge -replace=aws_instance.server
+    ignore_changes = [ami]
   }
 }
 

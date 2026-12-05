@@ -5,6 +5,8 @@ services:
     build:
       context: ../..
       dockerfile: serving/deploy/Dockerfile
+      args:
+        TORCH_INDEX: ${TORCH_INDEX:-https://download.pytorch.org/whl/cpu}
     restart: unless-stopped
     environment:
       FACEBLIND_DETECTOR_WEIGHTS: ${DETECTOR_WEIGHTS:-}

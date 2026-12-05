@@ -1,6 +1,8 @@
-# The API and dashboard with the whole pipeline, CPU only. Build from the repo root:
+# The API and dashboard with the whole pipeline. Build from the repo root:
 #   docker build -f serving/deploy/Dockerfile .
+# CPU by default; on a GPU server update.sh passes TORCH_INDEX=https://download.pytorch.org/whl/cu126
 FROM python:3.12-slim
+ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
 
 ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 FACEBLIND_HOST=0.0.0.0
 RUN apt-get update \
@@ -8,8 +10,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
-# CPU-only PyTorch: the server has no GPU, and the CUDA build is several GB bigger.
-RUN pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+# PyTorch for the server's hardware: the CPU build is several GB smaller than the CUDA one.
+RUN pip install torch torchvision --index-url ${TORCH_INDEX}
 
 # Dependencies first, in their own layer, so a code change doesn't reinstall them.
 COPY pyproject.toml ./

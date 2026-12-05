@@ -5,15 +5,15 @@ variable "region" {
 }
 
 variable "instance_type" {
-  description = "m7i-flex.large: 2 CPUs, 8 GB, free-plan eligible. A GPU type (g4dn.xlarge) needs a paid plan and a quota increase, plus a GPU image"
+  description = "m7i-flex.large: 2 CPUs, 8 GB. g4dn.xlarge: an NVIDIA T4 GPU (needs the GPU quota; switch with -replace=aws_instance.server)"
   type        = string
   default     = "m7i-flex.large"
 }
 
 variable "disk_gb" {
-  description = "System disk: Docker images, cached model weights and job results"
+  description = "System disk: Docker images, cached model weights and job results (the GPU image needs more)"
   type        = number
-  default     = 40
+  default     = 60
 }
 
 variable "allowed_cidrs" {

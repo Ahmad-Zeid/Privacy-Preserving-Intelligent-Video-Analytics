@@ -12,7 +12,7 @@ browser ──HTTPS + password──► Caddy ──► app (API, dashboard, pip
 
 | Piece | What | Why |
 |---|---|---|
-| EC2 `m7i-flex.large` | 2 CPUs, 8 GB, Ubuntu 24.04, 40 GB encrypted disk | A video takes minutes and the models are gigabytes: too big and slow for Lambda. No GPU: the free plan allows none (quota 0) |
+| EC2 `m7i-flex.large` | 2 CPUs, 8 GB, Ubuntu 24.04, 60 GB encrypted disk | A video takes minutes and the models are gigabytes: too big and slow for Lambda. No GPU: the free plan allows none (quota 0) |
 | Caddy | HTTPS certificate (Let's Encrypt) for `<address>.sslip.io`, one password | No domain to buy; footage stays private |
 | S3 bucket | `code/` releases (git archives), `models/detector.pth` | Deploys and weights without SSH. Versioned, encrypted, private. `uploads/` is deleted after 7 days |
 | SSM | Commands to the server, the password (SecureString) | No SSH key, port 22 closed |
@@ -23,20 +23,30 @@ browser ──HTTPS + password──► Caddy ──► app (API, dashboard, pip
 | Item | Price | Per month |
 |---|---|---|
 | Server `m7i-flex.large` | $0.1147 per hour while running | $84 if always on |
-| Disk, 40 GB gp3 | $0.0952 per GB-month | $3.81, also while stopped |
+| Disk, 60 GB gp3 | $0.0952 per GB-month | $5.71, also while stopped |
 | Fixed public address | $0.005 per hour | $3.65, also while stopped |
 | S3, logs, alarm, password | a few GB, small logs | under $1 |
 | Data out | first 100 GB a month free | $0 |
 
 | How it's used | Per month |
 |---|---|
-| Stopped all month | about **$8** |
-| Used about 2 hours a working day, stopping itself after | about **$13** |
-| Always on | about **$92** |
+| Stopped all month | about **$10** |
+| Used about 2 hours a working day, stopping itself after | about **$15** |
+| Always on | about **$94** |
 
-The account's free-plan credits (about $150, until March 2027) pay for this. On the free plan, the
-account closes when the credits run out, so keep the idle stop on. Faster: a GPU server
-(`g4dn.xlarge`, $0.658/hour) needs a paid plan, a GPU quota request and a CUDA image.
+The account's credits (about $150) pay for this first; after that, the card. The account is on the paid
+plan, so nothing stops by itself except the idle alarm: keep it on.
+
+**Switching to a GPU** (an NVIDIA T4, `g4dn.xlarge`, $0.658/hour while running, about 5 times faster),
+once AWS approves the GPU quota (Service Quotas → EC2 → "Running On-Demand G and VT instances", 4):
+
+```bash
+cd serving/deploy/terraform
+tofu apply -var instance_type=g4dn.xlarge -replace=aws_instance.server
+cd ../../.. && serving/deploy/aws.sh deploy <tag>   # update.sh sees the GPU and builds for CUDA
+```
+
+The address and password stay the same. Going back: the same with `-var instance_type=m7i-flex.large`.
 
 ## Set it up (once)
 
