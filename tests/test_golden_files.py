@@ -17,3 +17,5 @@ def test_written_golden_files_are_all_held_out():
     assert golden and set(golden) <= test
     detection = (ROOT / cfg["outputs"]["detection"]).read_text().splitlines()[1:]
     assert len(detection) == cfg["detection"]["frames"]
+    orders = [int(line.split(",")[0]) for line in detection]
+    assert orders == list(range(1, len(detection) + 1))  # labeling order, header first column
