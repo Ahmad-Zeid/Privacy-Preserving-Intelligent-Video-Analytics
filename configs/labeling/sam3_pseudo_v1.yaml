@@ -1,9 +1,9 @@
 # P1: SAM 3 pseudo-labels for RF-DETR (no human labels). Used by perception/labeling/sam3_labels.py.
 # Changed something here? Change `output` too, so old and new labels never mix.
 
-output: labels/sam3_pseudo_v1 # under data_root; detector configs point here
+output: labels/sam3_pseudo_v2 # under data_root; detector configs point here
 model: facebook/sam3
-classes: [person, backpack, handbag, suitcase] # words SAM 3 looks for = classes of the pipeline
+classes: [person, backpack, handbag, suitcase, box, laptop, umbrella] # words SAM 3 looks for
 score_threshold: 0.5 # drop boxes SAM 3 is less sure about
 duplicate_iou: 0.7 # same bag found as backpack AND handbag: keep the surer one
 
