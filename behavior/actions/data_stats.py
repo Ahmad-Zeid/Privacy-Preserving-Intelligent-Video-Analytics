@@ -87,7 +87,7 @@ def index_kpf(ann_dir: str | Path) -> dict[str, dict[str, Any]]:
 
 def read_activities(path: str | Path) -> list[dict[str, Any]]:
     """Every activity in a KPF activities.yml: id, MEVA name, ALL actor ids, frame span.
-    (make_split.read_activities keeps only the 6 classes and the first actor.)"""
+    (make_split.read_activities keeps only the split classes and the first actor.)"""
     docs = yaml.safe_load(Path(path).read_text()) or []
     out = []
     for entry in docs:

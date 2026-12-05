@@ -7,12 +7,14 @@ run_name: stgcn-pose-object
 
 # P2's shared class mapping, in P2's order (data/scripts/make_split.py CLASSES,
 # behavior/actions/clip_loader.py LABEL_TO_IDX), so P1 and P2 probabilities align for late fusion.
-# tests/test_actions.py checks the order. P2's split is still provisional (v0).
+# tests/test_actions.py checks the order. P2's split v1 is frozen (8 classes).
 classes:
   - pick_up # person_picks_up_object
   - put_down # person_puts_down_object
   - carry # person_carries_heavy_object
   - transfer # person_transfers_object
+  - enter # person_enters_scene_through_structure
+  - exit # person_exits_scene_through_structure
   - sit_down # person_sits_down
   - stand_up # person_stands_up
 

@@ -4,8 +4,8 @@
 run_name: pilot-pose-extraction
 seed: 2026
 
-manifest: manifests/meva_windows_v0.jsonl # P2's, read-only
-manifest_fallback: results/p1.0/manifest/meva_windows_v0-p1copy.jsonl # P1.0's copy, if P2's is absent
+manifest: manifests/meva_windows_v1.jsonl # P2's, read-only
+manifest_fallback: results/p1.0/manifest/meva_windows_v1-p1copy.jsonl # P1.0's copy, if P2's is absent
 video_dir: meva
 per_class: # records per class and split; test is refused by data_stats.pilot_subset
   train: 20

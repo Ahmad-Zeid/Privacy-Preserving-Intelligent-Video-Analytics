@@ -9,7 +9,7 @@ and training (Work Plan p. 5). Reviewer: P3 (@Tia-Charaf) reviews action work (W
 1. **Pose (A1–A2).** RTMPose-m body7 through rtmlib, the same model, input size and keypoint
    threshold as Team 1 (`configs/perception.yaml` `privacy`), so training poses match what the
    pipeline produces. It runs on the actor's MEVA ground-truth box in each manifest frame (P2's
-   `meva_windows_v0.jsonl`, 10 fps). Only keypoints and boxes are saved (`.npz`), never pixels.
+   `meva_windows_v1.jsonl`, 10 fps). Only keypoints and boxes are saved (`.npz`), never pixels.
    Code: `behavior/actions/pose_extract.py`.
 2. **Model (A3).** ST-GCN on 17 COCO joints (`configs/actions/stgcn_pose.yaml`), trained from
    scratch, no pixels and no object input. Input window: 32 points at 10 fps (3.1 s). Coordinates
@@ -32,7 +32,7 @@ and training (Work Plan p. 5). Reviewer: P3 (@Tia-Charaf) reviews action work (W
   confidence plausible; skeleton plots look like the action; a tiny train subset can be overfit
   (training loss → ~0), which shows the pipeline learns at all.
 - **Full run, one seed (Gate Dec 6):** val macro-F1 clearly above the class-prior baseline
-  (predicting the majority class gives macro-F1 ≈ 0.07 for 6 classes), per-class accuracy, a
+  (predicting the majority class gives a macro-F1 near 0.05 for 8 classes), per-class accuracy, a
   confusion matrix, and two failure cases.
 - **Reported rows:** 3 seeds; test scored once, after selection on val.
 
@@ -59,7 +59,7 @@ and training (Work Plan p. 5). Reviewer: P3 (@Tia-Charaf) reviews action work (W
 - **Golden overlap:** all 101 golden clips are in P2's test split (95 % of test rows). Mariam and
   Nour have to decide before any test number is produced.
 - P2's MViTv2-S and Qwen3-VL probabilities on the same IDs, for fusion and the comparison table.
-- The split is provisional (v0); a re-split means re-running extraction on the changed IDs only.
+- Split v1 is frozen (P2, `a0efef8`): 8 classes, v0 rows unchanged plus enter/exit; golden clips still in test.
 
 ## Compute (estimates, to be replaced by pilot measurements)
 - **Extraction:** about 20k windows × ~33 frames, pose only on boxed frames. Estimated a few hours

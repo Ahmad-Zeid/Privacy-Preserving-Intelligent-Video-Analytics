@@ -73,3 +73,4 @@ Status values:
 - 2026-12-05: design doc drafted; pose pilot notebook `hz-pose-pilot.ipynb` + `configs/actions/pose_pilot.yaml` added (synthetic smoke run only).
 - 2026-12-05: pose extraction, ST-GCN, metrics, fusion brought from the old branch unchanged; configs set to P2's classes; `rtmlib` added to the `behavior` extra.
 - 2026-12-06: streaming extraction with public-S3 fetch, activity-centred windows, opt-in test scoring, `min_pose_points`; training notebook `hz-stgcn-train.ipynb` + `configs/actions/pose_extraction.yaml` (synthetic smoke run only).
+- 2026-12-06: merged P2's frozen split v1 (8 classes, enter/exit added); P1 configs, class order and manifest/pose versions moved to v1.

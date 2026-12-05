@@ -1,8 +1,8 @@
 # Full RTMPose extraction for the keypoint model (P1, A1). Driver: notebooks/team2/hz-stgcn-train.ipynb.
 # Paths are relative to $DATA_ROOT. Resumable: existing .npz files are skipped.
-manifest: manifests/meva_windows_v0.jsonl # P2's, read-only
-manifest_fallback: results/p1.0/manifest/meva_windows_v0-p1copy.jsonl # P1.0's copy, if P2's is absent
-pose_dir: poses/rtmpose-m-v0 # one folder per manifest version
+manifest: manifests/meva_windows_v1.jsonl # P2's, read-only
+manifest_fallback: results/p1.0/manifest/meva_windows_v1-p1copy.jsonl # P1.0's copy, if P2's is absent
+pose_dir: poses/rtmpose-m-v1 # one folder per manifest version
 # Test poses are extracted only for the final, selected run (and only once the golden-clip overlap
 # in P2's test split is settled). Development runs train on train and select on val.
 splits: [train, val]

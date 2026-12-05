@@ -5,13 +5,13 @@ run_name: p1.0-meva-exploration
 seed: 2026 # example selection only
 
 dataset:
-  version: v0 # P2's provisional split (golden clips not yet excluded)
-  p2_commit: 7ac7470 # mariam/meva-split commit this branch starts from
+  version: v1 # P2's frozen split: v0 rows unchanged + enter/exit (golden clips still in test)
+  p2_commit: a0efef8 # mariam/meva-split commit that froze split v1
   splits_dir: data/splits # P2's train/val/test.csv, in the repo, read-only
-  manifest: manifests/meva_windows_v0.jsonl # P2's manifest on Drive, read-only
+  manifest: manifests/meva_windows_v1.jsonl # P2's manifest on Drive, read-only
   # If P2's manifest is missing, build_manifest.py writes a separate copy here (never over P2's file)
   manifest_copy_dir: results/p1.0/manifest
-  manifest_copy_version: v0-p1copy
+  manifest_copy_version: v1-p1copy
   ann_dir: meva-data-repo/annotation # KPF *.activities/geom/types.yml (P2's default)
   video_dir: meva # <clip>.r13.avi
   # Golden clips (decision 0008, proposed) live on Nour's branch, not on this one
