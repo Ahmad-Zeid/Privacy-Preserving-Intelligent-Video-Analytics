@@ -29,7 +29,7 @@ start() {
 run_update() { # run faceblind-update on the server and show what it printed
   local cmd
   cmd=$(aws ssm send-command --instance-ids "$ID" --document-name AWS-RunShellScript \
-    --timeout-seconds 3600 --parameters 'commands=["/usr/local/bin/faceblind-update 2>&1"]' \
+    --timeout-seconds 3600 --parameters 'commands=["cloud-init status --wait >/dev/null; /usr/local/bin/faceblind-update 2>&1"]' \
     --query Command.CommandId --output text)
   echo "updating the server (a first build takes about 10 minutes)..."
   until [[ $(aws ssm get-command-invocation --command-id "$cmd" --instance-id "$ID" \
