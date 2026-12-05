@@ -40,10 +40,13 @@ def to_results(image_id: int, xyxy, scores, names, category_ids: dict[str, int])
     return out
 
 
-def summarize(precision: np.ndarray, class_names: list[str]) -> dict[str, dict[str, float | None]]:
+def summarize(
+    precision: np.ndarray, class_names: list[str], known: set[str] | None = None
+) -> dict[str, dict[str, float | None]]:
     """COCOeval's precision[IoU, recall, class, size, max dets] -> scores per class and "all".
 
-    "all" is the mean over classes that have labels; -1 marks "no labels of this kind".
+    "all" is the mean over classes that have labels; -1 marks "no labels of this kind". With
+    `known`, "all known" is the same mean over those classes only.
     """
 
     def mean(p: np.ndarray) -> float | None:
@@ -55,10 +58,14 @@ def summarize(precision: np.ndarray, class_names: list[str]) -> dict[str, dict[s
         out[name] = dict(
             zip(METRICS, (mean(p[..., 0]), mean(p[0, :, 0]), mean(p[..., 1])), strict=True)
         )
-    out["all"] = {}
-    for m in METRICS:
-        have = [out[n][m] for n in class_names if out[n][m] is not None]
-        out["all"][m] = round(float(np.mean(have)), 4) if have else None
+    groups = {"all": class_names}
+    if known and set(class_names) - known:
+        groups["all known"] = [n for n in class_names if n in known]
+    for group, names in groups.items():
+        out[group] = {}
+        for m in METRICS:
+            have = [out[n][m] for n in names if out[n][m] is not None]
+            out[group][m] = round(float(np.mean(have)), 4) if have else None
     return out
 
 
@@ -161,8 +168,10 @@ def compare(
 ) -> dict[str, Any]:
     """Score the ready-made model, and the fine-tuned one if given. Prints a table, saves JSON."""
     import rfdetr
+    from rfdetr.assets.coco_classes import COCO_CLASSES
 
     cls = getattr(rfdetr, SIZES[size])
+    known = set(COCO_CLASSES.values() if isinstance(COCO_CLASSES, dict) else COCO_CLASSES)
     ann = Path(dataset_dir) / split / "_annotations.coco.json"
     run: dict[str, Any] = {"git_commit": git_commit(), "model": size, "split": split}
     run |= {"dataset": str(dataset_dir), "checkpoint": str(checkpoint) if checkpoint else None}
@@ -176,8 +185,10 @@ def compare(
         for pictures in matches:
             ev = evaluate(model, Path(dataset_dir), split, damaged=pictures == "damaged")
             classes = [ev.cocoGt.cats[i]["name"] for i in ev.params.catIds]
-            run[name][pictures] = summarize(ev.eval["precision"], classes)
-            matches[pictures][name] = class_matches(ev)
+            run[name][pictures] = summarize(ev.eval["precision"], classes, known)
+            # The gain only counts objects the original model knows: it can't find the others.
+            pairs = zip(class_matches(ev), classes, strict=True)
+            matches[pictures][name] = [m for m, c in pairs if c in known]
     if checkpoint:
         run["gain"] = {p: gain_range(m["ready_made"], m["fine_tuned"]) for p, m in matches.items()}
     Path(out).parent.mkdir(parents=True, exist_ok=True)
@@ -199,4 +210,5 @@ def print_scores(run: dict[str, Any], models: list[str]) -> None:
             verdict = verdict if g["videos"] >= 10 else "too few videos to tell"
             print(
                 f"gain {g['gain']:+.3f}, 95% range {g['low']:+.3f} to {g['high']:+.3f}: {verdict}"
+                " (objects the original model knows)"
             )
