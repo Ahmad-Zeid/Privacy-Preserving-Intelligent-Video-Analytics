@@ -8,6 +8,7 @@
   :root { --ink: #14202b; --muted: #55616d; --line: #d8dee4; --bg: #f5f7f9; --blue: #1b57b0;
           --carried: #0aa0ff; --attended: #3cb43c; --unattended: #ff9f1a; --abandoned: #e0322d; --unknown: #a0a0a0; }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; font: 15px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; color: var(--ink); background: var(--bg); }
   header { padding: 16px 24px; background: #fff; border-bottom: 1px solid var(--line); }
   header h1 { margin: 0; font-size: 20px; }
@@ -47,14 +48,34 @@
   .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); margin-top: 8px; }
   .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
   .empty { color: var(--muted); }
+  header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+  .tabs { display: flex; gap: 4px; }
+  .tabs a { padding: 8px 14px; border-radius: 6px; color: var(--ink); text-decoration: none; font-weight: 600; }
+  .tabs a:hover { background: var(--bg); }
+  .tabs a[aria-current="page"] { background: var(--ink); color: #fff; }
+  #about { max-width: 920px; margin: 0 auto; padding: 20px 24px 40px; display: flex; flex-direction: column; gap: 16px; }
+  #about p, #about li { max-width: 72ch; }
+  #about ol, #about ul.points { padding-left: 20px; list-style: revert; }
+  #about li { margin: 4px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  .wide { overflow-x: auto; }
+  footer { text-align: center; color: var(--muted); font-size: 13px; padding: 8px 24px 24px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>Face-blind video analytics</h1>
-  <p>Upload a recorded clip: heads are blurred, then people and objects are followed to find who owns what and what happened.</p>
+  <div>
+    <h1>Face-blind video analytics</h1>
+    <p>Upload a recorded clip: heads are blurred, then people and objects are followed to find who owns what and what happened.</p>
+  </div>
+  <nav class="tabs" aria-label="Pages">
+    <a href="#" id="tab-analyse" aria-current="page">Analyse</a>
+    <a href="#about" id="tab-about">About</a>
+  </nav>
 </header>
-<main>
+<main id="analyse">
   <aside>
     <form class="card" id="upload">
       <h2>New video</h2>
@@ -76,6 +97,74 @@
     <div class="card empty">Pick a video on the left, or upload one.</div>
   </section>
 </main>
+<div id="about" hidden>
+  <section class="card">
+    <h2>What this is</h2>
+    <p>A proof of concept built for <b>Airbus</b> by students of the Advanced Machine Learning course at the
+      <b>American University of Beirut</b> (Fall 2026). It watches recorded security video and reports who
+      owns which object, and when something needs attention: an object left unattended or abandoned, an object
+      handed over or taken by someone else, an object left in a zone, someone entering a restricted zone, or
+      someone loitering.</p>
+    <p>It never recognizes faces. Heads are blurred before any other step sees the video.</p>
+  </section>
+  <section class="card">
+    <h2>How it works</h2>
+    <ol>
+      <li><b>Find people and objects</b> in each frame, 10 frames a second (RF-DETR).</li>
+      <li><b>Find each head</b> from the body's joints (RTMPose) and <b>blur it</b>.</li>
+      <li><b>Follow</b> each person and object through the video (ByteTrack), recognizing a person again by body
+        and clothes, never by face.</li>
+      <li><b>Link each object to its owner</b> and recognize actions such as picking up or putting down.</li>
+      <li><b>Check the rules</b> for each kind of event. Distances, times and zones are settings Airbus can
+        change without new code.</li>
+      <li><b>Show the result</b> here: the blurred video, the events and who owned what.</li>
+    </ol>
+    <p>Steps 1 to 3 are Team 1's work and write one file of positions; steps 4 and 5 are Team 2's and read only
+      that file. Step 6 is this API and dashboard.</p>
+  </section>
+  <section class="card">
+    <h2>Privacy and responsible use</h2>
+    <ul class="points">
+      <li>No facial recognition, face features, emotion or demographic guesses.</li>
+      <li>The original video is deleted once its head-blurred results exist.</li>
+      <li>Person and object numbers only mean something within one video; they are never linked across videos
+        or days.</li>
+      <li>This is a research prototype: it misses things and raises false alarms. A person must check every
+        event before acting on it.</li>
+    </ul>
+  </section>
+  <section class="card">
+    <h2>Team</h2>
+    <p><b>Team 1, video AI and system integration:</b> Ahmad Zeid, Ward Hashish, Nour Sakr, Rozan Wehbe.<br>
+      <b>Team 2, behavior AI and pattern recognition:</b> Hanan, Tia Charaf, Mariam.</p>
+  </section>
+  <section class="card">
+    <h2>Credits and licenses</h2>
+    <p>This project is built on the work of others. Each keeps its own copyright and license:</p>
+    <div class="wide"><table>
+      <thead><tr><th>Used for</th><th>Name and owner</th><th>License</th></tr></thead>
+      <tbody>
+        <tr><td>Detecting people and objects</td><td>RF-DETR, Roboflow</td><td>Apache 2.0</td></tr>
+        <tr><td>Labeling training pictures (not used when analysing)</td><td>SAM 3, Meta</td><td>SAM License</td></tr>
+        <tr><td>Finding heads</td><td>RTMPose, OpenMMLab, through rtmlib</td><td>Apache 2.0</td></tr>
+        <tr><td>Following people and objects</td><td>ByteTrack, through Roboflow's trackers and supervision</td><td>Apache 2.0, MIT</td></tr>
+        <tr><td>Recognizing a person again</td><td>OSNet (torchreid) and DINOv2, Meta</td><td>MIT, Apache 2.0</td></tr>
+        <tr><td>Training and test videos</td><td>MEVA, Kitware and IARPA</td><td>CC BY 4.0</td></tr>
+        <tr><td>Running the models</td><td>PyTorch; Hugging Face Transformers; OpenCV</td><td>BSD-3; Apache 2.0; Apache 2.0</td></tr>
+        <tr><td>This API</td><td>FastAPI; Uvicorn</td><td>MIT; BSD-3</td></tr>
+        <tr><td>Making the video playable in browsers</td><td>FFmpeg, run as a separate program</td><td>LGPL / GPL</td></tr>
+      </tbody>
+    </table></div>
+    <p>MEVA data © Kitware, Inc., funded by IARPA, used under CC BY 4.0. SAM 3 is used under the SAM License,
+      which requires this credit and does not allow military use.</p>
+  </section>
+  <section class="card">
+    <h2>Copyright</h2>
+    <p>© 2026 the project team named above. All rights reserved. The project has not been released under an
+      open-source license. The models, code and data listed in Credits remain the property of their owners.</p>
+  </section>
+</div>
+<footer>© 2026 the project team · AUB Advanced Machine Learning × Airbus · <a href="#about">About, credits and licenses</a></footer>
 <script>
 const $ = (id) => document.getElementById(id);
 const STATES = ["carried", "attended", "unattended", "abandoned", "unknown"];
@@ -200,6 +289,17 @@ $("upload").onsubmit = async (ev) => {
   } catch (e) { $("note").textContent = `Upload failed: ${e.message}`; }
   finally { $("send").disabled = false; }
 };
+function route() {
+  const about = location.hash === "#about";
+  $("about").hidden = !about;
+  $("analyse").hidden = about;
+  $("tab-about").toggleAttribute("aria-current", about);
+  $("tab-analyse").toggleAttribute("aria-current", !about);
+  if (about) $("tab-about").setAttribute("aria-current", "page"); else $("tab-analyse").setAttribute("aria-current", "page");
+  if (about) document.querySelectorAll("video").forEach((v) => v.pause());
+}
+window.addEventListener("hashchange", route);
+route();
 refresh().catch((e) => { $("jobs").replaceChildren(el("li", { className: "empty" }, `Can't reach the API: ${e.message}`)); });
 </script>
 </body>
