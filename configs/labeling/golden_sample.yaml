@@ -7,8 +7,9 @@ clips: data/splits/detector_test.txt # every golden item comes from here, so sam
 fps: 30 # MEVA ground cameras
 sources: [kitware, kitware-meva-training] # MEVA annotations used to check for people, as in golden_candidates.yaml
 
-# (A) Detection frames, split over sites in proportion to their clip counts (largest remainder),
-# at most one frame per clip until every clip of the site has one.
+# (A) Detection frames, split over sites in proportion to their clip counts (Webster), at most one
+# frame per clip until every clip of the site has one. Rows come in labeling order (label_order):
+# any first N rows are the N-frame sample, and raising `frames` only appends rows.
 detection:
   frames: 100
   every_seconds: 20 # same grid as sam3_pseudo_v1.yaml (test: 20): frames 0, 600, 1200, ...

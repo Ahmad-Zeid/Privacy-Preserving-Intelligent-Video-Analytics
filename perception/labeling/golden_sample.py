@@ -3,7 +3,8 @@
     uv run python -m perception.labeling.golden_sample --meva-root ../meva-data-repo
 
 Writes (paths in configs/labeling/golden_sample.yaml):
-  (A) detection frames: ~100 frames on the 20 s SAM 3 grid, sites in proportion to their clips;
+  (A) detection frames: ~100 frames on the 20 s SAM 3 grid, sites in proportion to their clips,
+      in labeling order (label_order): any first N rows are a proportional random sample;
   (B) tracking windows: 6 random 10 s windows at 5 fps that contain an annotated person;
   (C) event clips: chosen by hand, copied from the config and marked as such;
   plus golden_clips.txt, the union of the three.
@@ -17,7 +18,7 @@ import argparse
 import csv
 import random
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -58,32 +59,54 @@ def by_site(clips: list[str]) -> dict[str, list[str]]:
     return dict(sorted(groups.items()))
 
 
+def site_sequence(total: int, sizes: dict[str, int]) -> list[str]:
+    """Which site each of the first `total` items goes to, in proportion to `sizes`.
+
+    Webster / Sainte-Laguë: the next item goes to the site with the largest size / (2 * items + 1)
+    (ties: site name). Any prefix is itself proportional, and asking for more items only appends."""
+    have = dict.fromkeys(sizes, 0)
+    seq = []
+    for _ in range(total):
+        s = max(sorted(sizes), key=lambda k: sizes[k] / (2 * have[k] + 1))
+        have[s] += 1
+        seq.append(s)
+    return seq
+
+
 def allocate(total: int, sizes: dict[str, int]) -> dict[str, int]:
-    """Split `total` in proportion to `sizes`, largest remainder first (ties: site name)."""
-    n = sum(sizes.values())
-    exact = {k: total * v / n for k, v in sizes.items()}
-    out = {k: int(x) for k, x in exact.items()}
-    for k in sorted(exact, key=lambda k: (-(exact[k] - out[k]), k))[: total - sum(out.values())]:
-        out[k] += 1
-    return out
+    seq = site_sequence(total, sizes)
+    return {k: seq.count(k) for k in sizes}
+
+
+def site_frames(clips: list[str], every: int, rng: random.Random) -> Iterator[tuple[str, int]]:
+    """Endless random (clip, second) stream for one site: every clip once, in a random order, at a
+    random grid time, before any clip comes again (at a time it has not had yet)."""
+    left = {c: list(range(0, duration(c), every)) for c in clips}
+    while any(left.values()):
+        order = sorted(clips)
+        rng.shuffle(order)
+        for clip in order:
+            if left[clip]:
+                t = rng.choice(left[clip])
+                left[clip].remove(t)
+                yield clip, t
 
 
 def sample_detection(clips: list[str], cfg: dict[str, Any], seed: int) -> list[dict[str, Any]]:
-    rng = random.Random(f"{seed}-detection")
+    """Frames in the order they are drawn: `label_order` 1..N. The first N rows are what
+    `frames: N` would give, so labeling can stop early and `frames` can grow without changing
+    earlier rows. Each site has its own generator."""
     groups = by_site(clips)
     every, fps = cfg["detection"]["every_seconds"], cfg["fps"]
+    streams = {
+        s: site_frames(c, every, random.Random(f"{seed}-detection-{s}")) for s, c in groups.items()
+    }
     rows = []
-    for s, n in allocate(
-        cfg["detection"]["frames"], {k: len(v) for k, v in groups.items()}
-    ).items():
-        order = groups[s][:]
-        rng.shuffle(order)
-        for i, clip in enumerate(order):
-            k = n // len(order) + (i < n % len(order))  # spread: one each before any gets two
-            grid = list(range(0, duration(clip), every))
-            for t in sorted(rng.sample(grid, k)):
-                rows.append({"clip": clip, "site": s, "time_s": t, "frame": t * fps})
-    return sorted(rows, key=lambda r: (r["site"], r["clip"], r["time_s"]))
+    sizes = {k: len(v) for k, v in groups.items()}
+    for i, s in enumerate(site_sequence(cfg["detection"]["frames"], sizes), 1):
+        clip, t = next(streams[s])
+        rows.append({"label_order": i, "clip": clip, "site": s, "time_s": t, "frame": t * fps})
+    return rows
 
 
 def window_frames(start_s: int, cfg: dict[str, Any]) -> list[int]:

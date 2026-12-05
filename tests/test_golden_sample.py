@@ -58,6 +58,30 @@ def test_detection_frames_are_spread_and_on_the_grid():
     assert all(r["frame"] == r["time_s"] * 30 for r in rows)
     more = gs.sample_detection(clips_of("bus", 2), config(), 2026)  # 20 frames, 2 clips: 10 each
     assert sorted(sum(r["clip"] == c for r in more) for c in clips_of("bus", 2)) == [10, 10]
+    assert len({(r["clip"], r["time_s"]) for r in more}) == 20  # never the same frame twice
+
+
+def test_label_order_prefix_is_the_smaller_sample_and_more_frames_only_append():
+    sizes = {"bus": 6, "hospital": 3, "school": 13}
+    cfg = config()
+    cfg["detection"]["frames"] = 40
+    rows = gs.sample_detection(CLIPS, cfg, 2026)
+    assert [r["label_order"] for r in rows] == list(range(1, 41))
+    for n in (1, 5, 13, 20, 33):
+        cfg["detection"]["frames"] = n
+        assert gs.sample_detection(CLIPS, cfg, 2026) == rows[:n]  # first n = the n-frame sample
+        assert {s: sum(r["site"] == s for r in rows[:n]) for s in sizes} == gs.allocate(n, sizes)
+    # one frame per clip of a site before any clip of that site gets a second one
+    for s, n_clips in sizes.items():
+        first = [r["clip"] for r in rows if r["site"] == s][:n_clips]
+        assert len(set(first)) == n_clips
+
+
+def test_allocation_never_takes_items_away_as_the_total_grows():
+    sizes = {"bus": 30, "hospital": 16, "school": 65}
+    for n in range(200):
+        a, b = gs.allocate(n, sizes), gs.allocate(n + 1, sizes)
+        assert all(b[k] >= a[k] for k in sizes) and sum(b.values()) == n + 1
 
 
 def test_tracking_windows_contain_a_person_and_skip_empty_clips():
