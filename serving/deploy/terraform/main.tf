@@ -82,6 +82,13 @@ resource "aws_s3_bucket_lifecycle_configuration" "main" {
     noncurrent_version_expiration { noncurrent_days = 1 }
   }
   rule {
+    id     = "results-30-days" # copies of processed videos (head-blurred); delete them sooner in the dashboard
+    status = "Enabled"
+    filter { prefix = "jobs/" }
+    expiration { days = 30 }
+    noncurrent_version_expiration { noncurrent_days = 1 }
+  }
+  rule {
     id     = "old-versions-30-days"
     status = "Enabled"
     filter {}
@@ -128,6 +135,7 @@ resource "aws_iam_role_policy" "server" {
     Statement = [
       { Effect = "Allow", Action = ["s3:ListBucket"], Resource = aws_s3_bucket.main.arn },
       { Effect = "Allow", Action = ["s3:GetObject"], Resource = "${aws_s3_bucket.main.arn}/*" },
+      { Effect = "Allow", Action = ["s3:PutObject", "s3:DeleteObject"], Resource = "${aws_s3_bucket.main.arn}/jobs/*" },
       { Effect = "Allow", Action = ["ssm:GetParameter"], Resource = aws_ssm_parameter.dashboard_password.arn },
       { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.main.arn}:*" },
     ]

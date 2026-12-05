@@ -30,6 +30,7 @@ DASH_HASH='$hash'
 DETECTOR_WEIGHTS='$weights'
 MODELS_DIR='/opt/faceblind/models'
 RELEASE='$release'
+RESULTS_BUCKET='$BUCKET'
 LOG_GROUP='$LOG_GROUP'
 AWS_REGION='$REGION'
 ENV

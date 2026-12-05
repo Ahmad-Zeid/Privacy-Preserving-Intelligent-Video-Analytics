@@ -7,11 +7,13 @@ GET  /jobs            all jobs, newest first
 GET  /jobs/{id}       one job: queued, running, done or failed, with timings when done
 GET  /jobs/{id}/events, /ownership, /tracks    the pipeline's results as JSON lists
 GET  /jobs/{id}/video the annotated, head-blurred video
+DELETE /jobs/{id}     remove a job and its results (also the copy in S3)
 """
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import tempfile
 from pathlib import Path
@@ -23,6 +25,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from serving.api.jobs import Jobs
+from serving.api.store import S3Store
 
 REPO = Path(__file__).resolve().parents[2]
 CONFIG = REPO / "configs/serving.yaml"
@@ -34,9 +37,10 @@ def create_app(cfg: dict[str, Any] | None = None, run=None) -> FastAPI:
     if run is None:
         from serving.pipeline.run import run  # heavy: loads the models' code
     root = Path(cfg["jobs_dir"])
-    jobs = Jobs(
-        root if root.is_absolute() else REPO / root, run, cfg["keep_upload"], cfg["web_video"]
-    )
+    root = root if root.is_absolute() else REPO / root
+    bucket = os.environ.get("FACEBLIND_RESULTS_BUCKET")  # set on AWS: a copy of results in S3
+    store = S3Store(bucket) if bucket else None
+    jobs = Jobs(root, run, cfg["keep_upload"], cfg["web_video"], store)
     app = FastAPI(title="Face-blind video analytics")
 
     def found(job_id: str) -> dict[str, Any]:
@@ -76,6 +80,12 @@ def create_app(cfg: dict[str, Any] | None = None, run=None) -> FastAPI:
     @app.get("/jobs/{job_id}")
     def one_job(job_id: str) -> dict[str, Any]:
         return found(job_id)
+
+    @app.delete("/jobs/{job_id}", status_code=204)
+    def delete_job(job_id: str) -> None:
+        found(job_id)
+        if not jobs.delete(job_id):
+            raise HTTPException(409, "it is being processed; delete it when it is done")
 
     @app.get("/jobs/{job_id}/{kind}")
     def results(job_id: str, kind: str):

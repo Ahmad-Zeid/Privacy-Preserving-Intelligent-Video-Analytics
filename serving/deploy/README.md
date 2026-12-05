@@ -17,6 +17,7 @@ browser ──HTTPS + password──► Caddy ──► app (API, dashboard, pip
 | S3 bucket | `code/` releases (git archives), `models/detector.pth` | Deploys and weights without SSH. Versioned, encrypted, private. `uploads/` is deleted after 7 days |
 | SSM | Commands to the server, the password (SecureString) | No SSH key, port 22 closed |
 | CloudWatch | Logs (14 days), an alarm that **stops the server after 1 idle hour** | It bills by the hour |
+| Results | On the server's disk, with a copy in S3 `jobs/` that a new server restores. Delete a video in the dashboard; S3 deletes copies after 30 days | Survives the GPU switch; doesn't keep footage forever |
 
 ## Cost (Frankfurt, on-demand, December 2026)
 

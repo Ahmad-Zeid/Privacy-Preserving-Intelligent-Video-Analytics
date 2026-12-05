@@ -11,6 +11,8 @@ services:
     environment:
       FACEBLIND_DETECTOR_WEIGHTS: ${DETECTOR_WEIGHTS:-}
       FACEBLIND_RELEASE: ${RELEASE:-local}
+      FACEBLIND_RESULTS_BUCKET: ${RESULTS_BUCKET:-} # AWS only: keep a copy of results in S3
+      AWS_DEFAULT_REGION: ${AWS_REGION:-eu-central-1}
     volumes:
       - jobs:/app/outputs # uploads' results survive rebuilds
       - model-cache:/root/.cache # downloaded model weights
