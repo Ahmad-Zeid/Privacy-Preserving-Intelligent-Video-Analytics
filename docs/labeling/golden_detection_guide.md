@@ -13,10 +13,12 @@ Each rule says where it comes from:
 
 | CVAT task | Frames (`label_order`) | Starts with | Why |
 |---|---|---|---|
+| `practice` | 5 practice frames, from `images_practice.zip` | empty frames, later SAM 3 drafts (§5) | practice round, not scored **[Project]** |
 | `golden-scratch` | 1–10, from `images_scratch.zip` | empty frames | timing baseline and anchoring check (§5) **[Project]** |
 | `golden-drafts` | 11–100, from `images.zip` + `prelabels_coco.json` | SAM 3 draft boxes | faster labeling, corrected by you **[Project]** |
 
-- Both tasks are in the CVAT project `goldent_detection_frames`.
+- All tasks are in the CVAT project `goldent_detection_frames`.
+- The practice frames come from a validation clip (`practice_<n>_<clip>.jpg`), never a test clip.
 - The project has five rectangle labels: `person`, `backpack`, `handbag`, `suitcase`, `ignore`.
 - Frames are 1280 px wide. Label them in file-name order (`001_…`, `002_…`).
 - The files are made by `perception/labeling/golden_prelabels.py` (notebook
@@ -38,8 +40,8 @@ detector's classes line up **[COCO]**. The one-line definitions are ours **[Proj
 
 Edge cases **[Project]**:
 
-- A bag you can see but can't classify: pick the most likely of the three. A wrong bag type is
-  cheaper than a missing bag.
+- Something that may be a bag, or a bag whose kind you can't tell: draw an `ignore` box (§4).
+  Never guess a class.
 - A bag on the floor or a bench with no one near it **must** be boxed. Unattended objects are
   what the system is for.
 - Not bags: coats, boxes, carts, strollers, and bags only seen on a poster.
@@ -68,10 +70,15 @@ role **[VOC]**.
 
 Draw one `ignore` box around:
 
-- **people too small to box reliably: under 20 px tall** in the 1280-px frame. The mechanism comes
-  from **[Caltech]** **[CityPersons]**. Their cut-offs are different (they evaluate on taller people),
-  so **the 20 px value is ours [Project]**. If you're unsure whether someone is over 20 px, box them as
-  `person` **[Project]**.
+- **people shorter than about 4% of the frame height: under ~30 px** in our frames (1280×715 to
+  1280×720, shrunk from MEVA's 1920×1072 or 1920×1080). Caltech and CityPersons only score people above a height:
+  20 px in Caltech's 640×480 frames and 50 px in CityPersons' 2048×1024 frames, about 4–5% of the
+  frame height **[Caltech]** **[CityPersons]**. Those pixel values belong to their resolutions, so
+  we keep the fraction (the low end, 4%) and turn it into pixels for ours. **This adaptation is
+  ours [Project]**. A person you are unsure about (about 30 px) gets a `person` box **[Project]**.
+- **things that may be bags, or bags whose kind can't be told** (backpack, handbag or suitcase).
+  Use an `ignore` box, not a guessed class **[Project]**, in the spirit of VOC's "difficult" flag
+  **[VOC]**.
 - **groups where individuals can't be told apart**, such as a dense queue or a crowd far away
   **[Caltech]** **[CityPersons]**.
 - **fake humans**: people on posters, screens, statues, mannequins, reflections **[CityPersons]**.
@@ -79,26 +86,35 @@ Draw one `ignore` box around:
 Do not use `ignore` to skip a person or bag that is hard to label but can be told apart. Box it
 **[Project]**.
 
-> **Scoring status [Project]:** CVAT exports `ignore` as a fifth class. Before scoring, each `ignore`
-> box must become a COCO "crowd" region (`iscrowd: 1`) for each of the four classes **[COCO]**, and
-> the `ignore` class must be dropped. That conversion and a small change to
-> `evaluation/team1/detection_map.py` are still to do: see the PR for this guide.
+**Small objects get smaller still [Project].** RF-DETR looks at the frame shrunk to 576–832 px
+wide. A 30 px person in our 1280-px frame is only about 14–20 px tall to the model. So results are
+reported by object size, using COCO's small (< 32² px area), medium (32²–96²) and large (> 96²)
+groups, measured in the 1280-px frames **[COCO]**. A low score on small objects should not hide a
+good score on the large ones, and the reverse.
+
+**Scoring [Project]:** CVAT exports `ignore` as a fifth class.
+`perception/labeling/golden_truth.py` turns each `ignore` box into a COCO crowd region
+(`iscrowd: 1`) for each of the four classes and drops the `ignore` class **[COCO]**. COCO scoring then
+skips detections inside the region. `evaluation/team1/detection_map.py` already scores mAP this way;
+its confidence interval on the fine-tuning gain still needs a small fix (owner: P1).
 
 ## 5. How to work
 
 **Practice round first [Open Images].** Open Images trained its annotators before they did the real
-work. We do the same:
+work. We do the same with the 5 practice frames from a **validation** clip (never a golden frame):
 
-- Each labeler labels 5 frames from a **validation** clip (never a golden frame), without drafts.
 - Compare with another labeler or with this guide, discuss each disagreement, and fix the guide if
   a rule was unclear.
 - Practice time is not logged **[Project]**.
 
-**Order [Project]:**
+**Order [Project].** Seeing SAM 3's drafts before the scratch frames would anchor the scratch
+baseline too **[Berzak]**, so the practice is split around them:
 
-1. Practice round.
-2. `golden-scratch` (1–10), done **before you see any SAM 3 draft**.
-3. `golden-drafts` (11–100), in order.
+1. Practice A: task `practice` from `images_practice.zip`, **without** drafts.
+2. `golden-scratch` (1–10).
+3. Practice B: a second task, `practice-drafts`, from the same zip plus
+   `prelabels_practice_coco.json`. Practice the correction rule below on it.
+4. `golden-drafts` (11–100), in order.
 
 **Correction rule for drafts [Berzak].** People who correct automatic pre-annotations tend to keep
 them even when they are wrong (anchoring), and this inflates agreement with the tool. So, for every
@@ -140,7 +156,9 @@ table.
 
 ## 7. When you're done
 
-- In CVAT, export each task as **COCO 1.0** and save both files next to the images on Drive.
+- In CVAT, export `golden-scratch` and `golden-drafts` as **COCO 1.0** and save both files to Drive.
+- Build the ground truth (notebook, last cell): `golden_truth.build(...)` merges both exports,
+  turns `ignore` boxes into crowd regions and writes the layout the evaluation reads.
 - Write in the timing log who labeled which frames.
 - These are test clips: never train on them, and never pick a model with them.
 
