@@ -24,13 +24,17 @@ from torch.utils.data import Dataset
 
 # ── label map (matches CLASSES in data/scripts/make_split.py) ───────────────
 
+# must match P1's configs/actions/stgcn_pose.yaml order
+# (phone excluded; enter/exit added at positions 4-5)
 LABEL_TO_IDX: dict[str, int] = {
     "pick_up": 0,
     "put_down": 1,
     "carry": 2,
     "transfer": 3,
-    "sit_down": 4,
-    "stand_up": 5,
+    "enter": 4,
+    "exit": 5,
+    "sit_down": 6,
+    "stand_up": 7,
 }
 IDX_TO_LABEL: dict[int, str] = {v: k for k, v in LABEL_TO_IDX.items()}
 NUM_CLASSES: int = len(LABEL_TO_IDX)
