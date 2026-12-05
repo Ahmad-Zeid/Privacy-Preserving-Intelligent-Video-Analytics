@@ -1,0 +1,72 @@
+# P1 requirements traceability (Team 2, @HananZ29)
+
+Living document, updated at every stage. Sources:
+- **WP** = *Team 2 Work Plan* (Nov 26, 2026), pages 1–8.
+- **SC** = *Privacy-Preserving Intelligent Video Analytics: Scope and Team Split*, pages 1–3.
+
+Repo rules in `AGENTS.md`, `CONTRIBUTING.md` and `behavior/AGENTS.md` apply to every row.
+
+Status values:
+- **not started**
+- **in progress**
+- **implemented (synthetic tests only)**
+- **pilot run**: a subset of the data, not reportable
+- **full run**: the whole split, one seed
+- **reported**: final seeds, test split
+- **blocked**
+
+"Old branch" = `hanan/event-engine` @ `679c3a5`: the earlier P1 implementation, preserved and not merged. The restart branch `hanan/p1-restart` starts from P2's `7ac7470`.
+
+## A. Keypoint-only action recognition
+
+| ID | Requirement (verbatim intent) | Source | Plan / files | Experiment | Metric | Acceptance | Status | Dependencies / blockers |
+|---|---|---|---|---|---|---|---|---|
+| A1 | Pose extraction on MEVA track clips | WP p3, p7 ("P1: pose extraction on MEVA track clips") | `behavior/actions/pose_extract.py` (exists on old branch, already reads P2's manifest format) → pose `.npz` on Drive | Pilot on a train subset, then all of train/val/test | Coverage: % of windows with ≥ N posed frames; joint confidence distribution | Every manifest record has a pose file or a logged reason; pilot inspected by Hanan | not started on restart branch | P2's manifest on Drive; MEVA videos on Drive; Colab GPU |
+| A2 | Same pose model as Team 1, so train and test match | WP p7 (open question "Pose source") | RTMPose-m body7 via rtmlib, settings read from `configs/perception.yaml` `privacy` (192×256, kpt thr 0.3) | — | Parity check: same keypoints as Team 1 on one frame | Same model URL and input size as Team 1 | implemented on old branch | Team 1 `tracks.jsonl` carries `kpts` (contract v0.1 does) |
+| A3 | Spatio-temporal model trained **from scratch** on pose sequences, **sees no pixels** (e.g. ST-GCN) | WP p3; SC p2 (model 1) | `behavior/actions/{stgcn,dataset,train}.py`, `configs/actions/stgcn_pose.yaml` (old branch) | Baseline: one seed on full train, select on val | Macro-F1, per-class accuracy (val, then test) | No RGB/object-appearance input; config + commit + seed in W&B | implemented on old branch (synthetic tests only); no real run | A1; one-page design doc reviewed (WP p5) |
+| A4 | P2's shared split and class mapping | WP p3, p7 | Read `data/splits/*.csv`; class order = `clip_loader.LABEL_TO_IDX` (6 classes) | — | — | Same IDs and class order as P2 | in progress (P1.0) | Split is **provisional**; golden clips overlap the test split (see P1.0) |
+| A5 | Shared clip loader and training script | WP p4 ("Shared clip loader and training script") | Reuse `behavior/actions/clip_loader.py` (P2) for frames and manifest; agree on a shared train entry point with P2 | — | — | One loader for both models | in progress | Coordination with P2 |
+| A6 | Macro-F1 and per-class accuracy on the MEVA test split | WP p1 | `behavior/actions/metrics.py` (old branch) or `evaluation/team2/` | Final test once, after val selection | Macro-F1, per-class acc | Test scored only for the final selected model | not started | A3 |
+| A7 | Keypoint vs RGB table, one seed, by Gate Sun Dec 6 | WP p7 | — | Full run | Macro-F1 | Table with both rows | **at risk** (today Dec 5) | A1, A3, P2's MViTv2-S |
+| A8 | Extra seeds for reported results | WP p6, p7 | — | 3 seeds for final rows | mean ± sd | — | not started | A3 |
+
+## B. Person-size analysis
+
+| ID | Requirement | Source | Plan / files | Experiment | Metric | Acceptance | Status | Dependencies |
+|---|---|---|---|---|---|---|---|---|
+| B1 | Accuracy by person size in pixels | WP p3, p7; SC p2 | Size = actor box height, original pixels (manifest boxes); bins fixed on **train** distribution (P1.0 D) before any test score | Per-bin metrics on val, then test | Macro-F1, accuracy, n, class support per bin | Bins decided by Hanan before results are seen | in progress (P1.0 measures distributions) | P1.0 D; A3 |
+
+## C. Late fusion and the privacy–utility comparison
+
+| ID | Requirement | Source | Plan / files | Experiment | Metric | Acceptance | Status | Dependencies |
+|---|---|---|---|---|---|---|---|---|
+| C1 | Late fusion of models 1 and 2 | SC p2 (model 4); WP p3 | `behavior/actions/fusion.py` (old branch): align by sample_id and class order; weight chosen on val | Fusion on val, then test | Macro-F1 | Same IDs and class order; weight never chosen on test | implemented on old branch (synthetic) | P2's val/test probabilities with sample_ids |
+| C2 | One table of four models (keypoint, RGB, VLM, fusion) on the same split | WP p4; SC p2 | Joint results doc with P2 | — | Macro-F1, per-class acc | Same split and IDs for all four | not started | P2's MViTv2-S and Qwen3-VL runs |
+| C3 | Privacy headline: keypoint vs RGB gap | WP p4; SC p1 (Done #4) | Report the gap with seeds | — | ΔMacro-F1 | Backed by measurement | not started | C2 |
+
+## D. Event engine
+
+| ID | Requirement | Source | Plan / files | Experiment | Metric | Acceptance | Status | Dependencies |
+|---|---|---|---|---|---|---|---|---|
+| D1 | The 7 indicators: unattended, abandoned, handoff, taken by non-owner, left in zone, restricted-zone entry, loitering | WP p2, p3; SC p1 | `behavior/events/{engine,common,zones,ownership_rules,transfer_rules,zone_rules}.py` (old branch, 32 tests) | — | — | All 7 fire on synthetic scenes; no thresholds in code | implemented on old branch; **not on restart branch** | Decision: bring the old engine over (recommended, no rewrite) |
+| D2 | Thresholds and zones in config, so Airbus can add indicators without code | SC p1; WP p2 | `configs/indicators.yaml`, `configs/zones/<camera>.yaml` | — | — | New indicator = YAML + rule | implemented on old branch | Team 1 reviewer for `configs/indicators.yaml` (joint file, WP p4) |
+| D3 | Input tracks + actions + ownership + config → `events.json` | WP p5 | `behavior/run.py`; contracts `Event` | — | — | Output validates with `contracts.validate events` | implemented on old branch | P3's ownership model output; P1/P2 action probabilities |
+| D4 | Event times, people, objects, confidence and evidence | SC p1 | `Event.evidence` (values, rule, model_scores) | — | — | Every event carries evidence | implemented on old branch | — |
+| D5 | Rules-on-ground-truth baseline number (Gate Nov 29) | WP p7 | Run on MEVA GT tracks | Baseline | Event P/R/F1 per indicator | Scored with P3's command | not done | Golden events (2 deliberate clips so far, Nour's branch); Tia's `evaluation/team2/score.py` (unmerged) |
+| D6 | Event F1 on hand-corrected and on Team 1's tracks (end to end) | WP p2, p7; behavior/AGENTS.md | Two runs | Golden set only for final scoring | Event P/R/F1, ±2 s | Reported twice | not started | Team 1 tracks; golden events; scorer |
+
+## Cross-cutting practices (WP pp. 5–6)
+
+| ID | Requirement | Source | How it's met | Status |
+|---|---|---|---|---|
+| X1 | Eval before modeling; never train or tune on the golden set | WP p5 | P1.0 checks golden overlap; test and golden data never used for selection | in progress: **open issue**, the golden clips sit inside P2's test split |
+| X2 | One-page design doc before big work; one teammate comments | WP p5 | `docs/results/` or the PR description; review requested from P2 or P3 | not started (next after P1.0) |
+| X3 | Every run in W&B with commit, config, dataset version and seed | WP p5; AGENTS rule 7 | Notebook logs all four; tags `team-2` | in progress |
+| X4 | Ablations answer a question; one seed first, extra seeds for report rows | WP p6 | — | — |
+| X5 | Small PRs, `make check`, cross-workstream review | WP p6 | P3 reviews action PRs | — |
+| X6 | Thursday: one number and two failure cases | WP p6 | Failure analysis in each stage's notebook | — |
+| X7 | One-page "why" note in the folder | WP p6 | `behavior/actions/README.md` (old branch has a draft) | not started on restart branch |
+| X8 | Privacy: no face features; heads blurred in anything shown | SC p1; AGENTS rule 1 | P1.0 images blurred and not exported until checked by a person | in progress |
+
+## Changes to this matrix
+- 2026-12-05: created from both PDFs; status reflects the old branch and the P1.0 restart.

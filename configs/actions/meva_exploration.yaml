@@ -1,0 +1,53 @@
+# P1.0: exploration of Team 2's MEVA action data (no training, no pose extraction).
+# Driven by notebooks/team2/hz-meva-exploration.ipynb; logic in behavior/actions/data_stats.py.
+# Paths under `dataset` and `outputs` are relative to $DATA_ROOT unless they start with data/.
+run_name: p1.0-meva-exploration
+seed: 2026 # example selection only
+
+dataset:
+  version: v0 # P2's provisional split (golden clips not yet excluded)
+  p2_commit: 7ac7470 # mariam/meva-split commit this branch starts from
+  splits_dir: data/splits # P2's train/val/test.csv, in the repo, read-only
+  manifest: manifests/meva_windows_v0.jsonl # P2's manifest on Drive, read-only
+  # If P2's manifest is missing, build_manifest.py writes a separate copy here (never over P2's file)
+  manifest_copy_dir: results/p1.0/manifest
+  manifest_copy_version: v0-p1copy
+  ann_dir: meva-data-repo/annotation # KPF *.activities/geom/types.yml (P2's default)
+  video_dir: meva # <clip>.r13.avi
+  # Golden clips (decision 0008, proposed) live on Nour's branch, not on this one
+  golden_ref: origin/nour/golden-test-set:data/splits/golden_clips.txt
+  source_fps: 30 # MEVA ground cameras
+  sample_step: 3 # P2's manifest keeps every 3rd frame -> 10 fps
+
+# Only used to MEASURE how much of a fixed model window has an actor box. Not a design decision.
+model_window:
+  points: 32
+  fps: 10
+  usable_min_boxed_points: 8 # threshold to inspect, not final
+
+analysis:
+  primary_split: train # decisions are based on train; test is only described, never tuned on
+  percentiles: [5, 25, 50, 75, 95]
+  occlusion_iou: 0.3 # actor box overlaps another annotated box this much -> "possible occlusion"
+  near_object_px: 50 # object box within this many px of the actor box -> "near object"
+  same_person_iou: 0.5 # two time-overlapping actor tracks this aligned = one person, two labels
+
+examples:
+  split: train
+  per_class: 3 # one per person-height tercile
+  frames_per_strip: 6
+  crop_pad: 0.3 # crop around the actor box; only the crop is ever shown
+
+privacy:
+  # Head blur from configs/perception.yaml `privacy` (Team 1's settings), applied in the notebook
+  # to every annotated person in the crop. Images are never saved or uploaded unless this is set to
+  # true AFTER a person has looked at every strip and confirmed no face is recognisable.
+  export_images: false
+
+outputs:
+  results_dir: results/p1.0 # one subfolder per run
+
+wandb:
+  project: faceblind-va
+  job_type: data-exploration
+  tags: [team-2, p1.0]
