@@ -91,44 +91,56 @@ class Sam3Labeler:
 
         self.cfg = cfg
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        # Half precision only where the GPU really supports it (A100, L4; not T4).
-        self.amp = self.device == "cuda" and torch.cuda.is_bf16_supported(including_emulation=False)
+        # Half precision is several times faster: bf16 where the GPU has it (A100, L4, G4), else
+        # fp16 (T4). A frame whose result is not finite is redone in full precision.
+        self.dtype = None
+        if self.device == "cuda":
+            native_bf16 = torch.cuda.is_bf16_supported(including_emulation=False)
+            self.dtype = torch.bfloat16 if native_bf16 else torch.float16
+        self.redone = 0
         self.model = Sam3Model.from_pretrained(cfg["model"]).to(self.device).eval()
         self.processor = Sam3Processor.from_pretrained(cfg["model"])
-        self.words = [
-            self.processor(text=c, return_tensors="pt").to(self.device) for c in cfg["classes"]
-        ]
+        self.words = []  # each word is encoded once, not once per frame
+        with torch.inference_mode():
+            for c in cfg["classes"]:
+                text = self.processor(text=c, return_tensors="pt").to(self.device)
+                mask = text["attention_mask"]
+                self.words.append((self.model.get_text_features(**text), mask))
 
     def __call__(self, frame_rgb: np.ndarray) -> dict[str, list]:
         """Boxes (pixels, x0 y0 x1 y1), scores and class numbers found in one frame."""
-        import torch
-
         h, w = frame_rgb.shape[:2]
-        boxes, scores, labels = [], [], []
-        with torch.inference_mode(), torch.autocast("cuda", torch.bfloat16, enabled=self.amp):
-            image = self.processor(images=frame_rgb, return_tensors="pt").to(self.device)
-            vision = self.model.get_vision_features(pixel_values=image["pixel_values"])
-            for n, word in enumerate(self.words):
-                out = self.model(
-                    vision_embeds=vision,
-                    input_ids=word["input_ids"],
-                    attention_mask=word["attention_mask"],
-                )
-                score = (out.pred_logits.float().sigmoid() * out.presence_logits.float().sigmoid())[
-                    0
-                ]
-                sure = score > self.cfg["score_threshold"]
-                boxes.append(out.pred_boxes[0][sure].float().cpu().numpy())
-                scores.append(score[sure].float().cpu().numpy())
-                labels += [n] * int(sure.sum())
-        xyxy = np.concatenate(boxes).clip(0, 1) * [w, h, w, h]
-        conf = np.concatenate(scores).astype(float)
+        found = self._find(frame_rgb, self.dtype)
+        if self.dtype is not None and not all(np.isfinite(a).all() for a in found[:2]):
+            self.redone += 1
+            found = self._find(frame_rgb, None)
+        boxes, conf, labels = found
+        xyxy = boxes.clip(0, 1) * [w, h, w, h]
         keep = drop_duplicates(xyxy, conf, self.cfg["duplicate_iou"])
         return {
             "boxes": xyxy[keep].round(1).tolist(),
             "scores": conf[keep].round(3).tolist(),
             "labels": [labels[i] for i in keep],
         }
+
+    def _find(self, frame_rgb: np.ndarray, dtype) -> tuple[np.ndarray, np.ndarray, list[int]]:
+        """Boxes (0-1, x0 y0 x1 y1), scores and class numbers, in one precision."""
+        import torch
+
+        boxes, scores, labels = [], [], []
+        half = torch.autocast(self.device, dtype or torch.float32, enabled=dtype is not None)
+        with torch.inference_mode(), half:
+            image = self.processor(images=frame_rgb, return_tensors="pt").to(self.device)
+            vision = self.model.get_vision_features(pixel_values=image["pixel_values"])
+            for n, (text, mask) in enumerate(self.words):
+                out = self.model(vision_embeds=vision, text_embeds=text, attention_mask=mask)
+                score = out.pred_logits.float().sigmoid() * out.presence_logits.float().sigmoid()
+                score = score[0]
+                sure = score > self.cfg["score_threshold"]
+                boxes.append(out.pred_boxes[0][sure].float().cpu().numpy())
+                scores.append(score[sure].float().cpu().numpy())
+                labels += [n] * int(sure.sum())
+        return np.concatenate(boxes), np.concatenate(scores).astype(float), labels
 
 
 def read_frames(video: Path, every_seconds: float) -> Iterator[tuple[int, np.ndarray]]:
@@ -256,14 +268,20 @@ def label(
         start = time.perf_counter()
         loaded = prefetch(todo, lambda c, e=every: download_frames(c, e), cfg["download_workers"])
         for n, (clip, frames) in enumerate(loaded, 1):
+            took = time.perf_counter()
             found = label_clip(clip, frames, labeler, out / split, cfg["max_width"])
+            took = time.perf_counter() - took
             (out / f"clips/{clip}.json").write_text(json.dumps(found))
             if backup:
                 save_archive(out, split, clip, saved / f"{clip}.tar")
             boxes = sum(len(f["boxes"]) for f in found)
             left = (time.perf_counter() - start) / n * (len(todo) - n) / 60
             line = f"{split} {n}/{len(todo)} {clip}: {len(found)} frames, {boxes} boxes"
-            print(f"{line}, {left:.0f} min left", flush=True)
+            speed = f"{took:.0f} s ({took / max(len(found), 1):.1f} s a frame)"
+            redone = f", {labeler.redone} frames redone" if getattr(labeler, "redone", 0) else ""
+            print(
+                f"{line}, {speed}{redone}, {left // 60:.0f} h {left % 60:.0f} min left", flush=True
+            )
         if shard:
             continue
         done = [f for c in ids for f in json.loads((out / f"clips/{c}.json").read_text())]
@@ -305,21 +323,40 @@ def label_on_all_gpus(
 
 
 def preview(dataset_dir: str | Path, split: str = "train", n: int = 8) -> list[np.ndarray]:
-    """n evenly spaced labeled frames (RGB) with their boxes drawn, to check the labels by eye."""
+    """n evenly spaced labeled frames (RGB), to check the labels by eye. People get a thin green
+    box without text (crowds stay readable); objects a coloured box and their name; the top line
+    counts what was found."""
     import cv2
 
     folder = Path(dataset_dir) / split
     coco = json.loads((folder / "_annotations.coco.json").read_text())
     names = {c["id"]: c["name"] for c in coco["categories"]}
+    palette = [(0, 0, 255), (255, 0, 255), (0, 165, 255), (255, 255, 0), (255, 0, 0), (0, 255, 255)]
+    font = cv2.FONT_HERSHEY_SIMPLEX
     out = []
     for image in coco["images"][:: max(len(coco["images"]) // n, 1)][:n]:
         bgr = cv2.imread(str(folder / image["file_name"]))
-        for a in (a for a in coco["annotations"] if a["image_id"] == image["id"]):
+        anns = [a for a in coco["annotations"] if a["image_id"] == image["id"]]
+        counts: dict[str, int] = {}
+        for a in sorted(anns, key=lambda a: names[a["category_id"]] != "person"):
+            name = names[a["category_id"]]
+            counts[name] = counts.get(name, 0) + 1
             x, y, w, h = map(round, a["bbox"])
-            color = (0, 200, 0) if names[a["category_id"]] == "person" else (0, 0, 255)
-            cv2.rectangle(bgr, (x, y), (x + w, y + h), color, 3)
-            text = f"{names[a['category_id']]} {a['score']:.2f}"
-            cv2.putText(bgr, text, (x, max(y - 6, 20)), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
+            if name == "person":
+                cv2.rectangle(bgr, (x, y), (x + w, y + h), (0, 200, 0), 1)
+                continue
+            color = palette[a["category_id"] % len(palette)]
+            cv2.rectangle(bgr, (x, y), (x + w, y + h), color, 2)
+            text = f"{name} {a['score']:.1f}"
+            (tw, th), _ = cv2.getTextSize(text, font, 0.5, 1)
+            top = max(y - th - 6, 0)
+            cv2.rectangle(bgr, (x, top), (x + tw + 4, top + th + 6), color, -1)
+            cv2.putText(bgr, text, (x + 2, top + th + 2), font, 0.5, (0, 0, 0), 1, cv2.LINE_AA)
+        summary = ", ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1]))
+        cv2.rectangle(bgr, (0, 0), (bgr.shape[1], 30), (0, 0, 0), -1)
+        cv2.putText(
+            bgr, summary or "nothing found", (8, 21), font, 0.6, (255, 255, 255), 1, cv2.LINE_AA
+        )
         out.append(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
     return out
 

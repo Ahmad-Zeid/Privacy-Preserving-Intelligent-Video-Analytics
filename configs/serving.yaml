@@ -1,0 +1,8 @@
+# Team 1 serving: the API and dashboard (serving/api/). Run: python -m serving.api
+
+jobs_dir: outputs/jobs # one folder per uploaded video, with its results
+max_upload_mb: 2000
+keep_upload: false # delete the original (faces visible) once the head-blurred results exist
+web_video: true # copy the annotated video to H.264 so browsers can play it (needs ffmpeg)
+host: 127.0.0.1 # only this computer; 0.0.0.0 to let others in (behind a login, on AWS)
+port: 8000

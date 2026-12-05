@@ -1,0 +1,20 @@
+# Only code and configs go into the server's image: never data, videos, weights or local tools.
+.git
+.venv
+.claude
+.ruff_cache
+.pytest_cache
+**/__pycache__
+datasets
+outputs
+runs
+wandb
+*.mp4
+*.avi
+*.mov
+*.pth
+*.ckpt
+*.onnx
+*.bundle
+notebooks
+serving/deploy/terraform

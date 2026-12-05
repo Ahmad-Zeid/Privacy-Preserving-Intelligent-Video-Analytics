@@ -1,0 +1,13 @@
+# On AWS only: send both containers' logs to CloudWatch.
+x-logs: &logs
+  driver: awslogs
+  options:
+    awslogs-region: ${AWS_REGION}
+    awslogs-group: ${LOG_GROUP}
+    awslogs-create-group: "false"
+
+services:
+  app:
+    logging: *logs
+  caddy:
+    logging: *logs
