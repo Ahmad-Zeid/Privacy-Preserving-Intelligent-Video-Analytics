@@ -1,0 +1,160 @@
+# Labeling guide: golden detection frames (A)
+
+For whoever labels the 100 golden detection frames in CVAT. Read it once in full before the
+practice round. Why these frames were chosen: [decision 0008](../decisions/0008-golden-test-set-sampling.md).
+
+Each rule says where it comes from:
+
+- **[VOC]**, **[Caltech]**, **[CityPersons]**, **[Open Images]**, **[Berzak]**, **[COCO]**: taken from
+  the source listed in [References](#references).
+- **[Project]**: our own choice for this project.
+
+## 1. What you get
+
+| CVAT task | Frames (`label_order`) | Starts with | Why |
+|---|---|---|---|
+| `golden-scratch` | 1–10, from `images_scratch.zip` | empty frames | timing baseline and anchoring check (§5) **[Project]** |
+| `golden-drafts` | 11–100, from `images.zip` + `prelabels_coco.json` | SAM 3 draft boxes | faster labeling, corrected by you **[Project]** |
+
+- Both tasks are in the CVAT project `goldent_detection_frames`.
+- The project has five rectangle labels: `person`, `backpack`, `handbag`, `suitcase`, `ignore`.
+- Frames are 1280 px wide. Label them in file-name order (`001_…`, `002_…`).
+- The files are made by `perception/labeling/golden_prelabels.py` (notebook
+  `notebooks/team1/ns-golden-prelabels.ipynb`) and live on Drive only, never in git.
+
+## 2. The five labels
+
+These classes are the pipeline's classes. Their names match COCO's categories, so a COCO-trained
+detector's classes line up **[COCO]**. The one-line definitions are ours **[Project]**.
+
+- **person**: any human, standing, sitting or walking, including people seen through glass.
+- **backpack**: a bag built to be worn on the back with shoulder straps. It stays a backpack when
+  worn on one shoulder, carried by hand, or set on the floor.
+- **handbag**: any other bag carried by hand, on the shoulder or across the body: purse, tote,
+  shoulder or messenger bag, duffel or sports bag, laptop bag, shopping bag.
+- **suitcase**: luggage made for travel: a hard or soft case, usually with wheels or a pull-up handle,
+  whether rolled or carried.
+- **ignore**: a region that is not scored (§4).
+
+Edge cases **[Project]**:
+
+- A bag you can see but can't classify: pick the most likely of the three. A wrong bag type is
+  cheaper than a missing bag.
+- A bag on the floor or a bench with no one near it **must** be boxed. Unattended objects are
+  what the system is for.
+- Not bags: coats, boxes, carts, strollers, and bags only seen on a poster.
+
+## 3. Box rules
+
+1. **Label every object of the four classes in the frame**, not only the clear ones. A frame is
+   done only when every object is boxed **[VOC]**.
+2. **Tight box around the visible part** of the object, not its guessed full extent **[VOC]**.
+   CityPersons boxes the full body of an occluded pedestrian instead. We follow VOC, because SAM 3
+   drafts and RF-DETR both outline what is visible **[Project]**.
+3. **Truncated** objects (cut by the image edge) and **occluded** objects (partly hidden) are still
+   boxed, around the part you can see **[VOC]**. If you can tell it is a person or a bag, box it
+   **[Project]**.
+4. A person carrying a bag gets two boxes: one `person` box that includes the bag where it is
+   held against the body, and one box for the bag **[Project]**.
+5. One box per object. Never one box for two people **[Project]**. If people cannot be told
+   apart, use `ignore` (§4).
+
+## 4. Ignore regions
+
+A detector is not scored inside an `ignore` box: a detection there is neither a hit nor a false
+alarm, and a person there is never counted as missed. Pedestrian benchmarks mark hard regions this
+way instead of forcing a guess **[Caltech]** **[CityPersons]**. VOC's "difficult" flag plays the same
+role **[VOC]**.
+
+Draw one `ignore` box around:
+
+- **people too small to box reliably: under 20 px tall** in the 1280-px frame. The mechanism comes
+  from **[Caltech]** **[CityPersons]**. Their cut-offs are different (they evaluate on taller people),
+  so **the 20 px value is ours [Project]**. If you're unsure whether someone is over 20 px, box them as
+  `person` **[Project]**.
+- **groups where individuals can't be told apart**, such as a dense queue or a crowd far away
+  **[Caltech]** **[CityPersons]**.
+- **fake humans**: people on posters, screens, statues, mannequins, reflections **[CityPersons]**.
+
+Do not use `ignore` to skip a person or bag that is hard to label but can be told apart. Box it
+**[Project]**.
+
+> **Scoring status [Project]:** CVAT exports `ignore` as a fifth class. Before scoring, each `ignore`
+> box must become a COCO "crowd" region (`iscrowd: 1`) for each of the four classes **[COCO]**, and
+> the `ignore` class must be dropped. That conversion and a small change to
+> `evaluation/team1/detection_map.py` are still to do: see the PR for this guide.
+
+## 5. How to work
+
+**Practice round first [Open Images].** Open Images trained its annotators before they did the real
+work. We do the same:
+
+- Each labeler labels 5 frames from a **validation** clip (never a golden frame), without drafts.
+- Compare with another labeler or with this guide, discuss each disagreement, and fix the guide if
+  a rule was unclear.
+- Practice time is not logged **[Project]**.
+
+**Order [Project]:**
+
+1. Practice round.
+2. `golden-scratch` (1–10), done **before you see any SAM 3 draft**.
+3. `golden-drafts` (11–100), in order.
+
+**Correction rule for drafts [Berzak].** People who correct automatic pre-annotations tend to keep
+them even when they are wrong (anchoring), and this inflates agreement with the tool. So, for every
+draft frame **[Project]**:
+
+- **Check every region of the image**: the edges, the background, the floor, behind people.
+- **Zoom into every crowd and every small object.** Missed small bags and far-away people are the
+  most likely misses.
+- **Never assume a draft is right.** Each draft box is confirmed (class right, box tight), fixed,
+  or deleted.
+- **Add what is missing**, then check once more for small bags on the floor.
+- The drafts carry no confidence score in CVAT on purpose: judge the box, not a number.
+
+**Anchoring check [Project].**
+
+- SAM 3 also labeled frames 1–10, but those drafts are never shown. They stay in Drive under
+  `frames/`.
+- After labeling, compare how far the human boxes are from SAM 3 on frames labeled from scratch
+  (1–10) and on corrected frames (11–100). Two signs of anchoring:
+  - corrected frames agree with SAM 3 much more than scratch frames do;
+  - fewer missed objects are added per frame on corrected frames than scratch frames would predict.
+- 10 frames give only a rough signal. Say so in the report.
+
+## 6. Timing log
+
+Log every session **[Project]**:
+
+- Use a stopwatch and record **active** minutes only: pause it for breaks and interruptions.
+- Log one row per block of up to 10 frames.
+- Keep the log as a sheet on Drive, never in git.
+
+| date | labeler | CVAT task | label_order from–to | frames | minutes | drafts (yes/no) | notes |
+|---|---|---|---|---|---|---|---|
+| YYYY-MM-DD | name | golden-scratch or golden-drafts | e.g. 1–10 | e.g. 10 | active minutes | yes or no | interruptions, unclear rules |
+| | | | | | | | |
+
+Report minutes per frame with and without drafts. The labeling-time claim in the paper rests on this
+table.
+
+## 7. When you're done
+
+- In CVAT, export each task as **COCO 1.0** and save both files next to the images on Drive.
+- Write in the timing log who labeled which frames.
+- These are test clips: never train on them, and never pick a model with them.
+
+## References
+
+- **[VOC]** M. Everingham, L. Van Gool, C. K. I. Williams, J. Winn, A. Zisserman. *The PASCAL Visual
+  Object Classes (VOC) Challenge.* IJCV 88(2):303–338, 2010.
+- **[Caltech]** P. Dollár, C. Wojek, B. Schiele, P. Perona. *Pedestrian Detection: An Evaluation of
+  the State of the Art.* IEEE TPAMI 34(4):743–761, 2012.
+- **[CityPersons]** S. Zhang, R. Benenson, B. Schiele. *CityPersons: A Diverse Dataset for
+  Pedestrian Detection.* CVPR 2017, 3213–3221.
+- **[Open Images]** A. Kuznetsova et al. *The Open Images Dataset V4: Unified image classification,
+  object detection, and visual relationship detection at scale.* IJCV 128:1956–1981, 2020.
+- **[Berzak]** Y. Berzak, Y. Huang, A. Barbu, A. Korhonen, B. Katz. *Anchoring and Agreement in
+  Syntactic Annotations.* EMNLP 2016, 2215–2224.
+- **[COCO]** T.-Y. Lin et al. *Microsoft COCO: Common Objects in Context.* ECCV 2014. (Class names,
+  and the `iscrowd` regions that COCO scoring ignores.)
