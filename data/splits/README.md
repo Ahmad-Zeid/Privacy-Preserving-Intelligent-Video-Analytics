@@ -6,7 +6,10 @@ One text/CSV file per split, IDs only. No media.
 |---|---|
 | `detector_train.txt`, `detector_valid.txt` | MEVA clips for training and checking the detector (324 and 149) |
 | `detector_test.txt` | 111 clips nobody trains on, only for final scores. Pick the golden test set from these |
-| `golden_clips.txt` | The golden clips, one ID per line. Labeling refuses to use them |
+| `golden_detection_frames.csv` | Golden set (A): 100 detection frames (clip, site, time, frame), drawn by `perception/labeling/golden_sample.py` |
+| `golden_tracking_windows.csv` | Golden set (B): 6 tracking windows of 10 s at 5 fps |
+| `golden_events.csv` | Golden set (C): event clips chosen by hand, scored apart from (A) and (B) |
+| `golden_clips.txt` | Every clip in (A), (B) or (C), one ID per line. Written by the same script; labeling refuses to use them |
 
 The detector lists come from Team 2's provisional split (branch `mariam/meva-split`), by date and start hour,
 so cameras filming the same moment are always in the same list.
