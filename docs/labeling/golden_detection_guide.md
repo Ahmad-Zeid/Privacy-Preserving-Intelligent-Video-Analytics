@@ -5,8 +5,8 @@ practice round. Why these frames were chosen: [decision 0008](../decisions/0008-
 
 Each rule says where it comes from:
 
-- **[VOC]**, **[Caltech]**, **[CityPersons]**, **[Open Images]**, **[Berzak]**, **[COCO]**: taken from
-  the source listed in [References](#references).
+- **[VOC]**, **[Caltech]**, **[CityPersons]**, **[WiderPerson]**, **[Open Images]**, **[Berzak]**,
+  **[COCO]**: taken from the source listed in [References](#references).
 - **[Project]**: our own choice for this project.
 
 ## 1. What you get
@@ -30,6 +30,9 @@ These classes are the pipeline's classes. Their names match COCO's categories, s
 detector's classes line up **[COCO]**. The one-line definitions are ours **[Project]**.
 
 - **person**: any human, standing, sitting or walking, including people seen through glass.
+  Every person is labeled and scored, sitting or not, as in COCO **[COCO]**. CityPersons doesn't
+  score sitting persons **[CityPersons]**. We do, because sitting people are common in MEVA scenes
+  **[Project]**.
 - **backpack**: a bag built to be worn on the back with shoulder straps. It stays a backpack when
   worn on one shoulder, carried by hand, or set on the floor.
 - **handbag**: any other bag carried by hand, on the shoulder or across the body: purse, tote,
@@ -45,8 +48,8 @@ Edge cases **[Project]**:
 - A bag on the floor or a bench with no one near it **must** be boxed. Unattended objects are
   what the system is for.
 - Not bags: coats, boxes, carts, strollers, and bags only seen on a poster.
-- Not people: people on posters or screens, statues, mannequins, reflections. They get no box
-  **[Project]**.
+- Not people: people on posters or screens, statues, mannequins, reflections. They get an
+  `ignore` box (§4), not a `person` box **[CityPersons]**.
 
 ## 3. Box rules
 
@@ -60,8 +63,8 @@ Edge cases **[Project]**:
    **[Project]**.
 4. A person carrying a bag gets two boxes: one `person` box that includes the bag where it is
    held against the body, and one box for the bag **[Project]**.
-5. One box per object. Never one box for two people. In a group, box each person as well as you
-   can **[Project]**.
+5. One box per object. Never one box for two people **[Project]**. For a dense group where people
+   can't be told apart, see §4.
 
 ## 4. Ignore regions
 
@@ -70,21 +73,26 @@ alarm, and a person there is never counted as missed. Pedestrian benchmarks mark
 way instead of forcing a guess **[Caltech]** **[CityPersons]**. VOC's "difficult" flag plays the same
 role **[VOC]**.
 
-`ignore` is a **last resort [Project]**. Draw one `ignore` box only around:
+Draw one `ignore` box around each of these, and nothing else:
 
 - **people shorter than about 4% of the frame height: under ~30 px** in our frames (1280×715 to
   1280×720, shrunk from MEVA's 1920×1072 or 1920×1080). Caltech and CityPersons only score people
-  above a height: 20 px in Caltech's 640×480 frames and 50 px in CityPersons' 2048×1024 frames, about 4–5% of the
-  frame height **[Caltech]** **[CityPersons]**. Those pixel values belong to their resolutions, so
-  we keep the fraction (the low end, 4%) and turn it into pixels for ours. **This adaptation is
-  ours [Project]**. A person you are unsure about (about 30 px) gets a `person` box **[Project]**.
+  above a height: 20 px in Caltech's 640×480 frames and 50 px in CityPersons' 2048×1024 frames,
+  about 4–5% of the frame height **[Caltech]** **[CityPersons]**. Those pixel values belong to their
+  resolutions, so we keep the fraction (the low end, 4%) and turn it into pixels for ours. **This
+  adaptation is ours [Project]**. A person you are unsure about (about 30 px) gets a `person` box
+  **[Project]**.
 - **something you genuinely can't decide is a person or a bag**, even after zooming in: for example
   a dark shape half hidden at the image edge **[Project]**.
+- **dense groups where individual people can't be told apart**: one `ignore` box over the group.
+  Still box every clearly separable person in or near it. CityPersons (Sec. 2) uses ignore regions
+  for areas where the annotator cannot tell whether a person is present **[CityPersons]**. Caltech
+  labels large groups "People" **[Caltech]**, and WiderPerson has a crowd label **[WiderPerson]**.
+- **fake humans**: people on posters or screens, statues, mannequins, reflections in mirrors or
+  windows. CityPersons (Sec. 3.1) asks annotators to mark these as ignore **[CityPersons]**.
 
-Everything else gets a box with its best class, even when it is hard to label **[VOC]**. Caltech
-and CityPersons also mark groups of people who can't be told apart, and fake humans, as ignore
-regions **[Caltech]** **[CityPersons]**. We don't: we box each person in a group, and fake humans get
-no box **[Project]**.
+For single objects `ignore` stays a **last resort [Project]**. Every other object gets a box with its
+best class, even when it is hard to label **[VOC]**.
 
 **Small objects get smaller still [Project].** RF-DETR looks at the frame shrunk to 576–832 px
 wide. A 30 px person in our 1280-px frame is only about 14–20 px tall to the model. So results are
@@ -170,6 +178,9 @@ table.
   the State of the Art.* IEEE TPAMI 34(4):743–761, 2012.
 - **[CityPersons]** S. Zhang, R. Benenson, B. Schiele. *CityPersons: A Diverse Dataset for
   Pedestrian Detection.* CVPR 2017, 3213–3221.
+- **[WiderPerson]** S. Zhang, Y. Xie, J. Wan, H. Xia, S. Z. Li, G. Guo. *WiderPerson: A Diverse
+  Dataset for Dense Pedestrian Detection in the Wild.* IEEE Transactions on Multimedia, 2019
+  (arXiv:1909.12118).
 - **[Open Images]** A. Kuznetsova et al. *The Open Images Dataset V4: Unified image classification,
   object detection, and visual relationship detection at scale.* IJCV 128:1956–1981, 2020.
 - **[Berzak]** Y. Berzak, Y. Huang, A. Barbu, A. Korhonen, B. Katz. *Anchoring and Agreement in
