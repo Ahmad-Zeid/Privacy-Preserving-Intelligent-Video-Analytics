@@ -55,15 +55,17 @@ Edge cases **[Project]**:
 
 1. **Label every object of the four classes in the frame**, not only the clear ones. A frame is
    done only when every object is boxed **[VOC]**.
-2. **Tight box around the visible part** of the object, not its guessed full extent **[VOC]**.
+2. **No size cutoff.** Every person and bag you can recognize gets a box, however small, as in
+   COCO **[COCO]**. See §4 for why we don't use the pedestrian benchmarks' cutoff.
+3. **Tight box around the visible part** of the object, not its guessed full extent **[VOC]**.
    CityPersons boxes the full body of an occluded pedestrian instead. We follow VOC, because SAM 3
    drafts and RF-DETR both outline what is visible **[Project]**.
-3. **Truncated** objects (cut by the image edge) and **occluded** objects (partly hidden) are still
+4. **Truncated** objects (cut by the image edge) and **occluded** objects (partly hidden) are still
    boxed, around the part you can see **[VOC]**. If you can tell it is a person or a bag, box it
    **[Project]**.
-4. A person carrying a bag gets two boxes: one `person` box that includes the bag where it is
+5. A person carrying a bag gets two boxes: one `person` box that includes the bag where it is
    held against the body, and one box for the bag **[Project]**.
-5. One box per object. Never one box for two people **[Project]**. For a dense group where people
+6. One box per object. Never one box for two people **[Project]**. For a dense group where people
    can't be told apart, see §4.
 
 ## 4. Ignore regions
@@ -75,15 +77,8 @@ role **[VOC]**.
 
 Draw one `ignore` box around each of these, and nothing else:
 
-- **people shorter than about 4% of the frame height: under ~30 px** in our frames (1280×715 to
-  1280×720, shrunk from MEVA's 1920×1072 or 1920×1080). Caltech and CityPersons only score people
-  above a height: 20 px in Caltech's 640×480 frames and 50 px in CityPersons' 2048×1024 frames,
-  about 4–5% of the frame height **[Caltech]** **[CityPersons]**. Those pixel values belong to their
-  resolutions, so we keep the fraction (the low end, 4%) and turn it into pixels for ours. **This
-  adaptation is ours [Project]**. A person you are unsure about (about 30 px) gets a `person` box
-  **[Project]**.
-- **something you genuinely can't decide is a person or a bag**, even after zooming in: for example
-  a dark shape half hidden at the image edge **[Project]**.
+- **an object you can't identify**: you genuinely can't decide whether it is a person or a bag,
+  even after zooming in. For example a dark shape half hidden at the image edge **[Project]**.
 - **dense groups where individual people can't be told apart**: one `ignore` box over the group.
   Still box every clearly separable person in or near it. CityPersons (Sec. 2) uses ignore regions
   for areas where the annotator cannot tell whether a person is present **[CityPersons]**. Caltech
@@ -93,6 +88,19 @@ Draw one `ignore` box around each of these, and nothing else:
 
 For single objects `ignore` stays a **last resort [Project]**. Every other object gets a box with its
 best class, even when it is hard to label **[VOC]**.
+
+**Small people are not ignored [COCO] [Project].** Size alone is never a reason for `ignore`: a
+small person or bag you can recognize gets its class, as in COCO **[COCO]**.
+
+- *Context.* Caltech and CityPersons only score people above a height: 20 px in Caltech's 640×480
+  frames and 50 px in CityPersons' 2048×1024 frames, about 4–5% of the frame height **[Caltech]**
+  **[CityPersons]**. Smaller people are ignore regions there, mainly because their labels are
+  unreliable at that size.
+- *Why we don't follow them [Project].* In MEVA's frames (1280×715 to 1280×720 here, shrunk from
+  1920×1072 or 1920×1080) small people are still clearly recognizable, so that reason doesn't
+  apply. And labeling everything keeps both options open: a pedestrian-style score can still be
+  computed later by dropping boxes under ~4% of the frame height (~30 px) at scoring time. Ignore
+  boxes drawn now could never be turned back into people.
 
 **Small objects get smaller still [Project].** RF-DETR looks at the frame shrunk to 576–832 px
 wide. A 30 px person in our 1280-px frame is only about 14–20 px tall to the model. So results are
@@ -161,6 +169,12 @@ Log every session **[Project]**:
 
 Report minutes per frame with and without drafts. The labeling-time claim in the paper rests on this
 table.
+
+**Frames 1–10 and the size rule [Project].** `golden-scratch` (1–10) was first labeled, and timed,
+under an earlier rule that made people under ~30 px `ignore`. It was then updated to the current
+rule (§4) in a second pass that was **not timed**. So the logged minutes for 1–10 are for the
+earlier rule, with fewer small boxes to draw, and may understate the time per frame without drafts.
+Say so when reporting the timing.
 
 ## 7. When you're done
 
