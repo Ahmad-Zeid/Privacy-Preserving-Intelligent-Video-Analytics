@@ -1,0 +1,20 @@
+# HTTPS with a free certificate for DOMAIN (Let's Encrypt), and one password for everything.
+{$DOMAIN} {
+	encode gzip
+	basic_auth {
+		{$DASH_USER} {$DASH_HASH}
+	}
+	request_body {
+		max_size 2GB
+	}
+	reverse_proxy app:8000 {
+		transport http {
+			read_timeout 30m
+		}
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+	}
+}
