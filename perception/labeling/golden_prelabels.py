@@ -1,11 +1,11 @@
 """SAM 3 draft boxes for the golden detection frames (A), to correct by hand in CVAT (P2).
 
     from perception.labeling.golden_prelabels import prelabel
-    prelabel("configs/labeling/golden_prelabels_v1.yaml", out_dir=DRIVE_FOLDER)
+    prelabel("configs/labeling/golden_A_prelabels.yaml", out_dir=DRIVE_FOLDER)
 
 For each row of data/splits/golden_detection_frames.csv, and for the config's practice frames:
 download the clip from MEVA, take the frame, delete the video, let SAM 3 find boxes on the full
-frame (same settings as P1's pseudo-labels), and save the frame 1280 px wide. Then write in out_dir:
+frame (the settings in the config), and save the frame 1280 px wide. Then write in out_dir:
 
     images_practice.zip            5 practice frames from a validation clip (guide §5)
     prelabels_practice_coco.json   their SAM 3 drafts, for practicing corrections
@@ -51,10 +51,11 @@ TASKS = {
 
 
 def load_settings(config: str | Path) -> dict[str, Any]:
-    """This run's settings, with the SAM 3 ones copied from the P1 config it points to."""
+    """This run's settings. The config states its SAM 3 settings itself: exactly SAM3_KEYS."""
     cfg = yaml.safe_load(Path(config).read_text())
-    sam3 = yaml.safe_load((REPO / cfg["sam3"]).read_text())
-    return cfg | {"sam3": {k: sam3[k] for k in SAM3_KEYS}, "sam3_config": cfg["sam3"]}
+    if not isinstance(cfg["sam3"], dict) or set(cfg["sam3"]) != set(SAM3_KEYS):
+        raise ValueError(f"{config}: `sam3` must give exactly {SAM3_KEYS}")
+    return cfg
 
 
 def read_rows(csv_path: str | Path) -> list[dict[str, Any]]:

@@ -48,7 +48,7 @@ detector's classes line up **[COCO]**. The one-line definitions are ours **[Proj
 - **backpack**: a bag built to be worn on the back with shoulder straps. It stays a backpack when
   worn on one shoulder, carried by hand, or set on the floor.
 - **handbag**: any other bag carried by hand, on the shoulder or across the body: purse, tote,
-  shoulder or messenger bag, duffel or sports bag, laptop bag, shopping bag.
+  shoulder or messenger bag, briefcase, duffel or sports bag, laptop bag, shopping bag.
 - **suitcase**: luggage made for travel: a hard or soft case, usually with wheels or a pull-up handle,
   whether rolled or carried.
 - **ignore**: a region that is not scored (§4).
@@ -204,6 +204,19 @@ measure of labeling from scratch. Report them with this caveat.
   `golden_A/ground_truth/test/`.
 - Write in the timing log who labeled which frames.
 - These are test clips: never train on them, and never pick a model with them.
+
+## 8. Scoring other models on golden A
+
+- **Golden A has labels for the 4 classes only** (`person`, `backpack`, `handbag`, `suitcase`):
+  SAM 3 drafted it with these 4 classes on 2026-12-05, and they are the pipeline's classes
+  (`configs/perception.yaml`). The settings it was made with are frozen in
+  `configs/labeling/golden_A_prelabels.yaml` **[Project]**.
+- When a model with more classes is scored on it (for example P1's 13-class SAM 3 pseudo-labels or
+  a detector trained on them), the classes without labels get **no score**, not zero. COCO scoring
+  marks them "no labels" and leaves them out of the mean **[COCO]**.
+- **Map `briefcase` and `shopping bag` predictions to `handbag` before scoring.** Our `handbag`
+  definition includes them (§2). Unmapped, a correct briefcase box would count as a missed handbag
+  **[Project]**.
 
 ## References
 

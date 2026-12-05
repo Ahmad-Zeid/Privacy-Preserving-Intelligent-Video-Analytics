@@ -21,7 +21,7 @@ from typing import Any
 from perception.labeling.golden_prelabels import check_out_dir, load_settings
 from perception.labeling.sam3_labels import REPO
 
-CONFIG = REPO / "configs/labeling/golden_prelabels_v1.yaml"
+CONFIG = REPO / "configs/labeling/golden_A_prelabels.yaml"
 IGNORE = "ignore"
 
 
