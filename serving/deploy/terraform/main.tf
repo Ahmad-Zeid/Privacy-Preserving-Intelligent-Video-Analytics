@@ -190,7 +190,7 @@ resource "aws_instance" "server" {
 
   root_block_device {
     volume_type = "gp3"
-    volume_size = var.disk_gb
+    volume_size = local.gpu ? max(var.disk_gb, 100) : var.disk_gb # the GPU image alone needs 75 GB
     encrypted   = true
   }
 

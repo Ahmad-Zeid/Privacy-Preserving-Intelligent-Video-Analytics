@@ -7,7 +7,7 @@ variable "region" {
 variable "instance_type" {
   description = "m7i-flex.large: 2 CPUs, 8 GB. g4dn.xlarge: an NVIDIA T4 GPU (needs the GPU quota; switch with -replace=aws_instance.server)"
   type        = string
-  default     = "m7i-flex.large"
+  default     = "g4dn.xlarge" # GPU quota approved 2026-12-05; m7i-flex.large: the cheaper CPU server
 }
 
 variable "disk_gb" {

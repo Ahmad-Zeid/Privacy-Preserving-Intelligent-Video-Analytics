@@ -12,7 +12,7 @@ browser ──HTTPS + password──► Caddy ──► app (API, dashboard, pip
 
 | Piece | What | Why |
 |---|---|---|
-| EC2 `m7i-flex.large` | 2 CPUs, 8 GB, Ubuntu 24.04, 60 GB encrypted disk | A video takes minutes and the models are gigabytes: too big and slow for Lambda. No GPU: the free plan allows none (quota 0) |
+| EC2 `g4dn.xlarge` | NVIDIA T4 GPU, 4 CPUs, 16 GB, Ubuntu 24.04 with NVIDIA drivers, 100 GB encrypted disk (`m7i-flex.large`: the CPU version, 60 GB) | A video takes minutes and the models are gigabytes: too big and slow for Lambda. No GPU: the free plan allows none (quota 0) |
 | Caddy | HTTPS certificate (Let's Encrypt) for `<address>.sslip.io`, one password | No domain to buy; footage stays private |
 | S3 bucket | `code/` releases (git archives), `models/detector.pth` | Deploys and weights without SSH. Versioned, encrypted, private. `uploads/` is deleted after 7 days |
 | SSM | Commands to the server, the password (SecureString) | No SSH key, port 22 closed |
