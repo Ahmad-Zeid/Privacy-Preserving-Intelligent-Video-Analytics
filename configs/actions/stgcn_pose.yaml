@@ -19,6 +19,7 @@ data:
   fps: 10 # must equal Team 1's perception.yaml sample_fps: the model sees one time scale
   frames: 32 # window = 32 grid points at 10 fps = 3.1 s; same in training and deployment
   min_keypoint_conf: 0.3 # joints below this RTMPose score are zeroed (Team 1's keypoint_threshold)
+  min_pose_points: 0 # windows with fewer posed grid points are dropped in ALL splits; 0 = keep all (set from pilot coverage)
   height_bins_px: [100, 200] # person-size ablation bins, fixed before seeing results
   object_nodes: false # 17-node graph; object information never reaches this model
   object_max_distance_m: 1.5 # object selection (label-free): nearest candidate within this

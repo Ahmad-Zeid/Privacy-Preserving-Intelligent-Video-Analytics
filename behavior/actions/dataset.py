@@ -44,7 +44,10 @@ class PoseSample:
 
 
 class PoseClips(Dataset):
-    """Samples of one split. Labels outside `classes` are dropped (classes too rare to keep)."""
+    """Samples of one split. Labels outside `classes` are dropped (classes too rare to keep).
+
+    `data.min_pose_points` (default 0 = keep all): samples whose centred window has fewer grid
+    points with a full pose are dropped, in every split alike; how many is kept in `dropped`."""
 
     def __init__(
         self,
@@ -62,6 +65,11 @@ class PoseClips(Dataset):
             if s.split == split and s.label in self.class_index
         ]
         self.eval_windows = [s.window(data_cfg) for s in self.samples]  # centred, deterministic
+        k = data_cfg.get("min_pose_points", 0)
+        keep = [w.pose_frames() >= k for _, w in self.eval_windows]
+        self.dropped = {"min_pose_points": k, "n": int(len(keep) - sum(keep))}
+        self.samples = [s for s, ok in zip(self.samples, keep, strict=True) if ok]
+        self.eval_windows = [w for w, ok in zip(self.eval_windows, keep, strict=True) if ok]
 
     def __len__(self) -> int:
         return len(self.samples)

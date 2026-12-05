@@ -552,3 +552,18 @@ def test_window_is_placed_on_the_annotated_activity(tmp_path):
     t_end, _ = new.window(dc)
     w = window_seconds(dc)
     assert abs((t_end - w / 2) - 3.25) < 1e-6  # centred on the activity's middle
+
+
+def test_min_pose_points_drops_unposed_windows_in_every_split(tmp_path):
+    pytest.importorskip("torch")
+    from behavior.actions.dataset import PoseClips
+
+    times, k, b = person_seq(40, hands_up=True)
+    write_pose_npz(tmp_path, "posed", "val", "pick_up", times, k, b, bag_near(b))
+    write_pose_npz(
+        tmp_path, "empty", "val", "pick_up", times, np.full_like(k, np.nan), b, bag_near(b)
+    )
+    keep_all = PoseClips(tmp_path, "val", ["pick_up"], POSE["data"])
+    filt = PoseClips(tmp_path, "val", ["pick_up"], {**POSE["data"], "min_pose_points": 8})
+    assert len(keep_all) == 2 and keep_all.dropped["n"] == 0
+    assert filt.sample_ids == ["posed"] and filt.dropped == {"min_pose_points": 8, "n": 1}

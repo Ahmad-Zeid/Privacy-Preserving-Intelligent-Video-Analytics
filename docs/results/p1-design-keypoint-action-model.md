@@ -39,18 +39,21 @@ and training (Work Plan p. 5). Reviewer: P3 (@Tia-Charaf) reviews action work (W
 ## Decisions for Hanan (consequential, open)
 1. **Window length.** 86 % of train activities are shorter than 3.1 s (median 0.67 s for pick_up).
    MEVA actor tracks are per activity, so there may be no keypoints in the padded part of the window.
-   Keep 32 × 10 fps, or shorten it, **after** P1.0 section C reports `model_window_boxed_points`.
-2. **Window position.** `dataset.PoseSample.window` places the window from the saved frame span
-   (P2's span padded to ≥ 3.2 s), not from `activity_span`, which `pose_extract` doesn't save. For
-   short activities P2 pads symmetrically, so the activity ends up centred; at video edges it
-   doesn't. Option: also save `activity_span` in the `.npz` (small change to old code).
-3. **Test evaluation.** `train.py` scores `test` in every run that has test poses. Development runs
-   should leave test poses out, or get a `--no-test` flag (small change). Recommended: no test
-   poses until the golden-overlap question (below) is settled.
-4. **Extraction memory.** `pose_extract.extract` keeps every wanted 1080p frame of a video in RAM
-   before running pose. That is fine for the pilot, but in the full run a busy 5-min video could
-   need many GB. Fix before the full run: process rows as frames stream past. Same outputs, tested
-   against the current version.
+   Keep 32 × 10 fps, or shorten it, **after** the pilot / training notebook's pose coverage table.
+2. **`data.min_pose_points`.** Windows with fewer posed grid points can be dropped, in every split
+   alike (`dataset.PoseClips`, logged as `dropped_low_pose`). Default 0 = keep all; set it from the
+   train/val coverage histogram (`hz-stgcn-train.ipynb` §2), before comparing models.
+3. **Person-size bins (B1).** `height_bins_px: [100, 200]` is provisional; fix the edges from the
+   train height distribution before any test score.
+
+## Resolved in code (2026-12-06)
+- **Window position:** `pose_extract` saves `activity_t` (from `activity_span`) and
+  `PoseSample.window` places the window on the annotated activity (test
+  `test_window_is_placed_on_the_annotated_activity`).
+- **Test evaluation:** `train.py` scores only val unless `--eval-test` / `eval_test=True`; W&B tag
+  `dev` vs `test-scored`. `configs/actions/pose_extraction.yaml` extracts train + val only.
+- **Extraction memory:** `extract` streams frames per video (seeking over long gaps) instead of
+  holding them in RAM; the pilot notebook checks seek = sequential decoding on real MEVA video.
 
 ## Blocked by teammates
 - **Golden overlap:** all 101 golden clips are in P2's test split (95 % of test rows). Mariam and

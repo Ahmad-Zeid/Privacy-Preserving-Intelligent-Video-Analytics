@@ -72,6 +72,7 @@ def dataset_record(ds: dict[str, PoseClips]) -> dict:
     return {
         "fingerprint": hashlib.sha256(key.encode()).hexdigest()[:16],
         "n": {k: len(d) for k, d in ds.items()},
+        "dropped_low_pose": {k: d.dropped for k, d in ds.items()},
         "pose_models": sorted({s.pose_model for s in samples}),
         "object_sources": sorted({s.object_source for s in samples}),
         "split_leakage": split_report(rows),
