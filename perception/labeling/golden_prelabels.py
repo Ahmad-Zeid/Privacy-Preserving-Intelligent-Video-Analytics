@@ -3,20 +3,22 @@
     from perception.labeling.golden_prelabels import prelabel
     prelabel("configs/labeling/golden_prelabels_v1.yaml", out_dir=DRIVE_FOLDER)
 
-For each row of data/splits/golden_detection_frames.csv: download the clip from MEVA, take the
-frame, let SAM 3 find boxes on the full frame (same settings as P1's pseudo-labels), and save the
-frame 1280 px wide as <label_order>_<clip>.jpg. Then write in out_dir:
+For each row of data/splits/golden_detection_frames.csv, and for the config's practice frames:
+download the clip from MEVA, take the frame, delete the video, let SAM 3 find boxes on the full
+frame (same settings as P1's pseudo-labels), and save the frame 1280 px wide. Then write in out_dir:
 
-    images_scratch.zip    label_order 1..scratch_frames: a CVAT task labeled WITHOUT drafts
-    images.zip            the other frames: a CVAT task labeled from the drafts
-    prelabels_coco.json   SAM 3 drafts for images.zip (COCO 1.0, CVAT imports it)
-    manifest.csv          one row per frame: clip, time, CVAT task, scale, number of drafts
-    run.json              git commit, settings, counts
+    images_practice.zip            5 practice frames from a validation clip (guide §5)
+    prelabels_practice_coco.json   their SAM 3 drafts, for practicing corrections
+    images_scratch.zip             label_order 1..scratch_frames: a CVAT task labeled WITHOUT drafts
+    images.zip                     the other golden frames: a CVAT task labeled from the drafts
+    prelabels_coco.json            SAM 3 drafts for images.zip (COCO 1.0, CVAT imports it)
+    manifest.csv                   one row per frame: clip, time, CVAT task, scale, number of drafts
+    run.json                       git commit, settings, counts
 
 SAM 3 also labels the scratch frames; those drafts stay in out_dir/frames/ for the anchoring check
 (docs/labeling/golden_detection_guide.md) and are never shown to the labeler. Each finished frame is
 saved at once, so a rerun after a disconnect skips it. Needs a GPU and HF_TOKEN with SAM 3 access.
-These are test clips: never train on them. out_dir must be outside the repo (no data in git).
+Golden frames come from test clips: never train on them. out_dir must be outside the repo.
 """
 
 from __future__ import annotations
@@ -40,6 +42,12 @@ from perception.detector.train import git_commit
 from perception.labeling.sam3_labels import REPO, Sam3Labeler, clip_url, prefetch, to_coco
 
 SAM3_KEYS = ("model", "classes", "score_threshold", "duplicate_iou", "max_width")
+# CVAT task -> (images zip, drafts COCO file or None: labeled from scratch)
+TASKS = {
+    "practice": ("images_practice.zip", "prelabels_practice_coco.json"),
+    "scratch": ("images_scratch.zip", None),
+    "drafts": ("images.zip", "prelabels_coco.json"),
+}
 
 
 def load_settings(config: str | Path) -> dict[str, Any]:
@@ -62,8 +70,32 @@ def read_rows(csv_path: str | Path) -> list[dict[str, Any]]:
     return rows
 
 
+def practice_rows(practice: dict[str, Any], golden: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The practice frames; their clip must be a validation clip, never a golden or test clip."""
+    clip = practice["clip"]
+    if clip not in (REPO / practice["split"]).read_text().split():
+        raise ValueError(f"practice clip {clip} is not in {practice['split']}")
+    test = (REPO / "data/splits/detector_test.txt").read_text().split()
+    if clip in test or clip in {r["clip"] for r in golden}:
+        raise ValueError(f"practice clip {clip} is a test clip")
+    site = clip.split(".")[3]
+    return [
+        {"label_order": k, "clip": clip, "site": site, "time_s": t, "frame": t * practice["fps"]}
+        | {"practice": True}
+        for k, t in enumerate(practice["times_s"], 1)
+    ]
+
+
 def file_name(row: dict[str, Any]) -> str:
+    if row.get("practice"):
+        return f"practice_{row['label_order']}_{row['clip']}.jpg"
     return f"{row['label_order']:03d}_{row['clip']}.jpg"
+
+
+def task(row: dict[str, Any], scratch_frames: int) -> str:
+    if row.get("practice"):
+        return "practice"
+    return "scratch" if row["label_order"] <= scratch_frames else "drafts"
 
 
 def grab_frame(video: Path, frame: int, time_s: float) -> np.ndarray:
@@ -89,7 +121,9 @@ def grab_frame(video: Path, frame: int, time_s: float) -> np.ndarray:
 
 
 def fetch_frame(row: dict[str, Any]) -> np.ndarray:
-    """Download the row's clip (3 tries) and return its frame."""
+    """Download the row's clip (3 tries) and return its frame. The video (up to ~300 MB) is
+    deleted before this returns, even after an error, so the disk never holds more videos than
+    there are download workers."""
     with tempfile.TemporaryDirectory() as tmp:
         video = Path(tmp) / "clip.avi"
         for attempt in range(3):
@@ -147,13 +181,13 @@ def check_out_dir(out_dir: Path) -> None:
 def export(rows, records, frames: Path, dest: Path, settings: dict[str, Any]) -> None:
     """The zips, the COCO drafts, the manifest and run.json for the labeled rows."""
     dest.mkdir(parents=True, exist_ok=True)
-    first = settings["scratch_frames"]
-    scratch = [r for r in rows if r["label_order"] <= first]
-    drafts = [r for r in rows if r["label_order"] > first]
-    write_zip(dest / "images_scratch.zip", [frames / file_name(r) for r in scratch])
-    write_zip(dest / "images.zip", [frames / file_name(r) for r in drafts])
-    coco = cvat_coco([records[file_name(r)] for r in drafts], settings["sam3"]["classes"])
-    (dest / "prelabels_coco.json").write_text(json.dumps(coco))
+    classes = settings["sam3"]["classes"]
+    groups = {t: [r for r in rows if task(r, settings["scratch_frames"]) == t] for t in TASKS}
+    for t, (images, drafts) in TASKS.items():
+        write_zip(dest / images, [frames / file_name(r) for r in groups[t]])
+        if drafts:
+            coco = cvat_coco([records[file_name(r)] for r in groups[t]], classes)
+            (dest / drafts).write_text(json.dumps(coco))
 
     columns = ["label_order", "clip", "site", "time_s", "frame", "file_name", "cvat_task"]
     columns += ["width", "height", "scale", "n_drafts"]
@@ -162,21 +196,21 @@ def export(rows, records, frames: Path, dest: Path, settings: dict[str, Any]) ->
         w.writeheader()
         for r in rows:
             rec = records[file_name(r)]
-            task = "scratch" if r["label_order"] <= first else "drafts"
-            w.writerow(r | rec | {"cvat_task": task, "n_drafts": len(rec["boxes"])})
+            t = task(r, settings["scratch_frames"])
+            w.writerow(r | rec | {"cvat_task": t, "n_drafts": len(rec["boxes"])})
 
-    classes = settings["sam3"]["classes"]
-    boxes = Counter(classes[lab] for r in drafts for lab in records[file_name(r)]["labels"])
+    shown = groups["drafts"]
+    boxes = Counter(classes[lab] for r in shown for lab in records[file_name(r)]["labels"])
     run = {"git_commit": git_commit(), "created": datetime.now(UTC).isoformat(timespec="seconds")}
-    run |= {"settings": settings, "frames": {"scratch": len(scratch), "drafts": len(drafts)}}
-    run["draft_boxes"] = {c: boxes[c] for c in classes}
+    run |= {"settings": settings, "frames": {t: len(g) for t, g in groups.items()}}
+    run["draft_boxes"] = {c: boxes[c] for c in classes}  # in images.zip
     (dest / "run.json").write_text(json.dumps(run, indent=2) + "\n")
 
 
 def prelabel(
     config: str | Path, out_dir: str | Path, labeler=None, limit: int | None = None
 ) -> Path:
-    """Label every golden frame not done yet, then export. Returns the folder with the exports.
+    """Label every frame not done yet, then export. Returns the folder with the exports.
 
     `limit`: only the first `limit` frames of each CVAT task, exported to out_dir/trial/.
     """
@@ -190,12 +224,16 @@ def prelabel(
         raise ValueError(f"{out_dir} was made with other settings: use a new folder")
     saved.write_text(json.dumps(settings, indent=2) + "\n")
 
-    rows = read_rows(REPO / settings["frames"])
-    if limit is not None:
-        first = settings["scratch_frames"]
-        rows = [r for r in rows if r["label_order"] <= first][:limit] + [
-            r for r in rows if r["label_order"] > first
-        ][:limit]
+    golden = read_rows(REPO / settings["frames"])
+    rows = practice_rows(settings["practice"], golden) + golden
+    if limit is not None:  # a trial: the first `limit` frames of each CVAT task
+        count: Counter[str] = Counter()
+        trial = []
+        for r in rows:
+            count[task(r, settings["scratch_frames"])] += 1
+            if count[task(r, settings["scratch_frames"])] <= limit:
+                trial.append(r)
+        rows = trial
     todo = {
         file_name(r): r for r in rows if not (frames / file_name(r)).with_suffix(".json").exists()
     }
@@ -223,14 +261,14 @@ def prelabel(
     return dest
 
 
-def preview(out_dir: str | Path, n: int = 4) -> list[np.ndarray]:
+def preview(out_dir: str | Path, n: int = 6) -> list[np.ndarray]:
     """The first n labeled frames (RGB) with their SAM 3 drafts drawn, to check them by eye."""
     import cv2
 
     frames = Path(out_dir) / "frames"
     classes = json.loads((Path(out_dir) / "settings.json").read_text())["sam3"]["classes"]
     out = []
-    for meta in sorted(frames.glob("[0-9]*.json"))[:n]:
+    for meta in sorted(m for m in frames.glob("*.json") if not m.name.startswith("part_"))[:n]:
         rec = json.loads(meta.read_text())
         bgr = cv2.imread(str(frames / rec["file_name"]))
         for (x0, y0, x1, y1), score, lab in zip(

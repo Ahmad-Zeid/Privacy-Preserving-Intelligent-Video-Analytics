@@ -24,6 +24,46 @@ def test_config_uses_p1_sam3_settings_and_the_golden_frames():
     rows = gp.read_rows(ROOT / s["frames"])
     assert len(rows) == 100 and 0 < s["scratch_frames"] < len(rows)
     assert gp.file_name(rows[0]) == f"001_{rows[0]['clip']}.jpg"
+    practice = gp.practice_rows(s["practice"], rows)
+    assert len(practice) == 5 and practice[1]["frame"] == 90 * 30
+    assert gp.file_name(practice[0]) == f"practice_1_{s['practice']['clip']}.jpg"
+    assert {gp.task(r, 10) for r in practice} == {"practice"}
+
+
+def test_practice_clip_must_be_a_validation_clip(tmp_path):
+    v1, v2, g1 = (f"2018-03-05.13-15-00.13-20-00.school.G{n}" for n in (1, 2, 3))
+    golden = [{"clip": g1}]
+    valid = tmp_path / "valid.txt"
+    valid.write_text(f"{v1}\n{g1}\n")
+    practice = {"clip": v2, "split": str(valid), "times_s": [30], "fps": 30}
+    with pytest.raises(ValueError, match="not in"):
+        gp.practice_rows(practice, golden)
+    with pytest.raises(ValueError, match="test clip"):
+        gp.practice_rows(practice | {"clip": g1}, golden)
+    row = gp.practice_rows(practice | {"clip": v1}, golden)[0]
+    assert (row["frame"], row["site"]) == (900, "school")
+
+
+def test_the_video_is_deleted_as_soon_as_its_frame_is_taken(tmp_path, monkeypatch):
+    videos = []
+
+    def fake_download(url, path):
+        Path(path).write_bytes(b"x" * 1000)
+        videos.append(Path(path))
+
+    def fake_grab(video, frame, time_s):
+        assert video.exists()
+        if frame < 0:
+            raise ValueError("broken video")
+        return np.zeros((2, 2, 3), np.uint8)
+
+    monkeypatch.setattr(gp.urllib.request, "urlretrieve", fake_download)
+    monkeypatch.setattr(gp, "grab_frame", fake_grab)
+    row = {"clip": "2018-03-15.14-55-00.15-00-00.bus.G331", "time_s": 20}
+    assert gp.fetch_frame(row | {"frame": 600}).shape == (2, 2, 3)
+    with pytest.raises(ValueError, match="broken"):
+        gp.fetch_frame(row | {"frame": -1})
+    assert len(videos) == 2 and not any(v.exists() for v in videos)
 
 
 def test_label_order_with_a_gap_is_refused(tmp_path):
@@ -53,7 +93,12 @@ def make_config(tmp_path, n=4, scratch=2):
     frames = tmp_path / "frames.csv"
     lines = [f"{i},clip{i},bus,{20 * i},{600 * i}" for i in range(1, n + 1)]
     frames.write_text("label_order,clip,site,time_s,frame\n" + "\n".join(lines) + "\n")
+    valid = tmp_path / "valid.txt"
+    valid.write_text("2018-03-05.13-15-00.13-20-00.school.P1\n")
+    practice = {"clip": "2018-03-05.13-15-00.13-20-00.school.P1", "split": str(valid)}
+    practice |= {"times_s": [30, 90], "fps": 30}
     cfg = yaml.safe_load(CONFIG.read_text()) | {"frames": str(frames), "scratch_frames": scratch}
+    cfg["practice"] = practice
     config = tmp_path / "c.yaml"
     config.write_text(yaml.safe_dump(cfg))
     return config, cfg
@@ -78,9 +123,17 @@ def test_prelabel_writes_two_cvat_tasks_and_continues(tmp_path, monkeypatch):
     out = tmp_path / "drive"
 
     trial = gp.prelabel(config, out, labeler=object(), limit=1)
-    assert trial == out / "trial" and labeled == ["001_clip1.jpg", "003_clip3.jpg"]
+    p = "practice_{}_2018-03-05.13-15-00.13-20-00.school.P1.jpg"
+    assert trial == out / "trial"
+    assert labeled == [p.format(1), "001_clip1.jpg", "003_clip3.jpg"]
     assert gp.prelabel(config, out, labeler=object()) == out
-    assert sorted(labeled) == ["001_clip1.jpg", "002_clip2.jpg", "003_clip3.jpg", "004_clip4.jpg"]
+    assert len(labeled) == 6 and len(set(labeled)) == 6  # nothing labeled twice
+
+    with zipfile.ZipFile(out / "images_practice.zip") as z:
+        assert z.namelist() == [p.format(1), p.format(2)]
+    practice = json.loads((out / "prelabels_practice_coco.json").read_text())
+    assert [i["file_name"] for i in practice["images"]] == [p.format(1), p.format(2)]
+    assert not (out / "prelabels_scratch_coco.json").exists()
 
     with zipfile.ZipFile(out / "images_scratch.zip") as z:
         assert z.namelist() == ["001_clip1.jpg", "002_clip2.jpg"]
@@ -91,10 +144,12 @@ def test_prelabel_writes_two_cvat_tasks_and_continues(tmp_path, monkeypatch):
     assert len(coco["annotations"]) == 2
     with open(out / "manifest.csv") as f:
         rows = list(csv.DictReader(f))
-    assert [r["cvat_task"] for r in rows] == ["scratch", "scratch", "drafts", "drafts"]
-    assert rows[2]["file_name"] == "003_clip3.jpg" and rows[2]["n_drafts"] == "1"
+    tasks = ["practice"] * 2 + ["scratch"] * 2 + ["drafts"] * 2
+    assert [r["cvat_task"] for r in rows] == tasks
+    assert rows[4]["file_name"] == "003_clip3.jpg" and rows[4]["n_drafts"] == "1"
     run = json.loads((out / "run.json").read_text())
-    assert run["git_commit"] == "abc1234" and run["frames"] == {"scratch": 2, "drafts": 2}
+    assert run["git_commit"] == "abc1234"
+    assert run["frames"] == {"practice": 2, "scratch": 2, "drafts": 2}
     assert run["draft_boxes"]["person"] == 2
     assert not list(out.rglob("part_*"))
 
