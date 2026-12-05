@@ -88,7 +88,15 @@ def build(
     for image in gt["images"]:
         shutil.copyfile(Path(frames) / image["file_name"], out / image["file_name"])
     (out / "_annotations.coco.json").write_text(json.dumps(gt))
-    boxes = sum(1 - a["iscrowd"] for a in gt["annotations"])
-    regions = gt["info"]["ignore_regions"]
-    print(f"{len(gt['images'])} frames, {boxes} boxes, {regions} ignore regions -> {out}")
+    print(summary(gt, classes), f"-> {out}")
     return out
+
+
+def summary(gt: dict[str, Any], classes: list[str]) -> str:
+    """'100 frames | person 812, backpack 40, handbag 33, suitcase 5 | ignore 12' (ignore boxes)."""
+    per_class = {c: 0 for c in classes}
+    for a in gt["annotations"]:
+        if not a["iscrowd"]:
+            per_class[classes[a["category_id"] - 1]] += 1
+    counts = ", ".join(f"{c} {n}" for c, n in per_class.items())
+    return f"{len(gt['images'])} frames | {counts} | ignore {gt['info']['ignore_regions']}"

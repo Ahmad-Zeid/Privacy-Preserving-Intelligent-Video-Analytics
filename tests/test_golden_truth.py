@@ -69,16 +69,25 @@ def test_unknown_label_is_refused():
         gt.to_ground_truth([export], CLASSES)
 
 
-def test_build_writes_the_layout_evaluation_reads(tmp_path):
+def test_build_writes_the_layout_evaluation_reads(tmp_path, capsys):
     frames = tmp_path / "frames"
     frames.mkdir()
     (frames / "001_a.jpg").write_text("picture")
     export = tmp_path / "scratch.json"
-    export.write_text(json.dumps(cvat_export(["001_a.jpg"], [(1, "ignore", [0, 0, 9, 9])])))
+    boxes = [
+        (1, "ignore", [0, 0, 9, 9]),
+        (1, "person", [20, 20, 9, 30]),
+        (1, "person", [40, 20, 9, 30]),
+    ]
+    export.write_text(
+        json.dumps(cvat_export(["001_a.jpg"], boxes + [(1, "suitcase", [5, 5, 9, 9])]))
+    )
     out = gt.build([export], frames, tmp_path / "golden/test")
     assert (out / "001_a.jpg").read_text() == "picture"
     coco = json.loads((out / "_annotations.coco.json").read_text())
-    assert len(coco["annotations"]) == 4
+    assert len(coco["annotations"]) == 3 + 4  # 3 boxes + 1 ignore box as 4 crowd regions
+    printed = capsys.readouterr().out
+    assert "1 frames | person 2, backpack 0, handbag 0, suitcase 1 | ignore 1" in printed
 
     (frames / "001_a.jpg").unlink()
     with pytest.raises(FileNotFoundError, match="001_a.jpg"):
