@@ -439,3 +439,14 @@ def test_pose_extract_writes_timestamps_and_resumes(tmp_path):
     assert z["kpts"].shape == (4, 17, 3) and z["object_candidates"].shape == (4, 2, 4)
     assert np.isnan(z["object_candidates"][0]).all() and str(z["object_source"]) == "detector"
     assert extract(manifest, tmp_path, tmp_path / "poses", fake_pose) == 0  # resumes
+
+
+@pytest.mark.parametrize("cfg", ["stgcn_pose", "stgcn_pose_object"])
+def test_classes_match_p2_order(cfg):
+    """Late fusion aligns P1 and P2 probabilities by index: same classes, same order as P2."""
+    pytest.importorskip("torch")
+    pytest.importorskip("cv2")
+    from behavior.actions.clip_loader import LABEL_TO_IDX
+
+    classes = yaml.safe_load((ROOT / "configs" / "actions" / f"{cfg}.yaml").read_text())["classes"]
+    assert classes == sorted(LABEL_TO_IDX, key=LABEL_TO_IDX.get)

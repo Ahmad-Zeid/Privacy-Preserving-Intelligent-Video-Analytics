@@ -4,19 +4,16 @@
 
 run_name: stgcn-pose
 
-# PROVISIONAL class list. P2 owns the final taxonomy (classes under ~50 MEVA examples become
-# rule-only) and whether the task is single- or multi-label (MEVA activities can overlap in time).
-# It must match the `label` values in the pose manifest and P2's RGB model, for late fusion.
+# P2's shared class mapping, in P2's order (data/scripts/make_split.py CLASSES,
+# behavior/actions/clip_loader.py LABEL_TO_IDX), so P1 and P2 probabilities align for late fusion.
+# tests/test_actions.py checks the order. P2's split is still provisional (v0).
 classes:
   - pick_up # person_picks_up_object
   - put_down # person_puts_down_object
   - carry # person_carries_heavy_object
   - transfer # person_transfers_object
-  - enter # person_enters_through_structure
-  - exit # person_exits_through_structure
   - sit_down # person_sits_down
   - stand_up # person_stands_up
-  - phone # person_talks_on_phone, person_texts_on_phone
 
 data:
   fps: 10 # must equal Team 1's perception.yaml sample_fps: the model sees one time scale
