@@ -12,15 +12,20 @@ import yaml
 from perception.labeling import golden_prelabels as gp
 
 ROOT = Path(__file__).resolve().parents[1]
-CONFIG = ROOT / "configs/labeling/golden_prelabels_v1.yaml"
+CONFIG = ROOT / "configs/labeling/golden_A_prelabels.yaml"
+P1_SAM3 = ROOT / "configs/labeling/sam3_pseudo_v1.yaml"
 CLASSES = ["person", "backpack", "handbag", "suitcase"]
 
 
-def test_config_uses_p1_sam3_settings_and_the_golden_frames():
+def test_config_states_golden_a_settings_and_the_golden_frames():
     s = gp.load_settings(CONFIG)
-    p1 = yaml.safe_load((ROOT / s["sam3_config"]).read_text())
-    assert s["sam3"] == {k: p1[k] for k in gp.SAM3_KEYS}
+    # Golden A was made with these 4 classes (run.json on Drive), whatever P1's config says now.
     assert s["sam3"]["classes"] == CLASSES and s["sam3"]["max_width"] == 1280
+    # The rest must still match P1's SAM 3 settings, so drift on either side gets noticed.
+    p1 = yaml.safe_load(P1_SAM3.read_text())
+    assert {k: s["sam3"][k] for k in gp.SAM3_KEYS if k != "classes"} == {
+        k: p1[k] for k in gp.SAM3_KEYS if k != "classes"
+    }
     rows = gp.read_rows(ROOT / s["frames"])
     assert len(rows) == 100 and 0 < s["scratch_frames"] < len(rows)
     assert gp.file_name(rows[0]) == f"001_{rows[0]['clip']}.jpg"
@@ -28,6 +33,15 @@ def test_config_uses_p1_sam3_settings_and_the_golden_frames():
     assert len(practice) == 5 and practice[1]["frame"] == 90 * 30
     assert gp.file_name(practice[0]) == f"practice_1_{s['practice']['clip']}.jpg"
     assert {gp.task(r, 10) for r in practice} == {"practice"}
+
+
+def test_config_must_state_its_sam3_settings(tmp_path):
+    cfg = yaml.safe_load(CONFIG.read_text())
+    bad = tmp_path / "c.yaml"
+    for sam3 in ("configs/labeling/sam3_pseudo_v1.yaml", {"model": "facebook/sam3"}):
+        bad.write_text(yaml.safe_dump(cfg | {"sam3": sam3}))
+        with pytest.raises(ValueError, match="exactly"):
+            gp.load_settings(bad)
 
 
 def test_practice_clip_must_be_a_validation_clip(tmp_path):
