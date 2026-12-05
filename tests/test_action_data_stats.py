@@ -174,3 +174,25 @@ def test_index_kpf_finds_kinds_and_duplicates(tmp_path):
 def test_p2_scripts_load_by_path():
     assert "person_picks_up_object" in ds.load_p2_script("make_split").CLASSES
     assert callable(ds.load_p2_script("build_manifest").read_geom)
+
+
+def test_pilot_subset_is_seeded_stratified_and_never_test():
+    recs = [
+        {"sample_id": f"{s}{lab}{i}", "split": s, "label": lab}
+        for s in ("train", "val", "test")
+        for lab in ("carry", "transfer")
+        for i in range(10)
+    ]
+    a = ds.pilot_subset(recs, {"train": 3, "val": 1}, seed=0)
+    assert a == ds.pilot_subset(recs, {"train": 3, "val": 1}, seed=0)
+    counts = {(r["split"], r["label"]): 0 for r in a}
+    for r in a:
+        counts[(r["split"], r["label"])] += 1
+    assert counts == {
+        ("train", "carry"): 3,
+        ("train", "transfer"): 3,
+        ("val", "carry"): 1,
+        ("val", "transfer"): 1,
+    }
+    with pytest.raises(ValueError):
+        ds.pilot_subset(recs, {"test": 1}, seed=0)

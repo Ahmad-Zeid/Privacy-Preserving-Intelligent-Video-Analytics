@@ -1,0 +1,31 @@
+# P1.1 pose-extraction pilot: a seeded subset of train/val. Everything it produces is labelled
+# "pilot" and is never a reported result. Driver: notebooks/team2/hz-pose-pilot.ipynb.
+# Paths are relative to $DATA_ROOT.
+run_name: pilot-pose-extraction
+seed: 2026
+
+manifest: manifests/meva_windows_v0.jsonl # P2's, read-only
+manifest_fallback: results/p1.0/manifest/meva_windows_v0-p1copy.jsonl # P1.0's copy, if P2's is absent
+video_dir: meva
+per_class: # records per class and split; test is refused by data_stats.pilot_subset
+  train: 20
+  val: 5
+pose_device: cpu # cpu, or cuda if onnxruntime-gpu is installed
+download_missing_videos: false # true: fetch the pilot's videos from MEVA's public S3 (data/scripts)
+
+outputs:
+  results_dir: results/p1.1-pilot # one subfolder per run: subset manifest, tables, plots
+  pose_dir: poses/rtmpose-m-pilot # kept apart from the full extraction
+
+# Optional sanity training on the pilot poses (train/val only, so train.py scores no test).
+# Checks that the pipeline can learn (train macro-F1 near 1 = it can overfit); not a result.
+train_sanity:
+  enabled: false
+  model_config: configs/actions/stgcn_pose.yaml
+  run_name: pilot-stgcn-pose # train.py adds run_name to the W&B tags
+  epochs: 60
+
+wandb:
+  project: faceblind-va
+  job_type: pose-pilot
+  tags: [team-2, p1.1, pilot]

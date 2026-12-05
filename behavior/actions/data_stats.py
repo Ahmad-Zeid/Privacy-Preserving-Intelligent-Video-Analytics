@@ -399,6 +399,29 @@ def integrity(rows: list[dict[str, Any]], records: list[dict[str, Any]], golden:
     }
 
 
+# ── pilot subset (P1.1) ──────────────────────────────────────────────────────
+
+
+def pilot_subset(
+    records: list[dict[str, Any]], per_class: dict[str, int], seed: int
+) -> list[dict[str, Any]]:
+    """Seeded, class-stratified subset of manifest records for a pilot run, e.g.
+    per_class={"train": 20, "val": 5}. Never takes test records: the pilot must not touch test."""
+    if "test" in per_class:
+        raise ValueError("a pilot never uses the test split")
+    rng = random.Random(seed)
+    out = []
+    for split, n in per_class.items():
+        by_label = defaultdict(list)
+        for r in records:
+            if r["split"] == split:
+                by_label[r["label"]].append(r)
+        for label in sorted(by_label):
+            pool = sorted(by_label[label], key=lambda r: r["sample_id"])
+            out += rng.sample(pool, min(n, len(pool)))
+    return out
+
+
 # ── E: examples ──────────────────────────────────────────────────────────────
 
 

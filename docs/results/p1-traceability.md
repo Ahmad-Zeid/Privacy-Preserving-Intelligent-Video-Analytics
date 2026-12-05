@@ -60,7 +60,7 @@ Status values:
 | ID | Requirement | Source | How it's met | Status |
 |---|---|---|---|---|
 | X1 | Eval before modeling; never train or tune on the golden set | WP p5 | P1.0 checks golden overlap; test and golden data never used for selection | in progress: **open issue**, the golden clips sit inside P2's test split |
-| X2 | One-page design doc before big work; one teammate comments | WP p5 | `docs/results/` or the PR description; review requested from P2 or P3 | not started (next after P1.0) |
+| X2 | One-page design doc before big work; one teammate comments | WP p5 | `docs/results/p1-design-keypoint-action-model.md` (draft); review requested from P3 (and P2 for data/fusion) | drafted, awaiting teammate comment |
 | X3 | Every run in W&B with commit, config, dataset version and seed | WP p5; AGENTS rule 7 | Notebook logs all four; tags `team-2` | in progress |
 | X4 | Ablations answer a question; one seed first, extra seeds for report rows | WP p6 | — | — |
 | X5 | Small PRs, `make check`, cross-workstream review | WP p6 | P3 reviews action PRs | — |
@@ -70,4 +70,5 @@ Status values:
 
 ## Changes to this matrix
 - 2026-12-05: created from both PDFs; status reflects the old branch and the P1.0 restart.
+- 2026-12-05: design doc drafted; pose pilot notebook `hz-pose-pilot.ipynb` + `configs/actions/pose_pilot.yaml` added (synthetic smoke run only).
 - 2026-12-05: pose extraction, ST-GCN, metrics, fusion brought from the old branch unchanged; configs set to P2's classes; `rtmlib` added to the `behavior` extra.
