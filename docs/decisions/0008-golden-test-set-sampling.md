@@ -60,22 +60,37 @@ changing one part never changes another. Same seed + same clip list + same MEVA 
 - The 7 hand-picked clips are no longer the golden set; 2 of them stay as (C). `golden_candidates.py`
   remains as the tool that found them.
 - **Limitations:**
-  - **In-domain test.** All splits share MEVA's venue, fixed cameras and actor pool, so scores measure
-    performance at this facility, not on new footage. The split groups clips by date and start hour,
-    which keeps the same moment out of two splits, but 4 of the 6 test hours border a training hour on
-    the same date, so if there is common same-day appearance (outfits, bags, lighting), this may make
-    scores somewhat optimistic.
+  - **In-domain test.** All splits share MEVA's venue, cameras and actors, so scores reflect
+    performance at this facility, not on new footage. The split keeps the same moment out of two
+    splits, but 4 of the 6 test hours border a training hour on the same date, which may make scores
+    somewhat optimistic. We evaluated alternatives (see Consequences) and kept this split.
   - **MEVA only boxes people who are in an activity** (Corona et al. 2021). The (B) filter "has an
     annotated person" is a weak check, and MEVA's boxes cannot serve as ground truth for (A) or (B):
     every person must be labeled by hand.
   - 100 frames give wide confidence intervals for rare classes (suitcase, handbag); report them with
     intervals, and extend (A) if needed.
-- **Decision:** kept Team 2's split for this proof of concept. Re-splitting by date was considered: it
-  would reduce same-day overlap (outfits, bags, lighting) but not remove the dependence, since MEVA's
-  actors, venue and cameras recur across all days, and it would have delayed both teams. The golden set
-  config is frozen from now on: labeling starts today.
 - Changing the seed or the numbers after labeling starts invalidates the labels: freeze the config once
   CVAT work begins (a later change needs a new decision record).
+- **Alternatives to the split, simulated.** We reran Team 2's `make_split.py` (same seed 2026, 200 tries,
+  70/15/15 window target; unchanged it reproduces the current split exactly) with other groupings, and
+  checked them against: test 15–25 % of clips, all 3 sites in test, transfer ≥ ~100 windows in valid and
+  test. MEVA has only 7 recording dates, and they are very uneven (2018-03-11 holds 41 % of the windows).
+
+  | Option | Clips train / valid / test | Test share of clips | Train windows left | Valid clips |
+  |---|---|---|---|---|
+  | Current: date + start hour | 324 / 149 / 111 | 19.0 % | 14,401 | 149 |
+  | By date, her algorithm | 297 / 56 / 231 | 39.6 % | 15,497 | 56 |
+  | By date, criteria enforced (test = 03-07) | 389 / 56 / 139 | 23.8 % | 14,386 | 56 |
+  | Half-day blocks, ≥ 2 h gap | 333 / 56 / 195 | 33.4 % | 15,002 | 56 |
+  | Current + ±1 h buffer removed from train/valid | 162 / 149 / 111 | 26.3 % | 8,408 | 149 |
+
+  - *By date, her algorithm:* rejected, test is 40 % of the clips (her objective balances windows only).
+  - *By date, criteria enforced:* rejected, the test set is a single day and valid shrinks to 56 clips.
+  - *Half-day blocks:* rejected, same as by date (only 2018-03-07 has a ≥ 2 h midday gap to split on).
+  - *±1 h buffer:* rejected, it removes 42 % of the training windows.
+
+  **Decision:** keep the date + start-hour split for this proof of concept. The golden set config is
+  frozen from now on.
 
 ## References
 - Corona, K., et al. (2021). MEVA: A Large-Scale Multiview, Multimodal Video Dataset for Activity
