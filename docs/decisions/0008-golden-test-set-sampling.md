@@ -60,15 +60,20 @@ changing one part never changes another. Same seed + same clip list + same MEVA 
 - The 7 hand-picked clips are no longer the golden set; 2 of them stay as (C). `golden_candidates.py`
   remains as the tool that found them.
 - **Limitations:**
-  - **Neighbouring hours.** The train/valid/test split (Team 2's `make_split.py`) groups clips by date +
-    start hour. 5 of the 6 test hours sit next to a train hour (e.g. test `2018-03-11.13` lies between
-    train `.12` and `.14`), so the same cameras and possibly the same people appear in training minutes
-    away from a golden frame. Scores may be optimistic for these scenes (Kapoor & Narayanan 2023).
+  - **In-domain test.** All splits share MEVA's venue, fixed cameras and actor pool, so scores measure
+    performance at this facility, not on new footage. The split groups clips by date and start hour,
+    which keeps the same moment out of two splits, but 4 of the 6 test hours border a training hour on
+    the same date, so if there is common same-day appearance (outfits, bags, lighting), this may make
+    scores somewhat optimistic.
   - **MEVA only boxes people who are in an activity** (Corona et al. 2021). The (B) filter "has an
     annotated person" is a weak check, and MEVA's boxes cannot serve as ground truth for (A) or (B):
     every person must be labeled by hand.
   - 100 frames give wide confidence intervals for rare classes (suitcase, handbag); report them with
     intervals, and extend (A) if needed.
+- **Decision:** kept Team 2's split for this proof of concept. Re-splitting by date was considered: it
+  would reduce same-day overlap (outfits, bags, lighting) but not remove the dependence, since MEVA's
+  actors, venue and cameras recur across all days, and it would have delayed both teams. The golden set
+  config is frozen from now on: labeling starts today.
 - Changing the seed or the numbers after labeling starts invalidates the labels: freeze the config once
   CVAT work begins (a later change needs a new decision record).
 
