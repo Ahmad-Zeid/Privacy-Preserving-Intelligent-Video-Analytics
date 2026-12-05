@@ -256,14 +256,17 @@ def label(
         start = time.perf_counter()
         loaded = prefetch(todo, lambda c, e=every: download_frames(c, e), cfg["download_workers"])
         for n, (clip, frames) in enumerate(loaded, 1):
+            took = time.perf_counter()
             found = label_clip(clip, frames, labeler, out / split, cfg["max_width"])
+            took = time.perf_counter() - took
             (out / f"clips/{clip}.json").write_text(json.dumps(found))
             if backup:
                 save_archive(out, split, clip, saved / f"{clip}.tar")
             boxes = sum(len(f["boxes"]) for f in found)
             left = (time.perf_counter() - start) / n * (len(todo) - n) / 60
             line = f"{split} {n}/{len(todo)} {clip}: {len(found)} frames, {boxes} boxes"
-            print(f"{line}, {left:.0f} min left", flush=True)
+            speed = f"{took:.0f} s ({took / max(len(found), 1):.1f} s a frame)"
+            print(f"{line}, {speed}, {left // 60:.0f} h {left % 60:.0f} min left", flush=True)
         if shard:
             continue
         done = [f for c in ids for f in json.loads((out / f"clips/{c}.json").read_text())]
@@ -305,21 +308,40 @@ def label_on_all_gpus(
 
 
 def preview(dataset_dir: str | Path, split: str = "train", n: int = 8) -> list[np.ndarray]:
-    """n evenly spaced labeled frames (RGB) with their boxes drawn, to check the labels by eye."""
+    """n evenly spaced labeled frames (RGB), to check the labels by eye. People get a thin green
+    box without text (crowds stay readable); objects a coloured box and their name; the top line
+    counts what was found."""
     import cv2
 
     folder = Path(dataset_dir) / split
     coco = json.loads((folder / "_annotations.coco.json").read_text())
     names = {c["id"]: c["name"] for c in coco["categories"]}
+    palette = [(0, 0, 255), (255, 0, 255), (0, 165, 255), (255, 255, 0), (255, 0, 0), (0, 255, 255)]
+    font = cv2.FONT_HERSHEY_SIMPLEX
     out = []
     for image in coco["images"][:: max(len(coco["images"]) // n, 1)][:n]:
         bgr = cv2.imread(str(folder / image["file_name"]))
-        for a in (a for a in coco["annotations"] if a["image_id"] == image["id"]):
+        anns = [a for a in coco["annotations"] if a["image_id"] == image["id"]]
+        counts: dict[str, int] = {}
+        for a in sorted(anns, key=lambda a: names[a["category_id"]] != "person"):
+            name = names[a["category_id"]]
+            counts[name] = counts.get(name, 0) + 1
             x, y, w, h = map(round, a["bbox"])
-            color = (0, 200, 0) if names[a["category_id"]] == "person" else (0, 0, 255)
-            cv2.rectangle(bgr, (x, y), (x + w, y + h), color, 3)
-            text = f"{names[a['category_id']]} {a['score']:.2f}"
-            cv2.putText(bgr, text, (x, max(y - 6, 20)), cv2.FONT_HERSHEY_SIMPLEX, 0.8, color, 2)
+            if name == "person":
+                cv2.rectangle(bgr, (x, y), (x + w, y + h), (0, 200, 0), 1)
+                continue
+            color = palette[a["category_id"] % len(palette)]
+            cv2.rectangle(bgr, (x, y), (x + w, y + h), color, 2)
+            text = f"{name} {a['score']:.1f}"
+            (tw, th), _ = cv2.getTextSize(text, font, 0.5, 1)
+            top = max(y - th - 6, 0)
+            cv2.rectangle(bgr, (x, top), (x + tw + 4, top + th + 6), color, -1)
+            cv2.putText(bgr, text, (x + 2, top + th + 2), font, 0.5, (0, 0, 0), 1, cv2.LINE_AA)
+        summary = ", ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda kv: -kv[1]))
+        cv2.rectangle(bgr, (0, 0), (bgr.shape[1], 30), (0, 0, 0), -1)
+        cv2.putText(
+            bgr, summary or "nothing found", (8, 21), font, 0.6, (255, 255, 255), 1, cv2.LINE_AA
+        )
         out.append(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
     return out
 
