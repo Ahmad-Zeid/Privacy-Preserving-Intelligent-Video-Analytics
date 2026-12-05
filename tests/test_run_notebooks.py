@@ -1,0 +1,44 @@
+"""behavior/actions/run_notebooks.py: sequential, stop at first failure, redact person images.
+Needs nbclient + ipykernel (preinstalled in Colab); skipped where they are missing."""
+
+import json
+
+import pytest
+
+nbformat = pytest.importorskip("nbformat")
+pytest.importorskip("nbclient")
+pytest.importorskip("ipykernel")
+
+from behavior.actions.run_notebooks import run_sequence  # noqa: E402
+
+
+def _nb(path, *cells):
+    nb = nbformat.v4.new_notebook()
+    for src, tags in cells:
+        c = nbformat.v4.new_code_cell(src)
+        c.metadata["tags"] = tags
+        nb.cells.append(c)
+    nbformat.write(nb, str(path))
+
+
+def test_runs_in_order_stops_at_failure_and_redacts(tmp_path):
+    _nb(
+        tmp_path / "a.ipynb",
+        ("import os; print('driver', os.environ['P1_DRIVER'])", []),
+        ("print('a face would be here')", ["person-images"]),
+    )
+    _nb(tmp_path / "b.ipynb", ("x = 1", []), ("assert x == 2, 'validation failed'", []))
+    _nb(tmp_path / "c.ipynb", ("open('ran_c', 'w').write('1')", []))
+    out = tmp_path / "out"
+    st = run_sequence(["a.ipynb", "b.ipynb", "c.ipynb"], tmp_path, out)
+
+    assert [s["state"] for s in st["steps"]] == ["ok", "failed", "not_run"] and not st["ok"]
+    assert "validation failed" in st["steps"][1]["error"]
+    assert st["steps"][1]["failed_cell"] == 2  # the assert is b's second cell
+    assert not (tmp_path / "ran_c").exists()
+    assert json.loads((out / "status.json").read_text())["steps"][2]["state"] == "not_run"
+    a = nbformat.read(str(out / "01-a.ipynb"), as_version=4)
+    assert "driver 1" in a.cells[0].outputs[0]["text"]
+    assert a.cells[1].outputs == []  # person-images outputs never written
+    b = nbformat.read(str(out / "02-b.ipynb"), as_version=4)
+    assert any("validation failed" in str(o) for o in b.cells[1].outputs)

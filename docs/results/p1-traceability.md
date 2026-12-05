@@ -76,3 +76,4 @@ Status values:
 - 2026-12-06: merged P2's frozen split v1 (8 classes, enter/exit added); P1 configs, class order and manifest/pose versions moved to v1.
 - 2026-12-06: W&B offline in the P1 notebooks (logs on Drive under `wandb/`, to sync later); P1.0 notebook fetches annotations at `ann_commit` and asserts they rebuild split v1 exactly (`data_stats.annotation_match`).
 - 2026-12-06: ST-GCN training resumable (`last.pt` each epoch, exact resume, `train_log.jsonl`, same W&B run); event engine (D1–D4) ported from `hanan/event-engine` unchanged.
+- 2026-12-06: unattended driver `hz-p1-driver.ipynb` + `behavior/actions/run_notebooks.py` + `configs/actions/p1_driver.yaml` (exploration → pilot, stop at first failure, person-image outputs never saved).
