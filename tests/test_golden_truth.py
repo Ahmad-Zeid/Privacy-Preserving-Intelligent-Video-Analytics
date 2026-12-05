@@ -1,5 +1,6 @@
 """CVAT exports -> golden ground truth: ignore boxes become crowd regions (no downloads)."""
 
+import hashlib
 import json
 
 import pytest
@@ -88,6 +89,8 @@ def test_build_writes_the_layout_evaluation_reads(tmp_path, capsys):
     assert len(coco["annotations"]) == 3 + 4  # 3 boxes + 1 ignore box as 4 crowd regions
     printed = capsys.readouterr().out
     assert "1 frames | person 2, backpack 0, handbag 0, suitcase 1 | ignore 1" in printed
+    sha = hashlib.sha256((out / "_annotations.coco.json").read_bytes()).hexdigest()
+    assert f"sha256 of _annotations.coco.json: {sha}" in printed
 
     (frames / "001_a.jpg").unlink()
     with pytest.raises(FileNotFoundError, match="001_a.jpg"):
