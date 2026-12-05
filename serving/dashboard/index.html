@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Face-blind video analytics</title>
+<style>
+  :root { --ink: #14202b; --muted: #55616d; --line: #d8dee4; --bg: #f5f7f9; --blue: #1b57b0;
+          --carried: #0aa0ff; --attended: #3cb43c; --unattended: #ff9f1a; --abandoned: #e0322d; --unknown: #a0a0a0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 system-ui, -apple-system, Segoe UI, sans-serif; color: var(--ink); background: var(--bg); }
+  header { padding: 16px 24px; background: #fff; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 20px; }
+  header p { margin: 2px 0 0; color: var(--muted); font-size: 14px; }
+  main { display: flex; flex-wrap: wrap; gap: 20px; padding: 20px 24px; }
+  aside { flex: 1 1 280px; max-width: 360px; display: flex; flex-direction: column; gap: 16px; }
+  section.view { flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+  .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .card h2 { margin: 0 0 10px; font-size: 16px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 8px 0 4px; }
+  input[type=number] { width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+  .row { display: flex; gap: 10px; }
+  .row > div { flex: 1; }
+  button { margin-top: 12px; width: 100%; padding: 10px; border: 0; border-radius: 6px; background: var(--blue); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: wait; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  .job { display: block; width: 100%; text-align: left; background: none; color: var(--ink); border: 1px solid transparent; border-radius: 8px; padding: 8px 10px; margin: 0 0 4px; font-weight: 400; }
+  .job:hover, .job.on { border-color: var(--line); background: var(--bg); }
+  .job small { display: block; color: var(--muted); }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; background: #e8edf2; color: var(--ink); }
+  .badge.done { background: #dff3df; color: #1d6b1d; } .badge.failed { background: #fbe0df; color: #9b1c18; }
+  .badge.running { background: #e1ecfb; color: var(--blue); }
+  video { width: 100%; border-radius: 8px; background: #000; }
+  .stats { display: flex; flex-wrap: wrap; gap: 8px 24px; color: var(--muted); font-size: 14px; }
+  .stats b { color: var(--ink); }
+  .event { display: flex; gap: 12px; align-items: baseline; width: 100%; text-align: left; background: none; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 0 0 6px; font-weight: 400; }
+  .event:hover { background: var(--bg); }
+  .event time { font-variant-numeric: tabular-nums; color: var(--muted); min-width: 92px; }
+  .lane { display: flex; align-items: center; gap: 10px; margin: 6px 0; }
+  .lane span { width: 140px; flex: none; font-size: 13px; }
+  .bar { position: relative; flex: 1; height: 18px; background: var(--bg); border-radius: 4px; cursor: pointer; overflow: hidden; }
+  .bar i { position: absolute; top: 0; bottom: 0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); margin-top: 8px; }
+  .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .empty { color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Face-blind video analytics</h1>
+  <p>Upload a recorded clip: heads are blurred, then people and objects are followed to find who owns what and what happened.</p>
+</header>
+<main>
+  <aside>
+    <form class="card" id="upload">
+      <h2>New video</h2>
+      <label for="file">Video file</label>
+      <input id="file" name="video" type="file" accept="video/*" required>
+      <div class="row">
+        <div><label for="start">From second</label><input id="start" name="start_s" type="number" min="0" step="any" placeholder="0"></div>
+        <div><label for="end">To second</label><input id="end" name="end_s" type="number" min="0" step="any" placeholder="end"></div>
+      </div>
+      <button id="send" type="submit">Upload and analyse</button>
+      <p id="note" class="empty" role="status"></p>
+    </form>
+    <nav class="card" aria-label="Videos">
+      <h2>Videos</h2>
+      <ul id="jobs"><li class="empty">None yet</li></ul>
+    </nav>
+  </aside>
+  <section class="view" id="view">
+    <div class="card empty">Pick a video on the left, or upload one.</div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const STATES = ["carried", "attended", "unattended", "abandoned", "unknown"];
+let current = null, offset = 0, timer = null;
+
+function el(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids);  // text is added as text, never as HTML
+  return e;
+}
+const clock = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(1).padStart(4, "0")}`;
+const words = (s) => s.replaceAll("_", " ");
+
+async function json(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+  return r.json();
+}
+
+async function refresh() {
+  const jobs = await json("/jobs");
+  $("jobs").replaceChildren(...(jobs.length ? jobs.map((j) => el("li", {},
+    el("button", { className: "job" + (j.id === current ? " on" : ""), onclick: () => show(j.id) },
+      el("span", { className: "badge " + j.status }, j.status), " ", j.name,
+      el("small", {}, new Date(j.created * 1000).toLocaleString()))))
+    : [el("li", { className: "empty" }, "None yet")]));
+  if (current && jobs.find((j) => j.id === current && j.status !== shown)) show(current);
+  clearTimeout(timer);
+  if (jobs.some((j) => j.status === "queued" || j.status === "running")) timer = setTimeout(refresh, 3000);
+}
+
+let shown = null;
+async function show(id) {
+  current = id;
+  const job = await json(`/jobs/${id}`);
+  shown = job.status;
+  offset = job.start_s || 0;
+  if (job.status !== "done") {
+    const msg = job.status === "failed" ? `It failed: ${job.error}` :
+      "Working on it. This page updates by itself; a minute of video takes a few minutes.";
+    $("view").replaceChildren(el("div", { className: "card" }, el("h2", {}, job.name), el("p", {}, msg)));
+    refresh();
+    return;
+  }
+  const [events, ownership, tracks] = await Promise.all(
+    ["events", "ownership", "tracks"].map((k) => json(`/jobs/${id}/${k}`)));
+  const s = job.summary || {};
+  const video = el("video", { src: `/jobs/${id}/video`, controls: true, preload: "metadata" });
+  const seek = (t) => { video.currentTime = Math.max(0, t - offset); video.play(); };
+  $("view").replaceChildren(
+    el("div", { className: "card" }, el("h2", {}, job.name), video,
+      el("div", { className: "stats" },
+        el("span", {}, el("b", {}, String(s.frames ?? "?")), " frames"),
+        el("span", {}, el("b", {}, String(s.fps ?? "?")), " frames per second"),
+        el("span", {}, el("b", {}, String(events.length)), " events"),
+        el("span", {}, "code ", el("b", {}, s.git_commit || "?")))),
+    eventCard(events, seek),
+    ownershipCard(ownership, tracks, seek));
+  refresh();
+}
+
+function eventCard(events, seek) {
+  const list = events.length ? events.map((e) => el("button", { className: "event", onclick: () => seek(e.t_start) },
+    el("time", {}, `${clock(e.t_start)} – ${clock(e.t_end)}`),
+    el("span", {}, el("b", {}, words(e.type)),
+      ` · object ${e.objects.join(", ") || "-"} · person ${e.persons.join(", ") || "-"} · ${Math.round(e.confidence * 100)}% sure`)))
+    : [el("p", { className: "empty" }, "No events in this video.")];
+  return el("div", { className: "card" }, el("h2", {}, "Events (click to watch)"), ...list);
+}
+
+function ownershipCard(ownership, tracks, seek) {
+  const names = {};
+  for (const f of tracks) for (const t of f.tracks) names[t.track_id] = t.cls;
+  const t0 = ownership.length ? ownership[0].t : 0, t1 = ownership.length ? ownership.at(-1).t : 1;
+  const span = Math.max(t1 - t0, 0.1), lanes = {};
+  for (const f of ownership) for (const o of f.objects) {
+    const lane = (lanes[o.object_track_id] ??= []);
+    const last = lane.at(-1);
+    if (last && last.state === o.state && last.owner === o.owner_track_id) last.end = f.t;
+    else lane.push({ state: o.state, owner: o.owner_track_id, start: f.t, end: f.t });
+  }
+  const rows = Object.entries(lanes).map(([id, parts]) => {
+    const bar = el("div", { className: "bar", title: "Click to watch that moment" },
+      ...parts.map((p) => el("i", { title: `${p.state}, owner ${p.owner ?? "none"}`,
+        style: `left:${(p.start - t0) / span * 100}%;width:${Math.max((p.end - p.start + 0.1) / span * 100, 0.3)}%;background:var(--${p.state})` })));
+    bar.onclick = (ev) => seek(t0 + ev.offsetX / bar.clientWidth * span);
+    const owners = [...new Set(parts.map((p) => p.owner).filter((o) => o !== null))];
+    return el("div", { className: "lane" },
+      el("span", {}, `${names[id] || "object"} ${id}`, el("br"), el("small", {}, owners.length ? `owner ${owners.join(", ")}` : "no owner")), bar);
+  });
+  return el("div", { className: "card" }, el("h2", {}, "Who owns what, over time"),
+    ...(rows.length ? rows : [el("p", { className: "empty" }, "No objects were followed.")]),
+    el("div", { className: "legend" }, ...STATES.map((st) => el("span", {}, el("i", { style: `background:var(--${st})` }), st))));
+}
+
+$("upload").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const form = new FormData(ev.target);
+  for (const k of ["start_s", "end_s"]) if (!form.get(k)) form.delete(k);
+  $("send").disabled = true; $("note").textContent = "Uploading…";
+  try {
+    const r = await fetch("/jobs", { method: "POST", body: form });
+    const body = await r.json();
+    if (!r.ok) throw new Error(body.detail || r.statusText);
+    $("note").textContent = "Uploaded. It is in the queue.";
+    ev.target.reset();
+    await show(body.id);
+  } catch (e) { $("note").textContent = `Upload failed: ${e.message}`; }
+  finally { $("send").disabled = false; }
+};
+refresh().catch((e) => { $("jobs").replaceChildren(el("li", { className: "empty" }, `Can't reach the API: ${e.message}`)); });
+</script>
+</body>
+</html>
