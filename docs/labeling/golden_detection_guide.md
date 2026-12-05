@@ -40,11 +40,13 @@ detector's classes line up **[COCO]**. The one-line definitions are ours **[Proj
 
 Edge cases **[Project]**:
 
-- Something that may be a bag, or a bag whose kind you can't tell: draw an `ignore` box (§4).
-  Never guess a class.
+- Clearly a bag, but you can't tell which kind: pick the most likely of the three. Every object
+  gets its best class **[VOC]**.
 - A bag on the floor or a bench with no one near it **must** be boxed. Unattended objects are
   what the system is for.
 - Not bags: coats, boxes, carts, strollers, and bags only seen on a poster.
+- Not people: people on posters or screens, statues, mannequins, reflections. They get no box
+  **[Project]**.
 
 ## 3. Box rules
 
@@ -58,8 +60,8 @@ Edge cases **[Project]**:
    **[Project]**.
 4. A person carrying a bag gets two boxes: one `person` box that includes the bag where it is
    held against the body, and one box for the bag **[Project]**.
-5. One box per object. Never one box for two people **[Project]**. If people cannot be told
-   apart, use `ignore` (§4).
+5. One box per object. Never one box for two people. In a group, box each person as well as you
+   can **[Project]**.
 
 ## 4. Ignore regions
 
@@ -68,23 +70,21 @@ alarm, and a person there is never counted as missed. Pedestrian benchmarks mark
 way instead of forcing a guess **[Caltech]** **[CityPersons]**. VOC's "difficult" flag plays the same
 role **[VOC]**.
 
-Draw one `ignore` box around:
+`ignore` is a **last resort [Project]**. Draw one `ignore` box only around:
 
 - **people shorter than about 4% of the frame height: under ~30 px** in our frames (1280×715 to
-  1280×720, shrunk from MEVA's 1920×1072 or 1920×1080). Caltech and CityPersons only score people above a height:
-  20 px in Caltech's 640×480 frames and 50 px in CityPersons' 2048×1024 frames, about 4–5% of the
+  1280×720, shrunk from MEVA's 1920×1072 or 1920×1080). Caltech and CityPersons only score people
+  above a height: 20 px in Caltech's 640×480 frames and 50 px in CityPersons' 2048×1024 frames, about 4–5% of the
   frame height **[Caltech]** **[CityPersons]**. Those pixel values belong to their resolutions, so
   we keep the fraction (the low end, 4%) and turn it into pixels for ours. **This adaptation is
   ours [Project]**. A person you are unsure about (about 30 px) gets a `person` box **[Project]**.
-- **things that may be bags, or bags whose kind can't be told** (backpack, handbag or suitcase).
-  Use an `ignore` box, not a guessed class **[Project]**, in the spirit of VOC's "difficult" flag
-  **[VOC]**.
-- **groups where individuals can't be told apart**, such as a dense queue or a crowd far away
-  **[Caltech]** **[CityPersons]**.
-- **fake humans**: people on posters, screens, statues, mannequins, reflections **[CityPersons]**.
+- **something you genuinely can't decide is a person or a bag**, even after zooming in: for example
+  a dark shape half hidden at the image edge **[Project]**.
 
-Do not use `ignore` to skip a person or bag that is hard to label but can be told apart. Box it
-**[Project]**.
+Everything else gets a box with its best class, even when it is hard to label **[VOC]**. Caltech
+and CityPersons also mark groups of people who can't be told apart, and fake humans, as ignore
+regions **[Caltech]** **[CityPersons]**. We don't: we box each person in a group, and fake humans get
+no box **[Project]**.
 
 **Small objects get smaller still [Project].** RF-DETR looks at the frame shrunk to 576–832 px
 wide. A 30 px person in our 1280-px frame is only about 14–20 px tall to the model. So results are
