@@ -48,10 +48,10 @@ Status values:
 
 | ID | Requirement | Source | Plan / files | Experiment | Metric | Acceptance | Status | Dependencies |
 |---|---|---|---|---|---|---|---|---|
-| D1 | The 7 indicators: unattended, abandoned, handoff, taken by non-owner, left in zone, restricted-zone entry, loitering | WP p2, p3; SC p1 | `behavior/events/{engine,common,zones,ownership_rules,transfer_rules,zone_rules}.py` (old branch, 32 tests) | — | — | All 7 fire on synthetic scenes; no thresholds in code | implemented on old branch; **not on restart branch** | Decision: bring the old engine over (recommended, no rewrite) |
-| D2 | Thresholds and zones in config, so Airbus can add indicators without code | SC p1; WP p2 | `configs/indicators.yaml`, `configs/zones/<camera>.yaml` | — | — | New indicator = YAML + rule | implemented on old branch | Team 1 reviewer for `configs/indicators.yaml` (joint file, WP p4) |
-| D3 | Input tracks + actions + ownership + config → `events.json` | WP p5 | `behavior/run.py`; contracts `Event` | — | — | Output validates with `contracts.validate events` | implemented on old branch | P3's ownership model output; P1/P2 action probabilities |
-| D4 | Event times, people, objects, confidence and evidence | SC p1 | `Event.evidence` (values, rule, model_scores) | — | — | Every event carries evidence | implemented on old branch | — |
+| D1 | The 7 indicators: unattended, abandoned, handoff, taken by non-owner, left in zone, restricted-zone entry, loitering | WP p2, p3; SC p1 | `behavior/events/{engine,common,zones,ownership_rules,transfer_rules,zone_rules}.py` (old branch, 32 tests) | — | — | All 7 fire on synthetic scenes; no thresholds in code | ported to restart branch unchanged (synthetic tests pass) | `configs/indicators.yaml` is joint: Team 1 reviewer on the PR |
+| D2 | Thresholds and zones in config, so Airbus can add indicators without code | SC p1; WP p2 | `configs/indicators.yaml`, `configs/zones/<camera>.yaml` | — | — | New indicator = YAML + rule | ported to restart branch | Team 1 reviewer for `configs/indicators.yaml` (joint file, WP p4) |
+| D3 | Input tracks + actions + ownership + config → `events.json` | WP p5 | `behavior/run.py`; contracts `Event` | — | — | Output validates with `contracts.validate events` | ported to restart branch | P3's ownership model output; P1/P2 action probabilities |
+| D4 | Event times, people, objects, confidence and evidence | SC p1 | `Event.evidence` (values, rule, model_scores) | — | — | Every event carries evidence | ported to restart branch | — |
 | D5 | Rules-on-ground-truth baseline number (Gate Nov 29) | WP p7 | Run on MEVA GT tracks | Baseline | Event P/R/F1 per indicator | Scored with P3's command | not done | Golden events (2 deliberate clips so far, Nour's branch); Tia's `evaluation/team2/score.py` (unmerged) |
 | D6 | Event F1 on hand-corrected and on Team 1's tracks (end to end) | WP p2, p7; behavior/AGENTS.md | Two runs | Golden set only for final scoring | Event P/R/F1, ±2 s | Reported twice | not started | Team 1 tracks; golden events; scorer |
 
@@ -75,3 +75,4 @@ Status values:
 - 2026-12-06: streaming extraction with public-S3 fetch, activity-centred windows, opt-in test scoring, `min_pose_points`; training notebook `hz-stgcn-train.ipynb` + `configs/actions/pose_extraction.yaml` (synthetic smoke run only).
 - 2026-12-06: merged P2's frozen split v1 (8 classes, enter/exit added); P1 configs, class order and manifest/pose versions moved to v1.
 - 2026-12-06: W&B offline in the P1 notebooks (logs on Drive under `wandb/`, to sync later); P1.0 notebook fetches annotations at `ann_commit` and asserts they rebuild split v1 exactly (`data_stats.annotation_match`).
+- 2026-12-06: ST-GCN training resumable (`last.pt` each epoch, exact resume, `train_log.jsonl`, same W&B run); event engine (D1–D4) ported from `hanan/event-engine` unchanged.

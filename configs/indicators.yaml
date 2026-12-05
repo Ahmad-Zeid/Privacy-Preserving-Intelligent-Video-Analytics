@@ -11,41 +11,62 @@ version: 1
 defaults:
   sample_fps: 10
   event_match_tolerance_s: 2.0 # used by evaluation when matching predicted to true events
+  max_gap_s: 1.0 # a condition missing from the tracks for less than this (detector flicker) does not end it
+  # Action-model support: each indicator's `supporting_actions` (class names from
+  # configs/actions/stgcn_pose.yaml) are looked up for the event's persons from this long before t_start
+  # to t_end, and the highest probability is written to evidence.model_scores as action:<class>.
+  action_window_s: 2.0
+  contact_overlap: 0.3 # a person touches an object when this fraction of its box is inside theirs
 
 indicators:
   unattended_object:
     enabled: true
-    description: Object is still and its owner is more than `owner_distance_m` away for `min_duration_s`.
+    description: Owned object, untouched and still, while its owner is more than `owner_distance_m` away or out of view, for `min_duration_s`.
     owner_distance_m: 2.0
     min_duration_s: 10.0
+    still_max_motion_m: 0.3 # moving more than this from its resting point ends the event
+    supporting_actions: [put_down]
 
   abandoned_object:
     enabled: true
     description: Object is still and its owner is more than `owner_distance_m` away, or out of view, for `min_duration_s`.
     owner_distance_m: 3.0
     min_duration_s: 10.0
-    put_down_action_boost: true # an earlier put-down action strengthens the event
+    still_max_motion_m: 0.3
+    supporting_actions: [put_down]
 
   handoff:
     enabled: true
-    description: Ownership moves from A to B while both are present and both touch the object.
+    description: Owner A and person B touch the object together, then the transfer is confirmed (ownership moves to B or B carries it away).
     min_contact_overlap_s: 0.5
+    contact_overlap: 0.3 # touching = this fraction of the object's box lies inside the person's box
+    # Joint contact alone is not a handoff: within confirm_window_s the ownership must move to the
+    # receiver, or the receiver must move the object min_object_motion_m without the giver.
+    confirm_window_s: 3.0
+    min_object_motion_m: 0.5
+    supporting_actions: [transfer]
 
   taken_by_non_owner:
     enabled: true
-    description: A non-owner picks up and moves the object without a handoff from the owner.
+    description: A non-owner moves the object without the owner touching it and without a confirmed handoff (visual description only).
     min_contact_and_comotion_s: 1.0
+    contact_overlap: 0.3
+    min_object_motion_m: 0.5 # the object must move at least this far while the non-owner touches it
+    supporting_actions: [pick_up, carry]
 
   object_left_in_zone:
     enabled: true
     description: Unattended/abandoned rule restricted to listed zones (e.g. tool/FOD near aircraft).
     base_rule: unattended_object
+    # Zones: listed names, else every zone whose `kind` is in zone_kinds, else every zone of the camera.
     zones: [] # zone names from configs/zones/<camera>.yaml
+    zone_kinds: [tool_control]
 
   restricted_zone_entry:
     enabled: true
     description: A tracked person's foot point enters a restricted polygon.
     zones: []
+    zone_kinds: [restricted]
 
   loitering:
     enabled: true

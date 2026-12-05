@@ -56,6 +56,10 @@ and training (Work Plan p. 5). Reviewer: P3 (@Tia-Charaf) reviews action work (W
   holding them in RAM; the pilot notebook checks seek = sequential decoding on real MEVA video.
 
 ## Blocked by teammates
+- **Fusion inputs (P2):** P2's `clip_loader` gives the RGB model the whole padded span, while the
+  ST-GCN scores a 3.1 s window centred on the activity. Fusion matches by `sample_id`; `fusion.py`
+  also refuses when both files carry `window_ends` that differ. To settle with P2 once their
+  `val_probs.npz` exists: same window, or per-instance fusion with different inputs (stated in the report).
 - **Golden overlap:** all 101 golden clips are in P2's test split (95 % of test rows). Mariam and
   Nour have to decide before any test number is produced.
 - P2's MViTv2-S and Qwen3-VL probabilities on the same IDs, for fusion and the comparison table.

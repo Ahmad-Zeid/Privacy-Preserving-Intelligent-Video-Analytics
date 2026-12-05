@@ -7,6 +7,11 @@ Parameters are fitted on `train` only. The checkpoint is the epoch with the best
 `test` is scored only with --eval-test (eval_test=True): development runs never see test numbers;
 the final, selected configuration is scored once. Writes to --out-dir:
   best.pt          checkpoint (state dict, classes, config, commit, seed, epoch)
+  last.pt          end-of-epoch state (model, optimizer, scheduler, RNG and data-order state,
+                   best so far, W&B run id). Rerunning with the same --out-dir resumes from it and
+                   gives the same result as an uninterrupted run; a changed config or data
+                   fingerprint refuses to resume
+  train_log.jsonl  one line per epoch (train loss, val macro-F1), appended, never rewritten
   config.yaml      the exact config used
   metrics.json     reproducibility record + val/test metrics (macro-F1, accuracy, per-class
                    accuracy, support, confusion matrix, person-size breakdown)
@@ -114,6 +119,67 @@ def save_probs(path: Path, ds: PoseClips, probs: np.ndarray, classes: list[str])
     )
 
 
+def rng_state(gen: torch.Generator) -> dict:
+    return {
+        "python": random.getstate(),
+        "numpy": np.random.get_state(),
+        "torch": torch.get_rng_state(),
+        "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else [],
+        "loader": gen.get_state(),
+    }
+
+
+def restore_rng(s: dict, gen: torch.Generator) -> None:
+    random.setstate(s["python"])
+    np.random.set_state(s["numpy"])
+    torch.set_rng_state(s["torch"])
+    if s["cuda"] and torch.cuda.is_available():
+        torch.cuda.set_rng_state_all(s["cuda"])
+    gen.set_state(s["loader"])
+
+
+def save_last(
+    out_dir, model, opt, sched, gen, epoch, best_f1, best_epoch, seed, cfg, data_fp, wandb_id
+) -> None:
+    """End-of-epoch state, written to a temporary file and renamed, so an interruption while
+    saving leaves the previous last.pt intact."""
+    tmp = Path(out_dir) / "last.pt.tmp"
+    torch.save(
+        {
+            "state_dict": model.state_dict(),
+            "optimizer": opt.state_dict(),
+            "scheduler": sched.state_dict(),
+            "rng": rng_state(gen),
+            "epoch": epoch,
+            "best_f1": best_f1,
+            "best_epoch": best_epoch,
+            "seed": seed,
+            "config": cfg,
+            "data_fingerprint": data_fp,
+            "wandb_id": wandb_id,
+        },
+        tmp,
+    )
+    tmp.replace(Path(out_dir) / "last.pt")
+
+
+def resume_state(out_dir: Path, cfg: dict, seed: int, data_fp: str, device: str) -> dict | None:
+    """last.pt of an interrupted run in `out_dir`, or None for a fresh run. Refuses to mix runs:
+    the config, seed and data fingerprint must be the ones the checkpoint was trained with."""
+    p = Path(out_dir) / "last.pt"
+    if not p.exists():
+        return None
+    s = torch.load(p, map_location=device, weights_only=False)
+    for name, saved, now in (
+        ("config", s["config"], cfg),
+        ("seed", s["seed"], seed),
+        ("data fingerprint", s["data_fingerprint"], data_fp),
+    ):
+        if saved != now:
+            raise ValueError(f"{p} was trained with a different {name}; use a new --out-dir")
+    return s
+
+
 def train(
     config: str | Path,
     pose_dir: str | Path,
@@ -128,7 +194,6 @@ def train(
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
     set_seed(seed)
 
     ds = {
@@ -166,6 +231,17 @@ def train(
             "device": device,
         },
     }
+    state = resume_state(out_dir, cfg, seed, record["data"]["fingerprint"], device)
+    (out_dir / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+    best_f1, best_epoch, start = -1.0, -1, 0
+    if state:
+        model.load_state_dict(state["state_dict"])
+        opt.load_state_dict(state["optimizer"])
+        sched.load_state_dict(state["scheduler"])
+        restore_rng(state["rng"], loader.generator)
+        best_f1, best_epoch, start = state["best_f1"], state["best_epoch"], state["epoch"] + 1
+        print(f"resuming {out_dir} after epoch {state['epoch']} (best val macro-F1 {best_f1:.4f})")
+
     run = wandb = None
     if use_wandb:
         import wandb
@@ -175,10 +251,11 @@ def train(
             name=f"{cfg['run_name']}-s{seed}",
             tags=["team-2", "actions", cfg["run_name"], "test-scored" if eval_test else "dev"],
             config=record,
+            id=state["wandb_id"] if state and state.get("wandb_id") else None,
+            resume="allow",
         )
 
-    best_f1, best_epoch = -1.0, -1
-    for epoch in range(tc["epochs"]):
+    for epoch in range(start, tc["epochs"]):
         model.train()
         total = 0.0
         for x, y in loader:
@@ -194,10 +271,11 @@ def train(
             predict_probs(model, ds["val"], device, tc["batch_size"]).argmax(1),
             len(classes),
         )
+        log = {"epoch": epoch, "train_loss": total / len(ds["train"]), "val_macro_f1": val_f1}
+        with open(out_dir / "train_log.jsonl", "a") as f:
+            f.write(json.dumps(log) + "\n")
         if run:
-            run.log(
-                {"epoch": epoch, "train_loss": total / len(ds["train"]), "val_macro_f1": val_f1}
-            )
+            run.log(log)
         if val_f1 > best_f1:
             best_f1, best_epoch = val_f1, epoch
             torch.save(
@@ -211,6 +289,20 @@ def train(
                 },
                 out_dir / "best.pt",
             )
+        save_last(
+            out_dir,
+            model,
+            opt,
+            sched,
+            loader.generator,
+            epoch,
+            best_f1,
+            best_epoch,
+            seed,
+            cfg,
+            record["data"]["fingerprint"],
+            run.id if run else None,
+        )
 
     model.load_state_dict(torch.load(out_dir / "best.pt", map_location=device)["state_dict"])
     results = {**record, "best_epoch": best_epoch, "eval_test": eval_test, "test": None}

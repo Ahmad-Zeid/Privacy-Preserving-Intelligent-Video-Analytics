@@ -567,3 +567,39 @@ def test_min_pose_points_drops_unposed_windows_in_every_split(tmp_path):
     filt = PoseClips(tmp_path, "val", ["pick_up"], {**POSE["data"], "min_pose_points": 8})
     assert len(keep_all) == 2 and keep_all.dropped["n"] == 0
     assert filt.sample_ids == ["posed"] and filt.dropped == {"min_pose_points": 8, "n": 1}
+
+
+def test_interrupted_training_resumes_to_the_same_result(tmp_path, monkeypatch):
+    pytest.importorskip("torch")
+    from behavior.actions import train as tr
+
+    write_synthetic_poses(tmp_path / "poses")
+    cfg = tiny_cfg(tmp_path, POSE)
+    c = yaml.safe_load(cfg.read_text())
+    c["train"]["epochs"] = 4
+    cfg.write_text(yaml.safe_dump(c))
+    full = tr.train(cfg, tmp_path / "poses", tmp_path / "full", seed=0, device="cpu")
+
+    real_save = tr.save_last
+
+    def crash_after_epoch_1(*a, **k):
+        real_save(*a, **k)
+        if a[5] == 1:  # epoch
+            raise KeyboardInterrupt
+
+    monkeypatch.setattr(tr, "save_last", crash_after_epoch_1)
+    with pytest.raises(KeyboardInterrupt):
+        tr.train(cfg, tmp_path / "poses", tmp_path / "cut", seed=0, device="cpu")
+    monkeypatch.setattr(tr, "save_last", real_save)
+    resumed = tr.train(cfg, tmp_path / "poses", tmp_path / "cut", seed=0, device="cpu")
+
+    a, b = np.load(tmp_path / "full" / "val_probs.npz"), np.load(tmp_path / "cut" / "val_probs.npz")
+    np.testing.assert_allclose(a["probs"], b["probs"], atol=1e-6)
+    assert resumed["best_epoch"] == full["best_epoch"]
+    log = (tmp_path / "cut" / "train_log.jsonl").read_text().splitlines()
+    assert [json.loads(x)["epoch"] for x in log] == [0, 1, 2, 3]
+
+    c["train"]["lr"] = 0.5  # a changed config never resumes someone else's checkpoint
+    cfg.write_text(yaml.safe_dump(c))
+    with pytest.raises(ValueError, match="different config"):
+        tr.train(cfg, tmp_path / "poses", tmp_path / "cut", seed=0, device="cpu")
