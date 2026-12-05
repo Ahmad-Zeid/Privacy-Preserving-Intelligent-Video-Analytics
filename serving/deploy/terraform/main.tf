@@ -214,7 +214,8 @@ resource "aws_instance" "server" {
   lifecycle {
     # A newer image must not replace a running server. Switching CPU <-> GPU needs the other image:
     #   tofu apply -var instance_type=g4dn.xlarge -replace=aws_instance.server
-    ignore_changes = [ami]
+    # user_data only runs on first boot: deploys install the latest update.sh from the release.
+    ignore_changes = [ami, user_data]
   }
 }
 

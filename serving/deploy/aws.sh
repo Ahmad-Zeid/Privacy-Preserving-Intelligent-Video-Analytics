@@ -26,10 +26,15 @@ start() {
       --query 'InstanceInformationList[0].PingStatus' --output text | grep -q Online; do sleep 5; done
 }
 
+# The server's update script comes from the release itself, so a deploy can change how deploys work.
+INSTALL_UPDATE='cloud-init status --wait >/dev/null; . /opt/faceblind/settings.env; r=$(aws s3 cp s3://$BUCKET/code/current.txt -); aws s3 cp s3://$BUCKET/code/$r.tar.gz - | tar xzO serving/deploy/update.sh > /usr/local/bin/faceblind-update; chmod +x /usr/local/bin/faceblind-update'
+
 run_update() { # run faceblind-update on the server and show what it printed
-  local cmd
+  local cmd params
+  params=$(python3 -c 'import json, sys; print(json.dumps({"commands": [sys.argv[1]]}))' \
+    "$INSTALL_UPDATE; /usr/local/bin/faceblind-update > /var/log/faceblind-update.log 2>&1; s=\$?; tail -n 40 /var/log/faceblind-update.log; exit \$s")
   cmd=$(aws ssm send-command --instance-ids "$ID" --document-name AWS-RunShellScript \
-    --timeout-seconds 3600 --parameters 'commands=["cloud-init status --wait >/dev/null; /usr/local/bin/faceblind-update 2>&1"]' \
+    --timeout-seconds 3600 --parameters "$params" \
     --query Command.CommandId --output text)
   echo "updating the server (a first build takes about 10 minutes)..."
   until [[ $(aws ssm get-command-invocation --command-id "$cmd" --instance-id "$ID" \
