@@ -11,8 +11,8 @@ rotating P1 → P4.
 | Subfolder | Content |
 |---|---|
 | `pipeline/` | End-to-end runner: video → `perception` → `tracks.jsonl` → `behavior` → `ownership.jsonl` + `events.jsonl` → annotated video. Calls each stage through its file contract, so either side can be swapped |
-| `api/` | FastAPI + background worker in Docker. Endpoints: `POST /jobs` (presigned S3 upload), `GET /jobs/{id}`, `/jobs/{id}/events`, `/jobs/{id}/video` |
-| `dashboard/` | Minimal: annotated video next to the event timeline and ownership lines |
+| `api/` | FastAPI + a background worker, one video at a time (`python -m serving.api`, settings in `configs/serving.yaml`). Endpoints: `POST /jobs` (direct upload for now; presigned S3 upload on AWS), `GET /jobs/{id}`, `/jobs/{id}/events`, `/ownership`, `/tracks`, `/video` |
+| `dashboard/` | One static page served by the API at `/`: upload, the annotated video, events (click to jump there) and an ownership timeline per object |
 
 **Rules specific to serving:**
 - `pipeline/` is the **only** place that imports both `perception` and `behavior`. It glues them by

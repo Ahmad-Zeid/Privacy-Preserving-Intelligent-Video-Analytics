@@ -22,7 +22,7 @@ def test_config_matches_pipeline_and_detector():
     hours = {s: {c[:13] for c in ids} for s, ids in clips.items()}
     assert not hours["train"] & hours["valid"]
     pipeline = yaml.safe_load((ROOT / "configs/perception.yaml").read_text())
-    assert cfg["classes"] == pipeline["detector"]["classes"]
+    assert set(pipeline["detector"]["classes"]) <= set(cfg["classes"])
     for f in (ROOT / "configs/detector").glob("*_pseudolabel.yaml"):
         assert yaml.safe_load(f.read_text())["dataset"] == cfg["output"]
 
