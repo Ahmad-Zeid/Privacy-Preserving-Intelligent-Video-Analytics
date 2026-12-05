@@ -87,3 +87,31 @@ def test_label_writes_dataset_and_continues_on_a_new_machine(tmp_path, monkeypat
     config.write_text(yaml.safe_dump(cfg | {"score_threshold": 0.8}))
     with pytest.raises(ValueError, match="other settings"):
         sl.label(data_root=tmp_path / "pc1", **run)
+
+
+def test_every_gpu_labels_a_part_and_the_parts_are_put_together(tmp_path, monkeypatch):
+    for split, ids in {"train": "a b c", "valid": "d"}.items():
+        (tmp_path / f"{split}.txt").write_text(ids)
+    files = {s: str(tmp_path / f"{s}.txt") for s in ("valid", "train")}
+    config = tmp_path / "c.yaml"
+    config.write_text(yaml.safe_dump(yaml.safe_load(CONFIG.read_text()) | {"clips": files}))
+    labeled, used = [], []
+
+    def fake_label_clip(clip, frames, labeler, split_dir, max_width):
+        labeled.append(clip)
+        (split_dir / clip).mkdir(parents=True)
+        return [{"file_name": f"{clip}/0.jpg", "width": 9, "height": 9} | {"boxes": []} | EMPTY]
+
+    def fake_process(cmd, env, cwd, check):
+        used.append(env["CUDA_VISIBLE_DEVICES"])
+        a = cmd[cmd.index("--shard") + 1 :]
+        sl.label(config, tmp_path / "data", labeler=object(), shard=(int(a[0]), int(a[1])))
+
+    EMPTY = {"scores": [], "labels": []}
+    monkeypatch.setattr(sl, "download_frames", lambda clip, every: [])
+    monkeypatch.setattr(sl, "label_clip", fake_label_clip)
+    monkeypatch.setattr(sl.subprocess, "run", fake_process)
+    out = sl.label_on_all_gpus(config, tmp_path / "data", gpus=["0", "1"])
+    assert sorted(labeled) == ["a", "b", "c", "d"] and sorted(used) == ["0", "1"]
+    train = json.loads((out / "train/_annotations.coco.json").read_text())
+    assert sorted(i["file_name"] for i in train["images"]) == ["a/0.jpg", "b/0.jpg", "c/0.jpg"]
