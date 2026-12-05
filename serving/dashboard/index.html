@@ -40,6 +40,10 @@
   .lane span { width: 140px; flex: none; font-size: 13px; }
   .bar { position: relative; flex: 1; height: 18px; background: var(--bg); border-radius: 4px; cursor: pointer; overflow: hidden; }
   .bar i { position: absolute; top: 0; bottom: 0; }
+  .axis { position: relative; flex: 1; height: 18px; font-size: 12px; color: var(--muted); }
+  .axis b { position: absolute; top: 0; transform: translateX(-50%); font-weight: 400; font-variant-numeric: tabular-nums; }
+  .axis b::before { content: ""; position: absolute; left: 50%; top: -5px; height: 4px; border-left: 1px solid var(--muted); }
+  .play { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); pointer-events: none; }
   .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); margin-top: 8px; }
   .legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
   .empty { color: var(--muted); }
@@ -129,7 +133,7 @@ async function show(id) {
         el("span", {}, el("b", {}, String(events.length)), " events"),
         el("span", {}, "code ", el("b", {}, s.git_commit || "?")))),
     eventCard(events, seek),
-    ownershipCard(ownership, tracks, seek));
+    ownershipCard(ownership, tracks, seek, video));
   refresh();
 }
 
@@ -142,7 +146,14 @@ function eventCard(events, seek) {
   return el("div", { className: "card" }, el("h2", {}, "Events (click to watch)"), ...list);
 }
 
-function ownershipCard(ownership, tracks, seek) {
+function ticks(t0, span) {
+  const step = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((s) => span / s <= 8) || 1200;
+  const out = [];
+  for (let t = Math.ceil(t0 / step) * step; t <= t0 + span + 1e-6; t += step) out.push(t);
+  return out;
+}
+
+function ownershipCard(ownership, tracks, seek, video) {
   const names = {};
   for (const f of tracks) for (const t of f.tracks) names[t.track_id] = t.cls;
   const t0 = ownership.length ? ownership[0].t : 0, t1 = ownership.length ? ownership.at(-1).t : 1;
@@ -155,15 +166,22 @@ function ownershipCard(ownership, tracks, seek) {
   }
   const rows = Object.entries(lanes).map(([id, parts]) => {
     const bar = el("div", { className: "bar", title: "Click to watch that moment" },
-      ...parts.map((p) => el("i", { title: `${p.state}, owner ${p.owner ?? "none"}`,
+      ...parts.map((p) => el("i", { title: `${p.state}, owner ${p.owner ?? "none"}, ${clock(p.start)} – ${clock(p.end)}`,
         style: `left:${(p.start - t0) / span * 100}%;width:${Math.max((p.end - p.start + 0.1) / span * 100, 0.3)}%;background:var(--${p.state})` })));
     bar.onclick = (ev) => seek(t0 + ev.offsetX / bar.clientWidth * span);
     const owners = [...new Set(parts.map((p) => p.owner).filter((o) => o !== null))];
     return el("div", { className: "lane" },
       el("span", {}, `${names[id] || "object"} ${id}`, el("br"), el("small", {}, owners.length ? `owner ${owners.join(", ")}` : "no owner")), bar);
   });
+  const axis = el("div", { className: "lane" }, el("span", {}),
+    el("div", { className: "axis" }, ...ticks(t0, span).map((t) => el("b", { style: `left:${(t - t0) / span * 100}%` }, clock(t).replace(/\.0$/, "")))));
+  const lines = [...rows].map((r) => r.lastChild.appendChild(el("b", { className: "play", style: "left:0%" })));
+  video.addEventListener("timeupdate", () => {
+    const at = Math.min(Math.max((video.currentTime + offset - t0) / span * 100, 0), 100);
+    for (const line of lines) line.style.left = `${at}%`;
+  });
   return el("div", { className: "card" }, el("h2", {}, "Who owns what, over time"),
-    ...(rows.length ? rows : [el("p", { className: "empty" }, "No objects were followed.")]),
+    ...(rows.length ? [...rows, axis] : [el("p", { className: "empty" }, "No objects were followed.")]),
     el("div", { className: "legend" }, ...STATES.map((st) => el("span", {}, el("i", { style: `background:var(--${st})` }), st))));
 }
 
