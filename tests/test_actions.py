@@ -373,7 +373,12 @@ def test_each_configuration_trains_from_scratch(tmp_path, base):
 
     write_synthetic_poses(tmp_path / "poses")
     res = train(
-        tiny_cfg(tmp_path, base), tmp_path / "poses", tmp_path / "run", seed=0, device="cpu"
+        tiny_cfg(tmp_path, base),
+        tmp_path / "poses",
+        tmp_path / "run",
+        seed=0,
+        device="cpu",
+        eval_test=True,
     )
     assert res["test"]["macro_f1"] == 1.0
     assert res["test"]["support"] == {"pick_up": 4, "put_down": 4}
@@ -450,3 +455,100 @@ def test_classes_match_p2_order(cfg):
 
     classes = yaml.safe_load((ROOT / "configs" / "actions" / f"{cfg}.yaml").read_text())["classes"]
     assert classes == sorted(LABEL_TO_IDX, key=LABEL_TO_IDX.get)
+
+
+def _index_video(path, n):
+    """MJPG video whose frame i is a flat image of grey level (i * 7) % 250 + 3."""
+    cv2 = pytest.importorskip("cv2")
+    vw = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 30, (32, 24))
+    for i in range(n):
+        vw.write(np.full((24, 32, 3), (i * 7) % 250 + 3, np.uint8))
+    vw.release()
+
+
+def test_read_frames_seek_matches_sequential(tmp_path):
+    cv2 = pytest.importorskip("cv2")
+    from behavior.actions.pose_extract import read_frames
+
+    _index_video(tmp_path / "v.avi", 700)
+    wanted = [3, 6, 9, 400, 403, 690]
+    got = {}
+    for gap in (None, 50):
+        cap = cv2.VideoCapture(str(tmp_path / "v.avi"))
+        got[gap] = [(f, int(round(img.mean()))) for f, img in read_frames(cap, wanted, gap)]
+        cap.release()
+    assert got[None] == got[50]
+    # JPEG shifts flat grey by ~1 level; levels of neighbouring frames differ by 7
+    assert all(abs(g - ((f * 7) % 250 + 3)) <= 2 for f, g in got[None])
+    assert [f for f, _ in got[None]] == wanted
+
+
+def test_pose_extract_streams_saves_activity_span_and_ignores_seek(tmp_path):
+    pytest.importorskip("cv2")
+    from behavior.actions.pose_extract import extract
+
+    _index_video(tmp_path / "clip.avi", 700)
+    rows = [
+        {
+            **manifest_row(0, "clip.avi", frames=(0, 3, 6, 9), object_source="none"),
+            "activity_span": [3, 6],
+        },
+        manifest_row(1, "clip.avi", frames=(600, 603, 606, 609), object_source="none"),
+    ]
+    rows[1]["person_boxes"][1] = None
+    manifest = tmp_path / "m.jsonl"
+    manifest.write_text("\n".join(json.dumps(r) for r in rows))
+
+    def grey_pose(frame, box):  # the frame's grey level shows WHICH frame pose ran on
+        return np.full((17, 3), float(frame.mean()), np.float32)
+
+    out = {}
+    for gap in (None, 100):
+        assert extract(manifest, tmp_path, tmp_path / f"p{gap}", grey_pose, seek_gap=gap) == 2
+        out[gap] = [np.load(tmp_path / f"p{gap}" / f"s{i}.npz") for i in range(2)]
+    for a, b in zip(out[None], out[100], strict=True):
+        assert np.array_equal(a["kpts"], b["kpts"], equal_nan=True)
+    z0, z1 = out[100]
+    assert np.allclose(z0["activity_t"], [0.1, 0.2]) and np.isnan(z1["activity_t"]).all()
+    assert np.isnan(z1["kpts"][1]).all()  # no box -> no pose
+    assert np.allclose(z1["kpts"][2, 0, 0], (606 * 7) % 250 + 3, atol=2)
+
+
+def test_meva_urls_try_end_then_start_hour():
+    from behavior.actions.pose_extract import meva_urls
+
+    urls = meva_urls("meva/2018-03-07.16-55-00.17-00-00.bus.G331.r13.avi")
+    assert urls == [
+        "https://mevadata-public-01.s3.amazonaws.com/drops-123-r13/2018-03-07/17/"
+        "2018-03-07.16-55-00.17-00-00.bus.G331.r13.avi",
+        "https://mevadata-public-01.s3.amazonaws.com/drops-123-r13/2018-03-07/16/"
+        "2018-03-07.16-55-00.17-00-00.bus.G331.r13.avi",
+    ]
+
+
+def test_development_runs_never_score_test(tmp_path):
+    pytest.importorskip("torch")
+    from behavior.actions.train import train
+
+    write_synthetic_poses(tmp_path / "poses")
+    res = train(
+        tiny_cfg(tmp_path, POSE), tmp_path / "poses", tmp_path / "run", seed=0, device="cpu"
+    )
+    assert res["test"] is None and res["eval_test"] is False and res["val"]["n"] == 8
+    assert not (tmp_path / "run" / "test_probs.npz").exists()
+
+
+def test_window_is_placed_on_the_annotated_activity(tmp_path):
+    from behavior.actions.dataset import PoseSample
+    from behavior.actions.windows import window_seconds
+
+    times, k, b = person_seq(40, hands_up=True)  # 4 s of frames at 10 fps
+    write_pose_npz(tmp_path, "s0", "val", "pick_up", times, k, b, bag_near(b))
+    z = dict(np.load(tmp_path / "s0.npz"))
+    np.savez(tmp_path / "s1.npz", **{**z, "activity_t": np.array([3.0, 3.5])})
+    dc = POSE["data"]
+    old, new = PoseSample(tmp_path / "s0.npz"), PoseSample(tmp_path / "s1.npz")
+    assert old.activity_t == (float(times[0]), float(times[-1]))  # no span saved: frame span
+    t_end, _ = new.window(dc)
+    w = window_seconds(dc)
+    assert abs((t_end - w / 2) - 3.25) < 1e-6  # centred on the activity's middle

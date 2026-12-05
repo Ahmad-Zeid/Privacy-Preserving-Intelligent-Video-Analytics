@@ -2,6 +2,8 @@
 
 Windows are cut by the same `windows.build_window` used in deployment: training draws a random
 window end inside each annotated activity, evaluation the centred one (`windows.training_t_end`).
+The activity is `activity_t` when the pose file has it (P2's annotated span); older files without it
+fall back to the span of their sampled frames.
 The person-size bin of an evaluation sample is the median box height of its evaluation window.
 """
 
@@ -27,9 +29,15 @@ class PoseSample:
         self.label, self.split = str(z["label"]), str(z["split"])
         self.video = str(z["video"])
         self.object_source, self.pose_model = str(z["object_source"]), str(z["pose_model"])
+        at = z["activity_t"] if "activity_t" in z.files else np.full(2, np.nan)
+        self.activity_t = (
+            (float(at[0]), float(at[1]))
+            if np.isfinite(at).all()
+            else (float(self.times[0]), float(self.times[-1]))
+        )
 
     def window(self, data_cfg: dict, rng: np.random.Generator | None = None):
-        t_end = training_t_end(float(self.times[0]), float(self.times[-1]), data_cfg, rng)
+        t_end = training_t_end(*self.activity_t, data_cfg, rng)
         return t_end, build_window(
             self.times, self.kpts, self.person_boxes, self.object_candidates, t_end, data_cfg
         )

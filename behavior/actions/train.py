@@ -4,13 +4,14 @@ python -m behavior.actions.train --config configs/actions/stgcn_pose.yaml \
     --pose-dir $DATA_ROOT/poses/rtmpose-m --out-dir $DATA_ROOT/runs/stgcn-pose-s0 --seed 0 [--wandb]
 
 Parameters are fitted on `train` only. The checkpoint is the epoch with the best `val` macro-F1.
-`test` is evaluated once, after selection. Writes to --out-dir:
+`test` is scored only with --eval-test (eval_test=True): development runs never see test numbers;
+the final, selected configuration is scored once. Writes to --out-dir:
   best.pt          checkpoint (state dict, classes, config, commit, seed, epoch)
   config.yaml      the exact config used
   metrics.json     reproducibility record + val/test metrics (macro-F1, accuracy, per-class
                    accuracy, support, confusion matrix, person-size breakdown)
   val_probs.npz / test_probs.npz   sample ids, evaluation window ends, probabilities, labels:
-                   the input to fusion.py
+                   the input to fusion.py (test_probs only with --eval-test)
 """
 
 from __future__ import annotations
@@ -119,6 +120,7 @@ def train(
     seed: int = 0,
     use_wandb: bool = False,
     device: str | None = None,
+    eval_test: bool = False,
 ) -> dict:
     cfg = yaml.safe_load(Path(config).read_text())
     classes, dc, tc = cfg["classes"], cfg["data"], cfg["train"]
@@ -170,7 +172,7 @@ def train(
         run = wandb.init(
             project="faceblind-va",
             name=f"{cfg['run_name']}-s{seed}",
-            tags=["team-2", "actions", cfg["run_name"]],
+            tags=["team-2", "actions", cfg["run_name"], "test-scored" if eval_test else "dev"],
             config=record,
         )
 
@@ -210,8 +212,8 @@ def train(
             )
 
     model.load_state_dict(torch.load(out_dir / "best.pt", map_location=device)["state_dict"])
-    results = {**record, "best_epoch": best_epoch}
-    for split in ("val", "test"):
+    results = {**record, "best_epoch": best_epoch, "eval_test": eval_test, "test": None}
+    for split in ("val", "test") if eval_test else ("val",):
         probs = predict_probs(model, ds[split], device, tc["batch_size"])
         save_probs(out_dir / f"{split}_probs.npz", ds[split], probs, classes)
         results[split] = evaluate(probs, ds[split], classes) if len(ds[split]) else None
@@ -239,8 +241,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--out-dir", type=Path, required=True)
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--wandb", action="store_true")
+    p.add_argument("--eval-test", action="store_true", help="score test (final runs only)")
     a = p.parse_args(argv)
-    r = train(a.config, a.pose_dir, a.out_dir, a.seed, a.wandb)
+    r = train(a.config, a.pose_dir, a.out_dir, a.seed, a.wandb, eval_test=a.eval_test)
     print(json.dumps({k: r[k] for k in ("commit", "best_epoch", "data")}, indent=2, default=str))
     for split in ("val", "test"):
         if r[split]:

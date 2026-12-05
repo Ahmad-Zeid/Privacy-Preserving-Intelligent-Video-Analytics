@@ -11,7 +11,8 @@ MANIFEST (JSON Lines, written by P2's MEVA clip dataset), one person-centred sam
      "frames": [3120, 3123, ...],                   # frame indices at ~10 fps (Team 1's rate)
      "person_boxes": [[x1, y1, x2, y2] | null, ...],  # the actor's box per frame, video pixels
      "object_candidates": [[[x1, y1, x2, y2], ...], ...],  # per frame: ALL object boxes present
-     "object_source": "detector" | "gt_all_objects" | "none"}
+     "object_source": "detector" | "gt_all_objects" | "none",
+     "activity_span": [start_frame, end_frame]}     # optional: the annotated activity
 
 LEAKAGE RULE: `object_candidates` must list every object in the frame from a source that does not
 know the label. Do NOT pass only "the object of this activity" (that tells the model the answer).
@@ -26,15 +27,24 @@ size as Team 1 (configs/perception.yaml `privacy`). Only keypoints and boxes are
 pixels. Timestamps come from the video's own fps, so training windows use the same time grid as
 deployment.
 Existing .npz files are skipped (resume after a Colab disconnect).
+
+Frames are decoded one at a time and only the ones that need a pose are kept, so memory does not
+grow with the number of windows per video. Gaps longer than `seek_gap` frames are skipped with a
+seek (as P2's clip_loader does); `seek_gap=None` decodes every frame in between.
+With `fetch=True`, a video missing under --data-root is downloaded from MEVA's public S3 bucket
+(no login) into a temporary folder and deleted after its windows are done.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import tempfile
+import time
+import urllib.request
 import warnings
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import numpy as np
@@ -42,6 +52,8 @@ import yaml
 
 CONFIGS = Path(__file__).resolve().parents[2] / "configs"
 OBJECT_SOURCES = {"detector", "gt_all_objects", "none"}
+SEEK_GAP = 150  # frames: longer gaps between needed frames are seeked over instead of decoded
+MEVA_URL = "https://mevadata-public-01.s3.amazonaws.com/drops-123-r13"
 
 # frame (H, W, 3 BGR), person box [x1, y1, x2, y2] -> (17, 3) [x, y, score]
 PoseFn = Callable[[np.ndarray, list[float]], np.ndarray]
@@ -122,18 +134,65 @@ def _candidates(rows: list[list]) -> np.ndarray:
     return out
 
 
+def meva_urls(video: str) -> list[str]:
+    """Public URLs to try for meva/<clip>.r13.avi. The hour folder is usually the clip's END hour
+    (Team 1's sam3_labels.clip_url), sometimes its start hour (P2's download_meva.s3_path)."""
+    clip = Path(video).name.removesuffix(".r13.avi")
+    date, start, end = clip.split(".")[:3]
+    hours = dict.fromkeys([end[:2], start[:2]])
+    return [f"{MEVA_URL}/{date}/{h}/{clip}.r13.avi" for h in hours]
+
+
+def fetch_video(video: str, dest_dir: Path) -> Path:
+    for url in meva_urls(video):
+        dest = dest_dir / Path(video).name
+        try:
+            urllib.request.urlretrieve(url, dest)
+            return dest
+        except OSError:
+            dest.unlink(missing_ok=True)
+    raise FileNotFoundError(f"{video}: not under --data-root and not at {meva_urls(video)}")
+
+
+def read_frames(cap, wanted: list[int], seek_gap: int | None = SEEK_GAP) -> Iterator[tuple]:
+    """Yield (frame index, BGR image) for the sorted `wanted` frames, one frame in memory at a time.
+    Decodes forward with grab(); seeks only across gaps longer than `seek_gap` (None: never)."""
+    import cv2
+
+    pos = None
+    for f in wanted:
+        if pos is None or (seek_gap is not None and f - pos > seek_gap):
+            if pos is None and f <= (seek_gap or f):
+                pos = 0  # near the start: decode from frame 0, no seek
+            else:
+                cap.set(cv2.CAP_PROP_POS_FRAMES, f)
+                pos = f
+        while pos < f:
+            if not cap.grab():
+                return
+            pos += 1
+        ok, img = cap.read()
+        if not ok:
+            return
+        pos += 1
+        yield f, img
+
+
 def extract(
     manifest: str | Path,
     data_root: str | Path,
     out_dir: str | Path,
     pose_fn: PoseFn | None = None,
     expected_fps: float | None = None,
+    fetch: bool = False,
+    seek_gap: int | None = SEEK_GAP,
+    limit_videos: int | None = None,
 ) -> int:
     """Write <out_dir>/<sample_id>.npz for every sample not done yet; returns how many were written.
 
-    Each .npz: times (T,) in seconds, kpts (T, 17, 3), person_boxes (T, 4),
-    object_candidates (T, K, 4),
-    frames, label, split, video, object_source, pose_model.
+    Each .npz: times (T,) in seconds, kpts (T, 17, 3) NaN where no box or no frame,
+    person_boxes (T, 4), object_candidates (T, K, 4), frames, label, split, video, object_source,
+    pose_model, and activity_t (2,) seconds when the manifest gives `activity_span` (else NaN).
     """
     import cv2
 
@@ -148,57 +207,73 @@ def extract(
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     todo = [r for r in rows if not (out_dir / f"{r['sample_id']}.npz").exists()]
-    pose_fn = pose_fn or rtmpose_fn()
     by_video: dict[str, list[dict]] = defaultdict(list)
     for r in todo:
         by_video[r["video"]].append(r)
+    videos = list(by_video)[:limit_videos]
+    if videos:
+        pose_fn = pose_fn or rtmpose_fn()
 
-    written = 0
-    for video, vrows in by_video.items():
-        cap = cv2.VideoCapture(str(Path(data_root) / video))
-        if not cap.isOpened():
-            raise FileNotFoundError(Path(data_root) / video)
-        src_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-        wanted = {f for r in vrows for f in r["frames"]}
-        frames: dict[int, np.ndarray] = {}
-        cap.set(cv2.CAP_PROP_POS_FRAMES, min(wanted))
-        for f in range(min(wanted), max(wanted) + 1):  # sequential reads: per-frame seeks are slow
-            ok, img = cap.read()
-            if not ok:
-                break
-            if f in wanted:
-                frames[f] = img
-        cap.release()
+    written, t0 = 0, time.time()
+    with tempfile.TemporaryDirectory() as tmp:
+        for n, video in enumerate(videos, 1):
+            vrows = by_video[video]
+            path = Path(data_root) / video
+            fetched = not path.exists() and fetch
+            if fetched:
+                path = fetch_video(video, Path(tmp))
+            cap = cv2.VideoCapture(str(path))
+            if not cap.isOpened():
+                raise FileNotFoundError(path)
+            src_fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
 
-        for r in vrows:
-            times = np.asarray(r["frames"], dtype=float) / src_fps
-            if len(times) > 1:
-                rate = 1.0 / float(np.median(np.diff(times)))
-                if abs(rate - expected_fps) > 0.2 * expected_fps:
-                    warnings.warn(
-                        f"{r['sample_id']}: frames are at {rate:.1f} fps, expected {expected_fps}",
-                        stacklevel=2,
-                    )
-            pb = _boxes(r["person_boxes"])
-            kpts = np.full((len(times), 17, 3), np.nan, np.float32)
-            for i, f in enumerate(r["frames"]):
-                if f in frames and np.isfinite(pb[i]).all():
-                    kpts[i] = pose_fn(frames[f], pb[i].tolist())
-            np.savez_compressed(
-                out_dir / f"{r['sample_id']}.npz",
-                times=times,
-                kpts=kpts,
-                person_boxes=pb,
-                object_candidates=_candidates(r["object_candidates"]),
-                frames=np.asarray(r["frames"]),
-                label=r["label"],
-                split=r["split"],
-                video=video,
-                object_source=r["object_source"],
-                pose_model=pose_model,
-            )
-            written += 1
-        frames.clear()
+            boxes = [_boxes(r["person_boxes"]) for r in vrows]
+            kpts = [np.full((len(r["frames"]), 17, 3), np.nan, np.float32) for r in vrows]
+            need: dict[int, list[tuple[int, int]]] = defaultdict(list)
+            for ri, r in enumerate(vrows):
+                for i, f in enumerate(r["frames"]):
+                    if np.isfinite(boxes[ri][i]).all():
+                        need[f].append((ri, i))
+            for f, img in read_frames(cap, sorted(need), seek_gap):
+                for ri, i in need[f]:
+                    kpts[ri][i] = pose_fn(img, boxes[ri][i].tolist())
+            cap.release()
+            if fetched:
+                path.unlink(missing_ok=True)
+
+            for ri, r in enumerate(vrows):
+                times = np.asarray(r["frames"], dtype=float) / src_fps
+                if len(times) > 1:
+                    rate = 1.0 / float(np.median(np.diff(times)))
+                    if abs(rate - expected_fps) > 0.2 * expected_fps:
+                        warnings.warn(
+                            f"{r['sample_id']}: frames are at {rate:.1f} fps, "
+                            f"expected {expected_fps}",
+                            stacklevel=2,
+                        )
+                span = r.get("activity_span")
+                np.savez_compressed(
+                    out_dir / f"{r['sample_id']}.npz",
+                    times=times,
+                    kpts=kpts[ri],
+                    person_boxes=boxes[ri],
+                    object_candidates=_candidates(r["object_candidates"]),
+                    frames=np.asarray(r["frames"]),
+                    label=r["label"],
+                    split=r["split"],
+                    video=video,
+                    object_source=r["object_source"],
+                    pose_model=pose_model,
+                    activity_t=np.asarray(span, float) / src_fps if span else np.full(2, np.nan),
+                )
+                written += 1
+            if n % 10 == 0 or n == len(videos):
+                el = time.time() - t0
+                print(
+                    f"{n}/{len(videos)} videos, {written} windows, {el / 60:.1f} min, "
+                    f"~{el / n * (len(videos) - n) / 60:.0f} min left",
+                    flush=True,
+                )
     return written
 
 
@@ -209,13 +284,22 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--out-dir", type=Path)
     p.add_argument("--device", default="cpu", help="cpu or cuda (onnxruntime-gpu)")
     p.add_argument("--check-split-only", action="store_true", help="print the leakage report")
+    p.add_argument("--fetch", action="store_true", help="download missing videos from MEVA's S3")
+    p.add_argument("--limit-videos", type=int, help="only the first N videos (pilot)")
     a = p.parse_args(argv)
     if a.check_split_only:
         print(json.dumps(split_report(read_manifest(a.manifest)), indent=2))
         return
     if a.data_root is None or a.out_dir is None:
         p.error("--data-root and --out-dir are required for extraction")
-    n = extract(a.manifest, a.data_root, a.out_dir, rtmpose_fn(device=a.device))
+    n = extract(
+        a.manifest,
+        a.data_root,
+        a.out_dir,
+        rtmpose_fn(device=a.device),
+        fetch=a.fetch,
+        limit_videos=a.limit_videos,
+    )
     print(f"wrote {n} pose files -> {a.out_dir}")
 
 
