@@ -9,10 +9,13 @@ COCO crowd region (`iscrowd: 1`) once for each of the four classes, and the `ign
 dropped. COCO scoring then counts a detection inside the region neither as a hit nor as a false
 alarm, and never counts an object inside it as missed. The pictures are copied next to the
 annotation file, the layout evaluation/team1/detection_map.py reads (`<dataset>/<split>/`).
+It prints the SHA-256 of the annotation file, so a rebuild can be checked against the frozen version
+recorded in data/README.md.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -87,8 +90,10 @@ def build(
     out.mkdir(parents=True, exist_ok=True)
     for image in gt["images"]:
         shutil.copyfile(Path(frames) / image["file_name"], out / image["file_name"])
-    (out / "_annotations.coco.json").write_text(json.dumps(gt))
+    data = json.dumps(gt).encode()  # bytes, so the checksum is the same on every OS
+    (out / "_annotations.coco.json").write_bytes(data)
     print(summary(gt, classes), f"-> {out}")
+    print(f"sha256 of _annotations.coco.json: {hashlib.sha256(data).hexdigest()}")
     return out
 
 
