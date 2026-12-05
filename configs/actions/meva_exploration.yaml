@@ -13,6 +13,9 @@ dataset:
   manifest_copy_dir: results/p1.0/manifest
   manifest_copy_version: v1-p1copy
   ann_dir: meva-data-repo/annotation # KPF *.activities/geom/types.yml (P2's default)
+  # Public gitlab.kitware.com/meva/meva-data-repo at this commit (its HEAD since 2021-12-13). Verified
+  # 2026-12-06: make_split.read_activities on its 1,217 split clips rebuilds all 32,903 v1 rows exactly.
+  ann_commit: 421841a75577b697c314e952e585aecbb1b99e17
   video_dir: meva # <clip>.r13.avi
   # Golden clips (decision 0008, proposed) live on Nour's branch, not on this one
   golden_ref: origin/nour/golden-test-set:data/splits/golden_clips.txt
