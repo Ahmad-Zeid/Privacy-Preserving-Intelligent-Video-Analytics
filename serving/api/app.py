@@ -1,0 +1,91 @@
+"""The API: upload a video, follow its job, get its results. Also serves the dashboard at /.
+
+python -m serving.api   (settings: configs/serving.yaml)
+
+POST /jobs            upload a video (form field `video`; optional `start_s`, `end_s` in seconds)
+GET  /jobs            all jobs, newest first
+GET  /jobs/{id}       one job: queued, running, done or failed, with timings when done
+GET  /jobs/{id}/events, /ownership, /tracks    the pipeline's results as JSON lists
+GET  /jobs/{id}/video the annotated, head-blurred video
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+from pathlib import Path
+from typing import Annotated, Any
+
+import yaml
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from serving.api.jobs import Jobs
+
+REPO = Path(__file__).resolve().parents[2]
+CONFIG = REPO / "configs/serving.yaml"
+VIDEO_TYPES = {".mp4", ".avi", ".mov", ".mkv", ".m4v"}
+
+
+def create_app(cfg: dict[str, Any] | None = None, run=None) -> FastAPI:
+    cfg = cfg or yaml.safe_load(CONFIG.read_text())
+    if run is None:
+        from serving.pipeline.run import run  # heavy: loads the models' code
+    root = Path(cfg["jobs_dir"])
+    jobs = Jobs(
+        root if root.is_absolute() else REPO / root, run, cfg["keep_upload"], cfg["web_video"]
+    )
+    app = FastAPI(title="Face-blind video analytics")
+
+    def found(job_id: str) -> dict[str, Any]:
+        job = jobs.get(job_id)
+        if not job:
+            raise HTTPException(404, "no such job")
+        return job
+
+    def result(job_id: str, name: str) -> Path:
+        found(job_id)
+        path = jobs.file(job_id, name)
+        if not path:
+            raise HTTPException(409, "the job is not done yet, or failed")
+        return path
+
+    @app.post("/jobs", status_code=201)
+    def upload(
+        video: Annotated[UploadFile, File()],
+        start_s: Annotated[float, Form()] = 0.0,
+        end_s: Annotated[float | None, Form()] = None,
+    ) -> dict[str, Any]:
+        if Path(video.filename or "").suffix.lower() not in VIDEO_TYPES:
+            raise HTTPException(415, f"send a video: {', '.join(sorted(VIDEO_TYPES))}")
+        limit = cfg["max_upload_mb"] * 2**20
+        with tempfile.NamedTemporaryFile(delete=False, dir=jobs.root) as tmp:
+            shutil.copyfileobj(video.file, tmp, 2**20)
+            size = tmp.tell()
+        if size > limit:
+            Path(tmp.name).unlink()
+            raise HTTPException(413, f"the limit is {cfg['max_upload_mb']} MB")
+        return jobs.create(video.filename, Path(tmp.name), start_s, end_s)
+
+    @app.get("/jobs")
+    def all_jobs() -> list[dict[str, Any]]:
+        return jobs.list()
+
+    @app.get("/jobs/{job_id}")
+    def one_job(job_id: str) -> dict[str, Any]:
+        return found(job_id)
+
+    @app.get("/jobs/{job_id}/{kind}")
+    def results(job_id: str, kind: str):
+        if kind == "video":
+            web = jobs.file(job_id, "annotated_web.mp4")
+            return FileResponse(web or result(job_id, "annotated.mp4"), media_type="video/mp4")
+        if kind not in ("events", "ownership", "tracks"):
+            raise HTTPException(404, "ask for events, ownership, tracks or video")
+        with result(job_id, f"{kind}.jsonl").open() as f:
+            return [json.loads(line) for line in f if line.strip()]
+
+    app.mount("/", StaticFiles(directory=REPO / "serving/dashboard", html=True), name="dashboard")
+    return app

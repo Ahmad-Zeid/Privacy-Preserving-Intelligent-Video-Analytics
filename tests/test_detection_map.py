@@ -21,6 +21,9 @@ def test_summarize_ignores_classes_without_labels():
     assert s["person"] == {"AP": 0.55, "AP50": 1.0, "AP_small": None}
     assert s["suitcase"]["AP"] is None
     assert s["all"]["AP"] == 0.325 and s["all"]["AP_small"] is None
+    assert "all known" not in s
+    s = summarize(p, ["person", "box", "suitcase"], known={"person", "suitcase"})
+    assert s["all known"]["AP"] == 0.55 and s["all"]["AP"] == 0.325
 
 
 def _matches(right):

@@ -5,6 +5,7 @@ sample_fps: 10 # process this many frames per second of video
 
 detector:
   model: medium # RF-DETR size: nano | small | medium | base | large (never XL/2XL: license)
+  weights: null # a fine-tuned checkpoint (.pth); null: COCO-pretrained. On AWS: models/detector.pth in S3
   threshold: 0.2 # keep weak boxes: ByteTrack uses them to continue tracks, head blur uses them too
   classes: [person, backpack, handbag, suitcase] # COCO names kept in tracks.jsonl
 
