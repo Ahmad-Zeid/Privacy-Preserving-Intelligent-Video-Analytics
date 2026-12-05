@@ -196,3 +196,36 @@ def test_pilot_subset_is_seeded_stratified_and_never_test():
     }
     with pytest.raises(ValueError):
         ds.pilot_subset(recs, {"test": 1}, seed=0)
+
+
+def _kpf_tree(root, clip, acts):
+    d = root / "annotation" / "sub" / "2018-03-07" / "16"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{clip}.activities.yml").write_text(
+        "".join(
+            f"- {{act: {{act2: {{{n}: 1}}, id2: {a}, timespan: [{{tsr0: [{s}, {e}]}}], "
+            f"actors: [{{id1: 7}}]}}}}\n"
+            for a, n, s, e in acts
+        )
+    )
+    (d / f"{clip}.geom.yml").write_text("- {meta: x}\n")
+    (d / f"{clip}.types.yml").write_text("- {meta: x}\n")
+    return root / "annotation"
+
+
+def test_annotation_match_and_copy(tmp_path):
+    ms = ds.load_p2_script("make_split")
+    clip = "2018-03-07.16-50-00.16-55-00.school.G330"
+    src = _kpf_tree(tmp_path / "src", clip, [(1, "person_picks_up_object", 0, 29)])
+    _kpf_tree(tmp_path / "src", "other.clip", [(1, "person_sits_down", 0, 9)])
+    dst = tmp_path / "drive" / "annotation"
+    assert ds.copy_clip_annotations(src, dst, {clip}) == {"copied": 3, "skipped": 0}
+    assert ds.copy_clip_annotations(src, dst, {clip}) == {"copied": 0, "skipped": 3}
+    assert set(ds.index_kpf(dst)) == {clip, "_duplicates"}
+    kpf = ds.index_kpf(dst)
+    ok = ds.annotation_match([row("w1", "train", "pick_up")], kpf, ms.read_activities)
+    assert ok["rows_missing_from_annotations"] == 0
+    assert ok["annotation_rows_missing_from_split"] == 0
+    bad = ds.annotation_match([row("w1", "train", "pick_up", e=30)], kpf, ms.read_activities)
+    assert bad["rows_missing_from_annotations"] == 1
+    assert bad["annotation_rows_missing_from_split"] == 1

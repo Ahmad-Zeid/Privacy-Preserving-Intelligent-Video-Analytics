@@ -85,6 +85,54 @@ def index_kpf(ann_dir: str | Path) -> dict[str, dict[str, Any]]:
     return out
 
 
+def copy_clip_annotations(src_ann: str | Path, dst_ann: str | Path, clips: set[str]) -> dict:
+    """Copy the KPF files of `clips` from a local annotation checkout to `dst_ann` (e.g. on Drive),
+    keeping their paths relative to the annotation root. Files already there with the same size are
+    skipped, so an interrupted copy can simply be run again."""
+    src_ann, dst_ann = Path(src_ann), Path(dst_ann)
+    copied = skipped = 0
+    for clip, files in index_kpf(src_ann).items():
+        if clip == "_duplicates" or clip not in clips:
+            continue
+        for p in files.values():
+            dst = dst_ann / p.relative_to(src_ann)
+            if dst.exists() and dst.stat().st_size == p.stat().st_size:
+                skipped += 1
+                continue
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(p.read_bytes())
+            copied += 1
+    return {"copied": copied, "skipped": skipped}
+
+
+def annotation_match(rows: list[dict[str, Any]], kpf: dict, read_fn) -> dict:
+    """Do the annotations reproduce the split? `read_fn` is P2's make_split.read_activities; every
+    split row must come back exactly (clip, act_id, actor_id, start, end, label) and no kept
+    activity of a split clip may be missing from the split."""
+
+    def key(clip, d):
+        s, e = int(d["start_frame"]), int(d["end_frame"])
+        return (clip, str(d["act_id"]), str(d["actor_id"]), s, e, d["label"])
+
+    split = Counter(key(r["clip_id"], r) for r in rows)
+    ann: Counter = Counter()
+    clips = sorted({r["clip_id"] for r in rows})
+    no_file = [c for c in clips if "activities" not in kpf.get(c, {})]
+    for c in clips:
+        if c not in no_file:
+            ann.update(key(c, a) for a in read_fn(str(kpf[c]["activities"])))
+    missing, extra = split - ann, ann - split
+    return {
+        "split_rows": sum(split.values()),
+        "rebuilt_rows": sum(ann.values()),
+        "clips_without_activities_file": len(no_file),
+        "rows_missing_from_annotations": sum(missing.values()),
+        "annotation_rows_missing_from_split": sum(extra.values()),
+        "examples_missing": [list(k) for k in list(missing)[:3]],
+        "examples_extra": [list(k) for k in list(extra)[:3]],
+    }
+
+
 def read_activities(path: str | Path) -> list[dict[str, Any]]:
     """Every activity in a KPF activities.yml: id, MEVA name, ALL actor ids, frame span.
     (make_split.read_activities keeps only the split classes and the first actor.)"""

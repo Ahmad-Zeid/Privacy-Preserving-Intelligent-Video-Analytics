@@ -74,3 +74,4 @@ Status values:
 - 2026-12-05: pose extraction, ST-GCN, metrics, fusion brought from the old branch unchanged; configs set to P2's classes; `rtmlib` added to the `behavior` extra.
 - 2026-12-06: streaming extraction with public-S3 fetch, activity-centred windows, opt-in test scoring, `min_pose_points`; training notebook `hz-stgcn-train.ipynb` + `configs/actions/pose_extraction.yaml` (synthetic smoke run only).
 - 2026-12-06: merged P2's frozen split v1 (8 classes, enter/exit added); P1 configs, class order and manifest/pose versions moved to v1.
+- 2026-12-06: W&B offline in the P1 notebooks (logs on Drive under `wandb/`, to sync later); P1.0 notebook fetches annotations at `ann_commit` and asserts they rebuild split v1 exactly (`data_stats.annotation_match`).
