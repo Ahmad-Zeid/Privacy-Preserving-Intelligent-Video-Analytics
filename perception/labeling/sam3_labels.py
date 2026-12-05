@@ -91,44 +91,56 @@ class Sam3Labeler:
 
         self.cfg = cfg
         self.device = "cuda" if torch.cuda.is_available() else "cpu"
-        # Half precision only where the GPU really supports it (A100, L4; not T4).
-        self.amp = self.device == "cuda" and torch.cuda.is_bf16_supported(including_emulation=False)
+        # Half precision is several times faster: bf16 where the GPU has it (A100, L4, G4), else
+        # fp16 (T4). A frame whose result is not finite is redone in full precision.
+        self.dtype = None
+        if self.device == "cuda":
+            native_bf16 = torch.cuda.is_bf16_supported(including_emulation=False)
+            self.dtype = torch.bfloat16 if native_bf16 else torch.float16
+        self.redone = 0
         self.model = Sam3Model.from_pretrained(cfg["model"]).to(self.device).eval()
         self.processor = Sam3Processor.from_pretrained(cfg["model"])
-        self.words = [
-            self.processor(text=c, return_tensors="pt").to(self.device) for c in cfg["classes"]
-        ]
+        self.words = []  # each word is encoded once, not once per frame
+        with torch.inference_mode():
+            for c in cfg["classes"]:
+                text = self.processor(text=c, return_tensors="pt").to(self.device)
+                mask = text["attention_mask"]
+                self.words.append((self.model.get_text_features(**text), mask))
 
     def __call__(self, frame_rgb: np.ndarray) -> dict[str, list]:
         """Boxes (pixels, x0 y0 x1 y1), scores and class numbers found in one frame."""
-        import torch
-
         h, w = frame_rgb.shape[:2]
-        boxes, scores, labels = [], [], []
-        with torch.inference_mode(), torch.autocast("cuda", torch.bfloat16, enabled=self.amp):
-            image = self.processor(images=frame_rgb, return_tensors="pt").to(self.device)
-            vision = self.model.get_vision_features(pixel_values=image["pixel_values"])
-            for n, word in enumerate(self.words):
-                out = self.model(
-                    vision_embeds=vision,
-                    input_ids=word["input_ids"],
-                    attention_mask=word["attention_mask"],
-                )
-                score = (out.pred_logits.float().sigmoid() * out.presence_logits.float().sigmoid())[
-                    0
-                ]
-                sure = score > self.cfg["score_threshold"]
-                boxes.append(out.pred_boxes[0][sure].float().cpu().numpy())
-                scores.append(score[sure].float().cpu().numpy())
-                labels += [n] * int(sure.sum())
-        xyxy = np.concatenate(boxes).clip(0, 1) * [w, h, w, h]
-        conf = np.concatenate(scores).astype(float)
+        found = self._find(frame_rgb, self.dtype)
+        if self.dtype is not None and not all(np.isfinite(a).all() for a in found[:2]):
+            self.redone += 1
+            found = self._find(frame_rgb, None)
+        boxes, conf, labels = found
+        xyxy = boxes.clip(0, 1) * [w, h, w, h]
         keep = drop_duplicates(xyxy, conf, self.cfg["duplicate_iou"])
         return {
             "boxes": xyxy[keep].round(1).tolist(),
             "scores": conf[keep].round(3).tolist(),
             "labels": [labels[i] for i in keep],
         }
+
+    def _find(self, frame_rgb: np.ndarray, dtype) -> tuple[np.ndarray, np.ndarray, list[int]]:
+        """Boxes (0-1, x0 y0 x1 y1), scores and class numbers, in one precision."""
+        import torch
+
+        boxes, scores, labels = [], [], []
+        half = torch.autocast(self.device, dtype or torch.float32, enabled=dtype is not None)
+        with torch.inference_mode(), half:
+            image = self.processor(images=frame_rgb, return_tensors="pt").to(self.device)
+            vision = self.model.get_vision_features(pixel_values=image["pixel_values"])
+            for n, (text, mask) in enumerate(self.words):
+                out = self.model(vision_embeds=vision, text_embeds=text, attention_mask=mask)
+                score = out.pred_logits.float().sigmoid() * out.presence_logits.float().sigmoid()
+                score = score[0]
+                sure = score > self.cfg["score_threshold"]
+                boxes.append(out.pred_boxes[0][sure].float().cpu().numpy())
+                scores.append(score[sure].float().cpu().numpy())
+                labels += [n] * int(sure.sum())
+        return np.concatenate(boxes), np.concatenate(scores).astype(float), labels
 
 
 def read_frames(video: Path, every_seconds: float) -> Iterator[tuple[int, np.ndarray]]:
@@ -266,7 +278,10 @@ def label(
             left = (time.perf_counter() - start) / n * (len(todo) - n) / 60
             line = f"{split} {n}/{len(todo)} {clip}: {len(found)} frames, {boxes} boxes"
             speed = f"{took:.0f} s ({took / max(len(found), 1):.1f} s a frame)"
-            print(f"{line}, {speed}, {left // 60:.0f} h {left % 60:.0f} min left", flush=True)
+            redone = f", {labeler.redone} frames redone" if getattr(labeler, "redone", 0) else ""
+            print(
+                f"{line}, {speed}{redone}, {left // 60:.0f} h {left % 60:.0f} min left", flush=True
+            )
         if shard:
             continue
         done = [f for c in ids for f in json.loads((out / f"clips/{c}.json").read_text())]

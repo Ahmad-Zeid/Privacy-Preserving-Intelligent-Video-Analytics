@@ -1,12 +1,13 @@
 # P1: SAM 3 pseudo-labels for RF-DETR (no human labels). Used by perception/labeling/sam3_labels.py.
 # Changed something here? Change `output` too, so old and new labels never mix.
 
-output: labels/sam3_pseudo_v3 # under data_root; detector configs point here
+output: labels/sam3_pseudo_v4 # under data_root; detector configs point here
 model: facebook/sam3
 # Words SAM 3 looks for. Only things people carry and can leave behind: behavior/ treats every class
-# but person as an object someone owns, so furniture would raise false alarms. COCO's own names where
+# but person as an object someone owns, so furniture would raise false alarms. No clothing either:
+# everyone wears a jacket. COCO's own names where
 # one exists ("cell phone"), so the original RF-DETR is scored on the same names.
-classes: [person, backpack, handbag, suitcase, briefcase, shopping bag, box, laptop, cell phone, bottle, umbrella, jacket, stroller]
+classes: [person, backpack, handbag, suitcase, briefcase, shopping bag, box, laptop, cell phone, bottle, umbrella, book, stroller]
 score_threshold: 0.5 # drop boxes SAM 3 is less sure about
 duplicate_iou: 0.7 # same bag found as backpack AND handbag: keep the surer one
 
