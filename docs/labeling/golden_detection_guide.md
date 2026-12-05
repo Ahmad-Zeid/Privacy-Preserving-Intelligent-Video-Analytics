@@ -9,6 +9,17 @@ Each rule says where it comes from:
   **[COCO]**: taken from the source listed in [References](#references).
 - **[Project]**: our own choice for this project.
 
+> **Quick rules** (details and sources in §2–§4)
+>
+> - Box **every** person and bag of the four classes (`person`, `backpack`, `handbag`,
+>   `suitcase`) that you can recognize, **however small**.
+> - Tight box around the **visible** part. Truncated or occluded objects are still boxed.
+> - One box per object. A person carrying a bag gets two boxes, one for each.
+> - Clearly a bag but unsure of the kind: pick the most likely kind. Unattended bags must be boxed.
+> - Not bags: coats, boxes, carts, strollers, wallets, phones.
+> - `ignore` only for: something you can't identify, a dense group where people can't be told
+>   apart, and fake humans (posters, screens, statues, mannequins, cardboard figures, reflections).
+
 ## 1. What you get
 
 | CVAT task | Frames (`label_order`) | Starts with | Why |
@@ -22,7 +33,8 @@ Each rule says where it comes from:
 - The project has five rectangle labels: `person`, `backpack`, `handbag`, `suitcase`, `ignore`.
 - Frames are 1280 px wide. Label them in file-name order (`001_…`, `002_…`).
 - The files are made by `perception/labeling/golden_prelabels.py` (notebook
-  `notebooks/team1/ns-golden-prelabels.ipynb`) and live on Drive only, never in git.
+  `notebooks/team1/ns-golden-prelabels.ipynb`) and live only on the shared Drive, in
+  `faceblind-va/data/labels/golden_A/` ([decision 0003](../decisions/0003-data-and-experiment-storage.md)), never in git.
 
 ## 2. The five labels
 
@@ -47,9 +59,9 @@ Edge cases **[Project]**:
   gets its best class **[VOC]**.
 - A bag on the floor or a bench with no one near it **must** be boxed. Unattended objects are
   what the system is for.
-- Not bags: coats, boxes, carts, strollers, and bags only seen on a poster.
-- Not people: people on posters or screens, statues, mannequins, reflections. They get an
-  `ignore` box (§4), not a `person` box **[CityPersons]**.
+- Not bags: coats, boxes, carts, strollers, wallets, phones, and bags only seen on a poster.
+- Not people: people on posters or screens, statues, mannequins, cardboard figures, reflections.
+  They get an `ignore` box (§4), not a `person` box **[CityPersons]**.
 
 ## 3. Box rules
 
@@ -77,14 +89,15 @@ role **[VOC]**.
 
 Draw one `ignore` box around each of these, and nothing else:
 
-- **an object you can't identify**: you genuinely can't decide whether it is a person or a bag,
-  even after zooming in. For example a dark shape half hidden at the image edge **[Project]**.
+- **an object you can't identify**: even after zooming in, you can't tell whether it is a person,
+  a bag, or something else, for example a coat, fire equipment, or a shape merged with a blurry
+  background **[Project]**.
 - **dense groups where individual people can't be told apart**: one `ignore` box over the group.
   Still box every clearly separable person in or near it. CityPersons (Sec. 2) uses ignore regions
   for areas where the annotator cannot tell whether a person is present **[CityPersons]**. Caltech
   labels large groups "People" **[Caltech]**, and WiderPerson has a crowd label **[WiderPerson]**.
-- **fake humans**: people on posters or screens, statues, mannequins, reflections in mirrors or
-  windows. CityPersons (Sec. 3.1) asks annotators to mark these as ignore **[CityPersons]**.
+- **fake humans**: people on posters or screens, statues, mannequins, cardboard figures,
+  reflections in mirrors or windows. CityPersons (Sec. 3.1) asks annotators to mark these as ignore **[CityPersons]**.
 
 For single objects `ignore` stays a **last resort [Project]**. Every other object gets a box with its
 best class, even when it is hard to label **[VOC]**.
@@ -94,8 +107,10 @@ small person or bag you can recognize gets its class, as in COCO **[COCO]**.
 
 - *Context.* Caltech and CityPersons only score people above a height: 20 px in Caltech's 640×480
   frames and 50 px in CityPersons' 2048×1024 frames, about 4–5% of the frame height **[Caltech]**
-  **[CityPersons]**. Smaller people are ignore regions there, mainly because their labels are
-  unreliable at that size.
+  **[CityPersons]**. Labels of very small people are less reliable. These benchmarks apply their
+  height cutoffs **at evaluation time**: CityPersons' protocol ignores people under 50 px when
+  scoring, and doesn't remove them from the labels **[CityPersons]**. That is why we label
+  everything and can filter when scoring.
 - *Why we don't follow them [Project].* In MEVA's frames (1280×715 to 1280×720 here, shrunk from
   1920×1072 or 1920×1080) small people are still clearly recognizable, so that reason doesn't
   apply. And labeling everything keeps both options open: a pedestrian-style score can still be
@@ -123,6 +138,11 @@ work. We do the same with the 5 practice frames from a **validation** clip (neve
   a rule was unclear.
 - Practice time is not logged **[Project]**.
 
+**What actually happened for the 100 frames of A [Project].** The practice clip turned out to show
+an empty scene, so the practice round was reduced to learning CVAT. Nobody else labeled A: one
+labeler did all 100 frames, so there is no second labeler to compare with, and no inter-labeler
+agreement to report.
+
 **Order [Project].** Seeing SAM 3's drafts before the scratch frames would anchor the scratch
 baseline too **[Berzak]**, so the practice is split around them:
 
@@ -147,7 +167,7 @@ draft frame **[Project]**:
 **Anchoring check [Project].**
 
 - SAM 3 also labeled frames 1–10, but those drafts are never shown. They stay in Drive under
-  `frames/`.
+  `golden_A/frames/`.
 - After labeling, compare how far the human boxes are from SAM 3 on frames labeled from scratch
   (1–10) and on corrected frames (11–100). Two signs of anchoring:
   - corrected frames agree with SAM 3 much more than scratch frames do;
@@ -160,7 +180,7 @@ Log every session **[Project]**:
 
 - Use a stopwatch and record **active** minutes only: pause it for breaks and interruptions.
 - Log one row per block of up to 10 frames.
-- Keep the log as a sheet on Drive, never in git.
+- Keep the log as a sheet on Drive, never in git. For A it is `Golden_A_timing_log.xlsx`.
 
 | date | labeler | CVAT task | label_order from–to | frames | minutes | drafts (yes/no) | notes |
 |---|---|---|---|---|---|---|---|
@@ -170,17 +190,18 @@ Log every session **[Project]**:
 Report minutes per frame with and without drafts. The labeling-time claim in the paper rests on this
 table.
 
-**Frames 1–10 and the size rule [Project].** `golden-scratch` (1–10) was first labeled, and timed,
-under an earlier rule that made people under ~30 px `ignore`. It was then updated to the current
-rule (§4) in a second pass that was **not timed**. So the logged minutes for 1–10 are for the
-earlier rule, with fewer small boxes to draw, and may understate the time per frame without drafts.
-Say so when reporting the timing.
+**Frames 1–10 [Project].** The 31 minutes logged for `golden-scratch` (1–10) include learning the
+tool, and the relabel of those frames under the final size rule (§4). So they are not a clean
+measure of labeling from scratch. Report them with this caveat.
 
 ## 7. When you're done
 
-- In CVAT, export `golden-scratch` and `golden-drafts` as **COCO 1.0** and save both files to Drive.
+- In CVAT, export `golden-scratch` and `golden-drafts` as **COCO 1.0** ("Save images" off). From each
+  zip take `annotations/instances_default.json` and save it as `golden_A/cvat/golden-scratch.json`
+  and `golden_A/cvat/golden-drafts.json`.
 - Build the ground truth (notebook, last cell): `golden_truth.build(...)` merges both exports,
-  turns `ignore` boxes into crowd regions and writes the layout the evaluation reads.
+  turns `ignore` boxes into crowd regions and writes the layout the evaluation reads, in
+  `golden_A/ground_truth/test/`.
 - Write in the timing log who labeled which frames.
 - These are test clips: never train on them, and never pick a model with them.
 
