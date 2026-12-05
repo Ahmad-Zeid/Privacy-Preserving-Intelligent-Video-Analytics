@@ -20,7 +20,7 @@ def data_root(tmp_path):
         "categories": [{"id": 1, "name": "person"}],
     }
     for split in ("train", "valid"):
-        d = tmp_path / "data/labels/sam3_pseudo_v2" / split
+        d = tmp_path / "data/labels/sam3_pseudo_v3" / split
         d.mkdir(parents=True)
         (d / "_annotations.coco.json").write_text(json.dumps(coco))
     return tmp_path / "data"
@@ -70,7 +70,7 @@ def test_leaderboard_sorts_finished_runs(tmp_path):
 
 def test_changed_labels_do_not_continue_an_old_run(data_root, calls):
     train(CONFIG, data_root)
-    ann = data_root / "labels/sam3_pseudo_v2/train/_annotations.coco.json"
+    ann = data_root / "labels/sam3_pseudo_v3/train/_annotations.coco.json"
     ann.write_text(ann.read_text().replace("person", "backpack"))
     with pytest.raises(ValueError, match="other settings or data"):
         train(CONFIG, data_root)
@@ -78,7 +78,7 @@ def test_changed_labels_do_not_continue_an_old_run(data_root, calls):
 
 
 def test_missing_split_is_reported(data_root, calls):
-    (data_root / "labels/sam3_pseudo_v2/valid/_annotations.coco.json").unlink()
+    (data_root / "labels/sam3_pseudo_v3/valid/_annotations.coco.json").unlink()
     with pytest.raises(FileNotFoundError, match="valid"):
         train(CONFIG, data_root)
 
