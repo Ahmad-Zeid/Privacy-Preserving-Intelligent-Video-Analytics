@@ -72,3 +72,9 @@ def test_ground_truth_prefers_labeled_heads_then_proxy():
     coco["annotations"] = coco["annotations"][:1]  # no head labels -> proxy from the person box
     source, gt = load_ground_truth(coco, cfg)
     assert source == "person_proxy" and gt[1].tolist() == [[100, 200, 140, 215]]
+    # an "ignore" region (crowd box) is not a person: it must not become a proxy head
+    coco["annotations"].append(
+        {"image_id": 1, "category_id": 1, "bbox": [0, 0, 300, 90], "iscrowd": 1}
+    )
+    source, gt = load_ground_truth(coco, cfg)
+    assert gt[1].tolist() == [[100, 200, 140, 215]]

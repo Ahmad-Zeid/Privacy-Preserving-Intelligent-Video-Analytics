@@ -42,12 +42,13 @@ def load_ground_truth(
 ) -> tuple[str, dict[int, np.ndarray]]:
     """Head boxes per image id. Uses labeled heads if the export has any, else the person proxy."""
     names = {c["id"]: c["name"] for c in coco["categories"]}
-    heads = [a for a in coco["annotations"] if names[a["category_id"]] == cfg["head_category"]]
+    # Crowd boxes (iscrowd: 1) are the golden set's "ignore" regions (dense groups, posters of
+    # people), not single people: never turn them into heads.
+    labeled = [a for a in coco["annotations"] if not a.get("iscrowd", 0)]
+    heads = [a for a in labeled if names[a["category_id"]] == cfg["head_category"]]
     source = "labeled_heads" if heads else "person_proxy"
     if not heads:
-        heads = [
-            a for a in coco["annotations"] if names[a["category_id"]] == cfg["person_category"]
-        ]
+        heads = [a for a in labeled if names[a["category_id"]] == cfg["person_category"]]
     by_image: dict[int, list[list[float]]] = {im["id"]: [] for im in coco["images"]}
     for a in heads:
         by_image[a["image_id"]].append(xywh_to_xyxy(a["bbox"]))

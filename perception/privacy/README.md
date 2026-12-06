@@ -15,7 +15,8 @@ RTMPose head joints, `head_box.py`; no head joint found → the top 30% of the p
   is small), and per head size: under 20 px tall, 20–40 px, 40 px and over.
 - **Ground truth:** "head" boxes drawn by hand in CVAT on the golden detection frames, one per visible
   head (back of the head included). Without them, a weaker proxy: the top 15% of each labeled person
-  box, which assumes people stand upright.
+  box, which assumes people stand upright. Ignore regions (crowd boxes) are
+  skipped.
 - **What runs:** exactly the pipeline's steps before tracking (RF-DETR → RTMPose → blur), with
   `configs/perception.yaml`. A miss can come from a person the detector didn't find, or from a head box
   in the wrong place.
