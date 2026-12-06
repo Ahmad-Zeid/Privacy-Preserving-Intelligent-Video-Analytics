@@ -1,0 +1,14 @@
+# P4: frozen DINOv2 ViT-S/14 (Meta's pretrained weights, no MEVID training), heads NOT blurred (compare with osnet_imagenet_frozen).
+# python -m perception.reid.eval_dinov2 --config configs/reid/dinov2_vits14_frozen.yaml --data-root ... --out-dir ...
+
+model:
+  name: dinov2_vits14 # torch.hub name; dinov2_vitb14 is the larger option (also Apache 2.0)
+
+blur_heads:
+  enabled: false
+  top_fraction: 0.25 # same as the OSNet configs: blur the top share of each crop (strength from configs/perception.yaml)
+
+data:
+  image_size: [252, 126] # height, width: closest to OSNet's 256x128 that DINOv2's 14-pixel patches allow
+  eval_frames_per_tracklet: 8 # frames averaged into one tracklet feature, same as OSNet
+  batch_size: 64

@@ -1,0 +1,27 @@
+# P2: SAM 3 draft boxes for the golden detection frames (A), corrected by hand in CVAT.
+# Used by perception/labeling/golden_prelabels.py. The output folder is given when it runs (Drive:
+# faceblind-va/data/labels/golden_A).
+#
+# FROZEN. Golden A was pre-labeled on 2026-12-05 with SAM 3 using 4 classes (person, backpack,
+# handbag, suitcase), as recorded in run.json on Drive. This config used to point at P1's
+# sam3_pseudo_v1.yaml, which PR #18 changed to 13 classes for P1's pseudo-labels. Golden A is
+# finished and frozen, so this config states the exact settings it was made with instead of
+# borrowing a file that changes. A new golden set gets a new config and a new output folder.
+
+sam3: # same model, threshold, duplicate rule and width as P1 (a test checks it); our own classes
+  model: facebook/sam3
+  classes: [person, backpack, handbag, suitcase] # the pipeline's classes (configs/perception.yaml)
+  score_threshold: 0.5 # drop boxes SAM 3 is less sure about
+  duplicate_iou: 0.7 # same bag found as backpack AND handbag: keep the surer one
+  max_width: 1280 # SAM 3 sees the full frame; the saved picture is shrunk to this width
+frames: data/splits/golden_detection_frames.csv
+scratch_frames: 10 # label_order 1-10: labeled in CVAT without drafts (timing baseline, anchoring check)
+download_workers: 4 # clips downloaded ahead while the GPU labels
+
+# 5 practice frames, labeled before the golden ones (guide §5). A validation clip, never a test clip;
+# camera G424 is also in the golden set, so the practice looks like the real work.
+practice:
+  clip: 2018-03-05.13-15-00.13-20-00.school.G424
+  split: data/splits/detector_valid.txt # the clip must be listed here
+  times_s: [30, 90, 150, 210, 270]
+  fps: 30 # MEVA; checked against the video

@@ -1,0 +1,12 @@
+# P3: missed-head rate of the head blur on hand-labeled frames.
+# python -m perception.privacy.eval_missed_heads --config configs/privacy/missed_heads.yaml --dataset-dir ... --out-dir ...
+
+perception_config: configs/perception.yaml # detector + pose + blur settings: exactly what the pipeline runs
+
+head_category: head # CVAT label for hand-drawn head boxes (back of the head included)
+person_category: person # used for the proxy when no head boxes were labeled
+proxy_top_fraction: 0.15 # proxy head = top 15% of a labeled person box (an upright adult's head ~ 1/7)
+
+min_coverage: 0.8 # a head counts as blurred when >= 80% of its area is inside the blur
+report_coverages: [0.5, 0.95] # also report these, to show how much the rate depends on the cut-off
+size_edges_px: [20, 40] # rates for heads < 20 px tall, 20-40 px, >= 40 px

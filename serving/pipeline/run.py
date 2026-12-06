@@ -1,6 +1,7 @@
 """End to end: video -> tracks -> ownership + events -> annotated video, in one command.
 
 python -m serving.pipeline.run VIDEO --out-dir outputs/clip/ [--start 180 --end 240]
+                               [--config configs/perception.yaml]
 
 Writes into --out-dir: tracks.jsonl, ownership.jsonl, events.jsonl, blurred.mp4, annotated.mp4 and
 run.json (timings and counts). Stages talk only through these files, and every .jsonl is
@@ -34,9 +35,15 @@ def git_commit() -> str:
         return "unknown"
 
 
-def run(video: Path, out_dir: Path, start_s: float = 0.0, end_s: float | None = None) -> dict:
+def run(
+    video: Path,
+    out_dir: Path,
+    start_s: float = 0.0,
+    end_s: float | None = None,
+    config: Path = DEFAULT_CONFIG,
+) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
-    cfg = yaml.safe_load(DEFAULT_CONFIG.read_text())
+    cfg = yaml.safe_load(config.read_text())
     times, t = {}, time.perf_counter()
 
     frames = run_perception(
@@ -60,6 +67,7 @@ def run(video: Path, out_dir: Path, start_s: float = 0.0, end_s: float | None = 
         "start_s": start_s,
         "end_s": end_s,
         "git_commit": git_commit(),
+        "perception_config": str(config),
         "frames": frames,
         "events": n_events,
         **{k: round(v, 1) for k, v in times.items()},
@@ -76,8 +84,9 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--out-dir", type=Path, required=True)
     p.add_argument("--start", type=float, default=0.0, help="seconds")
     p.add_argument("--end", type=float, help="seconds")
+    p.add_argument("--config", type=Path, default=DEFAULT_CONFIG, help="perception config")
     a = p.parse_args(argv)
-    run(a.video, a.out_dir, a.start, a.end)
+    run(a.video, a.out_dir, a.start, a.end, a.config)
 
 
 if __name__ == "__main__":
