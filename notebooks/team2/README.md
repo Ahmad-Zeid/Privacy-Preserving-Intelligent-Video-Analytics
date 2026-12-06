@@ -4,5 +4,6 @@
 |---|---|---|
 | `hz-meva-exploration.ipynb` | @HananZ29 | P1.0: MEVA action data exploration (classes, durations, window coverage, person size, integrity, blurred examples); logic in `behavior/actions/data_stats.py` |
 | `hz-pose-pilot.ipynb` | @HananZ29 | P1.1 pilot: RTMPose extraction on a seeded train/val subset, pose quality, model-input walk-through, optional sanity training (tagged `pilot`) |
-| `hz-stgcn-train.ipynb` | @HananZ29 | P1 keypoint model: full train/val RTMPose extraction, pose coverage, ST-GCN dev run (val only), confusion and person-size tables, skeleton plots of confident mistakes |
-| `hz-p1-driver.ipynb` | @HananZ29 | Unattended run: exploration then pose pilot, each unchanged in a fresh kernel; stops at the first failed validation; executed copies + `status.json` on Drive (`results/p1-driver/`) |
+| `hz-pose-extraction.ipynb` | @HananZ29 | P1.1 full train + val RTMPose extraction (resumable, CPU runtime); run through the driver (`SEQUENCE="extract"`) |
+| `hz-stgcn-train.ipynb` | @HananZ29 | P1 keypoint model: checks the extracted poses, pose coverage, count-only shortcut baseline, ST-GCN dev run (val only), confusion and person-size tables, skeleton plots of confident mistakes |
+| `hz-p1-driver.ipynb` | @HananZ29 | Unattended run of a sequence from `configs/actions/p1_driver.yaml` (`validate`: exploration then pose pilot; `extract`: full extraction), each unchanged in a fresh kernel; stops at the first failed validation; executed copies + `status.json` on Drive (`results/p1-driver/`) |

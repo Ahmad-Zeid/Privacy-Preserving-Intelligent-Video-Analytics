@@ -55,3 +55,21 @@ def by_group(
             "class_support": support(y_true[m], classes),
         }
     return out
+
+
+def count_only_baseline(train_counts, train_labels, val_counts, val_labels) -> float:
+    """Val macro-F1 of a classifier that sees ONLY a per-window count (e.g. posed grid points).
+    Each count value predicts the most frequent train label with that count; counts unseen in
+    train predict the overall most frequent train label. A high value means the count alone (here:
+    how long MEVA boxes the person, i.e. the activity's duration) separates the classes."""
+    from collections import Counter
+
+    classes = sorted(set(train_labels) | set(val_labels))
+    idx = {c: i for i, c in enumerate(classes)}
+    by_count: dict = {}
+    for n, y in zip(train_counts, train_labels, strict=True):
+        by_count.setdefault(int(n), Counter())[y] += 1
+    overall = Counter(train_labels).most_common(1)[0][0]
+    rule = {n: c.most_common(1)[0][0] for n, c in by_count.items()}
+    pred = [idx[rule.get(int(n), overall)] for n in val_counts]
+    return macro_f1(np.array([idx[y] for y in val_labels]), np.array(pred), len(classes))

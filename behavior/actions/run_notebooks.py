@@ -5,15 +5,17 @@ Used by notebooks/team2/hz-p1-driver.ipynb. Each notebook runs unchanged in its 
 did (clone, install, Drive mount). Any exception, including the notebooks' own validation asserts,
 stops the sequence: later notebooks never run on unvalidated inputs.
 
-After every cell the executed copy is written to `out_dir` (so progress survives a disconnect),
-together with status.json. Outputs of cells tagged with `redact_tags` (person images) are removed
-before anything is written, unless `keep_tagged_outputs` is set.
+After every cell, and every `save_every_s` seconds while a long cell runs (its printed progress
+included), the executed copy is written to `out_dir` together with status.json, so progress is
+visible on Drive and survives a disconnect. Outputs of cells tagged with `redact_tags` (person
+images) are removed before anything is written, unless `keep_tagged_outputs` is set.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -36,6 +38,7 @@ def run_sequence(
     keep_tagged_outputs: bool = False,
     kernel_name: str = "python3",
     cell_timeout_s: int | None = None,
+    save_every_s: float = 300,
 ) -> dict:
     """Execute `notebooks` in order. Returns (and writes to out_dir/status.json) one entry per
     notebook: ok / failed / not_run, duration, cells run, and the failing cell and error."""
@@ -50,10 +53,13 @@ def run_sequence(
     steps = [{"notebook": str(n), "state": "not_run"} for n in notebooks]
     status["steps"] = steps
 
+    lock = threading.Lock()
+
     def write(nb=None, path=None):
-        if nb is not None:
-            nbformat.write(_redacted(nb, tags), str(path))
-        (out_dir / "status.json").write_text(json.dumps(status, indent=2))
+        with lock:
+            if nb is not None:
+                nbformat.write(_redacted(nb, tags), str(path))
+            (out_dir / "status.json").write_text(json.dumps(status, indent=2))
 
     failed = False
     for i, (nb_path, step) in enumerate(zip(notebooks, steps, strict=True)):
@@ -75,6 +81,17 @@ def run_sequence(
             resources={"metadata": {"path": str(cwd)}},
             on_cell_executed=on_cell,
         )
+        stop = threading.Event()
+
+        def autosave(nb=nb, dst=dst, stop=stop):
+            while not stop.wait(save_every_s):
+                try:
+                    write(nb, dst)
+                except Exception:  # a failed periodic save must never stop the run
+                    pass
+
+        saver = threading.Thread(target=autosave, daemon=True)
+        saver.start()
         try:
             client.execute()
             step["state"] = "ok"
@@ -86,6 +103,8 @@ def run_sequence(
             if isinstance(e, KeyboardInterrupt):
                 step["error"] = "interrupted"
         finally:
+            stop.set()
+            saver.join()
             step["duration_s"] = round(time.time() - step.pop("t0"), 1)
             write(nb, dst)
     status["finished"] = time.strftime("%Y-%m-%d %H:%M:%S")

@@ -42,3 +42,26 @@ def test_runs_in_order_stops_at_failure_and_redacts(tmp_path):
     assert a.cells[1].outputs == []  # person-images outputs never written
     b = nbformat.read(str(out / "02-b.ipynb"), as_version=4)
     assert any("validation failed" in str(o) for o in b.cells[1].outputs)
+
+
+def test_long_cell_progress_is_saved_while_it_runs(tmp_path):
+    _nb(
+        tmp_path / "slow.ipynb", ("import time\nprint('progress 1', flush=True)\ntime.sleep(4)", [])
+    )
+    seen = []
+    import threading
+
+    out = tmp_path / "out"
+
+    def peek():  # what is on "Drive" while the cell still runs
+        import time
+
+        time.sleep(2.5)
+        p = out / "01-slow.ipynb"
+        seen.append(p.exists() and "progress 1" in p.read_text())
+
+    th = threading.Thread(target=peek)
+    th.start()
+    st = run_sequence(["slow.ipynb"], tmp_path, out, save_every_s=1)
+    th.join()
+    assert st["ok"] and seen == [True]

@@ -603,3 +603,12 @@ def test_interrupted_training_resumes_to_the_same_result(tmp_path, monkeypatch):
     cfg.write_text(yaml.safe_dump(c))
     with pytest.raises(ValueError, match="different config"):
         tr.train(cfg, tmp_path / "poses", tmp_path / "cut", seed=0, device="cpu")
+
+
+def test_count_only_baseline_detects_a_duration_shortcut():
+    from behavior.actions.metrics import count_only_baseline
+
+    tr_n, tr_y = [7, 7, 7, 32, 32, 32], ["pick_up"] * 3 + ["carry"] * 3
+    assert count_only_baseline(tr_n, tr_y, [7, 32], ["pick_up", "carry"]) == 1.0  # count = label
+    same = count_only_baseline([8] * 6, tr_y, [8, 8], ["pick_up", "carry"])
+    assert same == pytest.approx(1 / 3)  # no signal: one class always predicted (F1 2/3 and 0)
