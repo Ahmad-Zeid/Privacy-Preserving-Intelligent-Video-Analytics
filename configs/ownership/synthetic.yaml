@@ -1,0 +1,51 @@
+# Synthetic scenes for the ownership models (behavior/ownership/synthetic.py).
+# Scenes are scripted on the floor in metres; a pinhole camera turns them into tracks.jsonl.
+# Ownership states use the thresholds in configs/indicators.yaml, not values from here.
+
+camera:
+  image_wh: [1920, 1080]
+  focal_px: 1000
+  height_m: 3.0 # camera height above the floor
+  horizon_y: 300 # image row of the horizon
+  depth_m: [5.0, 20.0] # floor area in view: distance from the camera (people 85-340 px tall)
+
+people:
+  height_m: [1.55, 1.9]
+  width_m: 0.45
+  speed_mps: [0.9, 1.6]
+
+# size_m: box [w, h]. carried_at_m: bag bottom relative to the carrier's foot point
+# [sideways, depth (+ = behind), height]. held_in_hand: the right wrist is on the bag while carried.
+bags:
+  backpack: { size_m: [0.35, 0.5], carried_at_m: [0.0, 0.15, 0.9], held_in_hand: false }
+  handbag: { size_m: [0.35, 0.3], carried_at_m: [0.2, 0.0, 0.5], held_in_hand: true }
+  suitcase: { size_m: [0.45, 0.65], carried_at_m: [0.3, 0.0, 0.0], held_in_hand: true }
+put_down_offset_m: 0.4 # a bag is put down this far beside the person
+
+scene:
+  stories: [1, 3] # owner stories per scene (min, max)
+  bystanders: [0, 3] # people who only walk through
+  story_start_s: [0.0, 20.0]
+  story_weights: # how often each story is drawn
+    carry_through: 1 # walks through with the bag
+    drop_stay: 1 # puts it down, stays within ~1.5 m, picks it up again
+    drop_leave: 1 # puts it down and leaves the view for good
+    drop_return: 2 # puts it down, leaves the view, comes back after return_gap_s
+    drop_step_away: 1 # puts it down, stands step_away_m away in view, comes back
+    handoff: 1 # gives the bag to someone else: ownership moves
+    taken_by_stranger: 1 # leaves; someone else picks it up and leaves: ownership does not move
+  stay_s: [5.0, 30.0]
+  step_away_m: [2.5, 6.0]
+  step_away_s: [3.0, 30.0]
+  return_gap_s: [5.0, 15.0, 60.0] # one is drawn per drop_return story
+  stranger_delay_s: [2.0, 20.0] # after the owner leaves
+  touch_s: [0.5, 1.5] # hand on the bag while putting down, picking up or handing over
+  handoff_distance_m: 0.45 # receiver stands this far from the giver, the bag between them
+
+tracker: # imitates Team 1's tracks
+  lost_track_s: 3.0 # as tracking.lost_track_seconds in configs/perception.yaml
+  new_id_on_return_prob: 0.5 # back after lost_track_s: new track ID (0 = hand-corrected IDs)
+  miss_prob: 0.03 # per track and frame: no box this frame
+  box_noise: 0.02 # box corner jitter, fraction of box height
+  kpt_noise: 0.02 # keypoint jitter, fraction of person box height
+  min_box_px: 8 # boxes narrower than this after clipping to the image are not detected
