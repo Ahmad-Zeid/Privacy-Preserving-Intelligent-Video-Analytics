@@ -18,6 +18,8 @@ RTMPose head joints, `head_box.py`; no head joint found → the top 30% of the p
   head (back of the head included). Without them, a weaker proxy: the top 15% of each labeled person
   box, which assumes people stand upright. Ignore regions (crowd boxes) are
   skipped.
+- **Whose fault:** misses are split into "person found by the detector" (IoU >= 0.5 with a detection,
+  so the blur missed) and "person never found" (the detector missed).
 - **What runs:** exactly the pipeline's steps before tracking (RF-DETR → RTMPose → blur), with
   `configs/perception.yaml`. A miss can come from a person the detector didn't find, or from a head box
   in the wrong place.

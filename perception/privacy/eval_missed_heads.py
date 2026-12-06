@@ -26,7 +26,13 @@ import cv2
 import numpy as np
 import yaml
 
-from evaluation.team1.missed_heads import covered_fraction, missed_head_rate, proxy_heads
+from evaluation.team1.missed_heads import (
+    covered_fraction,
+    head_inside_detection,
+    matched_by_detection,
+    missed_head_rate,
+    proxy_heads,
+)
 from perception.reid.train_osnet import git_commit
 
 REPO = Path(__file__).resolve().parents[2]
@@ -39,32 +45,42 @@ def xywh_to_xyxy(b: list[float]) -> list[float]:
 
 def load_ground_truth(
     coco: dict[str, Any], cfg: dict[str, Any]
-) -> tuple[str, dict[int, np.ndarray]]:
-    """Head boxes per image id. Uses labeled heads if the export has any, else the person proxy."""
+) -> tuple[str, dict[int, np.ndarray], dict[int, np.ndarray]]:
+    """(source, heads, persons) per image id. Heads: labeled heads if the export has any, else the
+    person proxy, in which case heads[i][k] is the head of persons[i][k]."""
     names = {c["id"]: c["name"] for c in coco["categories"]}
     # Crowd boxes (iscrowd: 1) are the golden set's "ignore" regions (dense groups, posters of
     # people), not single people: never turn them into heads.
     labeled = [a for a in coco["annotations"] if not a.get("iscrowd", 0)]
     heads = [a for a in labeled if names[a["category_id"]] == cfg["head_category"]]
     source = "labeled_heads" if heads else "person_proxy"
-    if not heads:
-        heads = [a for a in labeled if names[a["category_id"]] == cfg["person_category"]]
-    by_image: dict[int, list[list[float]]] = {im["id"]: [] for im in coco["images"]}
-    for a in heads:
-        by_image[a["image_id"]].append(xywh_to_xyxy(a["bbox"]))
-    out = {i: np.array(b, dtype=float).reshape(-1, 4) for i, b in by_image.items()}
-    if source == "person_proxy":
-        out = {i: proxy_heads(b, cfg["proxy_top_fraction"]) for i, b in out.items()}
-    return source, out
+    people = [a for a in labeled if names[a["category_id"]] == cfg["person_category"]]
+
+    def per_image(anns: list[dict[str, Any]]) -> dict[int, np.ndarray]:
+        by_image: dict[int, list[list[float]]] = {im["id"]: [] for im in coco["images"]}
+        for a in anns:
+            by_image[a["image_id"]].append(xywh_to_xyxy(a["bbox"]))
+        return {i: np.array(b, dtype=float).reshape(-1, 4) for i, b in by_image.items()}
+
+    persons = per_image(people)
+    if source == "labeled_heads":
+        return source, per_image(heads), persons
+    return (
+        source,
+        {i: proxy_heads(b, cfg["proxy_top_fraction"]) for i, b in persons.items()},
+        persons,
+    )
 
 
-def blur_boxes_for(frame_bgr: np.ndarray, detector, blurrer) -> np.ndarray:
-    """What the pipeline blurs in one frame (blurs `frame_bgr` in place, returns the boxes)."""
+def blur_boxes_for(frame_bgr: np.ndarray, detector, blurrer) -> tuple[np.ndarray, np.ndarray]:
+    """What the pipeline blurs in one frame (blurs `frame_bgr` in place).
+
+    Returns (blur boxes, detected person boxes)."""
     h, w = frame_bgr.shape[:2]
     det = detector(cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB))
     persons = np.clip(det.xyxy[det.data["cls"] == "person"], 0, [w, h, w, h])
     _, heads = blurrer(frame_bgr, persons)
-    return heads[~np.isnan(heads).any(axis=1)]
+    return heads[~np.isnan(heads).any(axis=1)], persons
 
 
 def save_examples(
@@ -88,18 +104,22 @@ def run(config: Path, dataset_dir: Path, split: str, out_dir: Path, examples: in
     folder = dataset_dir / split
     ann = folder / "_annotations.coco.json"
     coco = json.loads(ann.read_text())
-    source, gt = load_ground_truth(coco, cfg)
+    source, gt, gt_persons = load_ground_truth(coco, cfg)
 
     detector, blurrer = Detector(pcfg["detector"]), HeadBlurrer(pcfg["privacy"])
-    heads, blurs, worst, kept = [], [], [], {}
+    heads, blurs, found, worst, kept = [], [], [], [], {}
     for im in coco["images"]:
         path = folder / im["file_name"]
         frame = cv2.imread(str(path))
         if frame is None:
             raise FileNotFoundError(path)
-        blur = blur_boxes_for(frame, detector, blurrer)
+        blur, det_persons = blur_boxes_for(frame, detector, blurrer)
         heads.append(gt[im["id"]])
         blurs.append(blur)
+        if source == "person_proxy":
+            found.append(matched_by_detection(gt_persons[im["id"]], det_persons, cfg["match_iou"]))
+        else:
+            found.append(head_inside_detection(gt[im["id"]], det_persons))
         if examples:
             for h in gt[im["id"]]:
                 cov = covered_fraction(h, blur)
@@ -107,9 +127,9 @@ def run(config: Path, dataset_dir: Path, split: str, out_dir: Path, examples: in
                     worst.append((cov, path, h))
                     kept[path] = frame
     edges = cfg["size_edges_px"]
-    scores = {"main": missed_head_rate(heads, blurs, cfg["min_coverage"], edges)}
+    scores = {"main": missed_head_rate(heads, blurs, cfg["min_coverage"], edges, found)}
     for c in cfg["report_coverages"]:
-        scores[f"coverage_{c}"] = missed_head_rate(heads, blurs, c, edges)
+        scores[f"coverage_{c}"] = missed_head_rate(heads, blurs, c, edges, found)
     result = {
         "git_commit": git_commit(),
         "config": cfg,
@@ -130,6 +150,9 @@ def run(config: Path, dataset_dir: Path, split: str, out_dir: Path, examples: in
     m = scores["main"]
     print(f"ground truth: {source}, {m['heads']} heads in {len(coco['images'])} frames")
     print(f"missed-head rate {m['rate']:.1%} (95% CI {m['ci95'][0]:.1%}-{m['ci95'][1]:.1%})")
+    for k, v in m["by_detection"].items():
+        if v["heads"]:
+            print(f"  {k}: {v['missed']} of {v['heads']} heads missed ({v['rate']:.1%})")
     return result
 
 

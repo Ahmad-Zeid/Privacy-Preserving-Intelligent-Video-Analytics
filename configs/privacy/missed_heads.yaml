@@ -7,6 +7,7 @@ head_category: head # CVAT label for hand-drawn head boxes (back of the head inc
 person_category: person # used for the proxy when no head boxes were labeled
 proxy_top_fraction: 0.15 # proxy head = top 15% of a labeled person box (an upright adult's head ~ 1/7)
 
+match_iou: 0.5 # a labeled person counts as found by the detector at IoU >= 0.5 (COCO's usual cut-off)
 min_coverage: 0.8 # a head counts as blurred when >= 80% of its area is inside the blur
 report_coverages: [0.5, 0.95] # also report these, to show how much the rate depends on the cut-off
 size_edges_px: [10, 20] # heads < 10 px tall, 10-20 px, >= 20 px (golden A: median proxy head ~10 px)
