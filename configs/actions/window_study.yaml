@@ -1,0 +1,8 @@
+# Window-length study (val only): behavior/actions/window_study.py via notebooks/team2/hz-window-study.ipynb.
+# One ST-GCN per window length, everything else identical (base config, seed, epochs, optimiser).
+# Design and literature: docs/results/p1-design-keypoint-action-model.md ("Window length").
+base_config: configs/actions/stgcn_pose.yaml # only data.frames (and min_pose_frames <= frames) change
+sizes: [8, 16, 32] # grid points at data.fps (0.7 / 1.5 / 3.1 s)
+seeds: [0] # one seed first (WP X4); add seeds for the rows that go in the report
+probe_points: 8 # central_k probe keeps this many posed points (= the shortest window)
+out_dir: runs/window-study # relative to $DATA_ROOT; one folder per (window, seed)

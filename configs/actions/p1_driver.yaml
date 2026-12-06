@@ -8,6 +8,8 @@ sequences:
     - notebooks/team2/hz-pose-pilot.ipynb # seek check on real video, pilot extraction, pose quality
   extract: # full train + val poses; independent of the model's window length
     - notebooks/team2/hz-pose-extraction.ipynb
+  compare: # window-length study on val (GPU runtime); needs the extracted poses
+    - notebooks/team2/hz-window-study.ipynb
 out_dir: results/p1-driver # one subfolder per launch: executed notebooks, status.json
 cell_timeout_s: null # no per-cell limit (annotation download and extraction are long)
 save_every_s: 300 # executed copy and status.json rewritten this often while a long cell runs

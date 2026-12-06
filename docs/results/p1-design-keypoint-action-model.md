@@ -36,15 +36,78 @@ and training (Work Plan p. 5). Reviewer: P3 (@Tia-Charaf) reviews action work (W
   confusion matrix, and two failure cases.
 - **Reported rows:** 3 seeds; test scored once, after selection on val.
 
-## Decisions for Hanan (consequential, open)
-1. **Window length.** 86 % of train activities are shorter than 3.1 s (median 0.67 s for pick_up).
-   MEVA actor tracks are per activity, so there may be no keypoints in the padded part of the window.
-   Keep 32 × 10 fps, or shorten it, **after** the pilot / training notebook's pose coverage table.
-2. **`data.min_pose_points`.** Windows with fewer posed grid points can be dropped, in every split
-   alike (`dataset.PoseClips`, logged as `dropped_low_pose`). Default 0 = keep all; set it from the
-   train/val coverage histogram (`hz-stgcn-train.ipynb` §2), before comparing models.
-3. **Person-size bins (B1).** `height_bins_px: [100, 200]` is provisional; fix the edges from the
-   train height distribution before any test score.
+## Decisions and their grounding (2026-12-06)
+Approved: full CPU extraction, `min_pose_points: 0`, height bins `[50, 100, 200]`, count-only
+baseline. Open: window length. Each consequential decision below separates **[lit]** what a
+peer-reviewed source supports from **[hyp]** what is a project-specific hypothesis or choice.
+Data evidence: `p1.0-meva-action-data.md` §5–6 (train/val only).
+
+**References** (only the findings stated here are claimed; none fixes our parameters)
+- [G20] Geirhos et al., Shortcut learning in deep neural networks, *Nature Machine Intelligence*
+  2:665–673, 2020. doi:10.1038/s42256-020-00257-z
+- [D22] Duan et al., Revisiting Skeleton-based Action Recognition, *CVPR* 2022.
+  https://openaccess.thecvf.com/content/CVPR2022/html/Duan_Revisiting_Skeleton-Based_Action_Recognition_CVPR_2022_paper.html (arXiv:2104.13586)
+- [H19] Hooker et al., A Benchmark for Interpretability Methods in Deep Neural Networks, *NeurIPS*
+  2019. https://proceedings.neurips.cc/paper/2019/hash/fe4b8556000d0f0cae99daa5c5c5a410-Abstract.html
+- [Y18] Yan et al., Spatial Temporal Graph Convolutional Networks for Skeleton-Based Action
+  Recognition, *AAAI* 2018. doi:10.1609/aaai.v32i1.12328
+- [GE17] Geifman & El-Yaniv, Selective Classification for Deep Neural Networks, *NeurIPS* 2017.
+  https://papers.nips.cc/paper/2017/hash/4a8423d5e91fda00bb7e46540e2b0cf1-Abstract.html
+
+**D-W1. Treat the posed-point count as a candidate shortcut and test for it out of distribution.**
+- [lit] [G20]: shortcuts are decision rules that do well on the standard (i.i.d.) test but fail to
+  transfer to other conditions; the authors recommend o.o.d. tests to detect them.
+- Applies because MEVA boxes (hence poses) exist only inside the activity, so a window's posed
+  count encodes duration and class; Team 1's continuous tracks fill every window, so the cue is
+  absent at deployment, which is the transfer condition [G20] describes.
+- Evidence: count-only val macro-F1 0.249 / 0.184 / 0.139 at 32 / 16 / 8 points (chance 0.125).
+- Limits: [G20] is a perspective; it gives no method to choose a window. A cue that *exists* need
+  not be *used*: that is what D-W3 measures.
+
+**D-W2. Do not resample activity frames to a fixed length.**
+- [lit] [D22] uses uniform sampling (n equal segments, one random frame each) for PoseConv3D and
+  states it better keeps the global dynamics of a clip. This is the literature-supported form of
+  fixed-length resampling, for trimmed clips.
+- [hyp] In MEVA the clip boundaries are the activity annotation. Resampling them to a fixed length
+  makes tempo carry duration: the length cue stays at 0.263 (upper bound; tempo factor 0.22–5.6
+  by class). A deployed track has no activity boundaries, so the transform cannot be applied the
+  same way. This is our analysis, not a finding of [D22].
+- Alternative kept open: uniform sampling at deployment over a fixed-duration window (constant
+  factor) is compatible, but then it equals a fixed native-tempo window.
+
+**D-W3. Compare 8/16/32-point windows under identical training, with a probe and controls.**
+- [lit] [H19]: removing input features at test time confounds lost information with distribution
+  shift; they retrain on the modified data (ROAR) before concluding.
+- Design (`window_study.py`, val only): same base config, seed, epochs and optimiser; only
+  `data.frames` changes. Conditions: `original`; `central_k` (keep the 8 posed points nearest the
+  centre: count equalised, outer motion also removed); `freeze` control (count kept, motion
+  removed). Diagnostics: count-only baseline, count-rule agreement, per-class accuracy, coverage,
+  abstentions. ROAR-style reference: the 8-point model, trained on the same posed frames that
+  `central_k` leaves to the longer models.
+- Interpretation rule [hyp]: count reliance is *suggested* when, for a long-window model,
+  `central_k` drops below the 8-point reference, count-rule agreement rises under `central_k`,
+  and `freeze` keeps a score well above posture-only levels. Agreement of these signals is
+  diagnostic evidence, not causal proof (each intervention also removes real motion).
+- Limits: the 8-point reference differs in window length as well as information, so it is an
+  approximation of ROAR. The temporal kernel (9) is longer than an 8-point window. One seed first
+  (WP X4).
+- Robustness context [lit] [D22] Table 4: dropping one limb keypoint per frame (p = 1) lowers a
+  GCN (MS-G3D, FineGYM) from 92.0 to 77.7 Mean-Top1 while PoseConv3D loses < 1 %, and
+  keypoint-drop training narrows the GCN gap. So a GCN is sensitive to missing joints; the
+  alternatives are drop augmentation or a heatmap model. [D22] tests keypoints, not missing
+  frames, and uses trimmed clips.
+
+**D-E. Empty skeleton sequences: never trained on; in evaluation, abstain and count as wrong.**
+- [hyp] project rule, chosen to keep metrics at full coverage and rows aligned for fusion; it
+  mirrors deployment, which skips windows below `inference.min_pose_frames`.
+- [lit] related framing [GE17]: a classifier with a reject option is described by selective risk
+  and coverage. We report full-coverage scores (rejections counted as errors) plus the number of
+  abstentions per class; a risk–coverage view is an alternative.
+- Consistency: macro-F1 and per-class recall count abstentions in the support; confusion matrices
+  have no column for them (`abstained_per_class` is reported beside); fusion gives empty rows
+  uniform probabilities, so P2 decides, and scores single models with the abstentions.
+
+**Model** [lit] ST-GCN [Y18], trained from scratch on 17 COCO keypoints (architecture source only).
 
 ## Resolved in code (2026-12-06)
 - **Window position:** `pose_extract` saves `activity_t` (from `activity_span`) and
@@ -57,7 +120,7 @@ and training (Work Plan p. 5). Reviewer: P3 (@Tia-Charaf) reviews action work (W
 
 ## Blocked by teammates
 - **Fusion inputs (P2):** P2's `clip_loader` gives the RGB model the whole padded span, while the
-  ST-GCN scores a 3.1 s window centred on the activity. Fusion matches by `sample_id`; `fusion.py`
+  ST-GCN scores a centred window (length pending D-W3). Fusion matches by `sample_id`; `fusion.py`
   also refuses when both files carry `window_ends` that differ. To settle with P2 once their
   `val_probs.npz` exists: same window, or per-instance fusion with different inputs (stated in the report).
 - **Golden overlap:** all 101 golden clips are in P2's test split (95 % of test rows). Mariam and

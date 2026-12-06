@@ -113,6 +113,9 @@ def evaluate(probs: np.ndarray, ds: PoseClips, classes: list[str]) -> dict:
         "per_class_accuracy": per_class_accuracy(y, pred, classes),
         "support": support(y, classes),
         "confusion_matrix": confusion(y, pred, len(classes)).tolist(),  # rows true, cols predicted
+        "abstained_per_class": {
+            c: int(((y == i) & (pred < 0)).sum()) for i, c in enumerate(classes)
+        },
         "by_person_height": by_group(y, pred, ds.height_bins, classes),
     }
 

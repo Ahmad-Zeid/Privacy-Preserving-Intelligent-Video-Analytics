@@ -642,3 +642,54 @@ def test_count_only_baseline_detects_a_duration_shortcut():
     assert count_only_baseline(tr_n, tr_y, [7, 32], ["pick_up", "carry"]) == 1.0  # count = label
     same = count_only_baseline([8] * 6, tr_y, [8, 8], ["pick_up", "carry"])
     assert same == pytest.approx(1 / 3)  # no signal: one class always predicted (F1 2/3 and 0)
+
+
+def test_probe_conditions_equalise_count_or_remove_motion():
+    from behavior.actions.windows import PoseWindow
+
+    pytest.importorskip("torch")
+    from behavior.actions.window_study import intervene
+
+    t = 10
+    k = np.full((t, 17, 3), np.nan, np.float32)
+    b = np.full((t, 4), np.nan, np.float32)
+    for i in range(2, 9):  # 7 posed points, each with its own pose
+        k[i], b[i] = i, (0, 0, 10, 100 + i)
+    w = PoseWindow(k, b, np.full((t, 4), np.nan, np.float32))
+    c = intervene(w, "central_k", 3)
+    assert c.pose_frames() == 3 and np.flatnonzero(np.isfinite(c.kpts[:, 0, 0])).tolist() == [
+        3,
+        4,
+        5,
+    ]
+    assert np.isnan(c.person_boxes[[2, 6, 7, 8]]).all()  # emptied like unboxed MEVA frames
+    f = intervene(w, "freeze", 3)
+    assert f.pose_frames() == 7  # count kept ...
+    assert np.all(f.kpts[2:9] == 4) and np.all(f.person_boxes[2:9] == b[4])  # ... motion removed
+    assert (
+        intervene(w, "central_k", 8).pose_frames() == 7 and w.pose_frames() == 7
+    )  # no-op, no mutation
+
+
+def test_window_study_reports_every_condition_on_val(tmp_path):
+    torch = pytest.importorskip("torch")
+    from behavior.actions.dataset import PoseClips
+    from behavior.actions.stgcn import build_model
+    from behavior.actions.window_study import CONDITIONS, study, summary_rows
+
+    write_synthetic_poses(tmp_path)
+    classes = ["pick_up", "put_down"]
+    dc = {**POSE["data"], "frames": 16}
+    tr = PoseClips(tmp_path, "train", classes, dc, train=True)
+    va = PoseClips(tmp_path, "val", classes, dc)
+    torch.manual_seed(0)
+    model = build_model({**POSE, "data": dc}, 2)
+    r = study(model, tr, va, classes, "cpu", 8, k=8)
+    assert set(r["conditions"]) == set(CONDITIONS) and r["n_val"] == len(va)
+    for c in r["conditions"].values():
+        cm = np.array(c["confusion_matrix"])
+        assert cm.sum() + sum(c["abstained_per_class"].values()) == len(va)
+        assert 0 <= c["count_rule_agreement"] <= 1
+    assert set(r["coverage"]) == set(classes)
+    rows = summary_rows({16: {0: r}})
+    assert [x["condition"] for x in rows] == list(CONDITIONS)
