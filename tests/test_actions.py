@@ -227,8 +227,8 @@ def test_fusion_weight_and_guards(tmp_path):
     ids = [f"s{i}" for i in range(200)]
     write_probs(tmp_path / "a", "val", ids, np.zeros(200), good, y)
     write_probs(tmp_path / "b", "val", ids[:150], np.zeros(150), noise[:150], y[:150])
-    *_, dropped = load_aligned(tmp_path / "a", tmp_path / "b", "val")
-    assert dropped == {"only_a": 50, "only_b": 0}
+    *_, (empty_a, empty_b), dropped = load_aligned(tmp_path / "a", tmp_path / "b", "val")
+    assert dropped == {"only_a": 50, "only_b": 0} and not empty_a.any() and len(empty_b) == 150
     write_probs(tmp_path / "c", "val", ids, np.ones(200), noise, y)  # different windows
     with pytest.raises(ValueError, match="different windows"):
         load_aligned(tmp_path / "a", tmp_path / "c", "val")
@@ -566,7 +566,37 @@ def test_min_pose_points_drops_unposed_windows_in_every_split(tmp_path):
     keep_all = PoseClips(tmp_path, "val", ["pick_up"], POSE["data"])
     filt = PoseClips(tmp_path, "val", ["pick_up"], {**POSE["data"], "min_pose_points": 8})
     assert len(keep_all) == 2 and keep_all.dropped["n"] == 0
-    assert filt.sample_ids == ["posed"] and filt.dropped == {"min_pose_points": 8, "n": 1}
+    assert filt.sample_ids == ["posed"] and filt.dropped["n"] == 1
+
+
+def test_empty_skeletons_never_train_and_abstain_in_evaluation(tmp_path):
+    torch = pytest.importorskip("torch")
+    from behavior.actions.dataset import PoseClips
+    from behavior.actions.train import evaluate, predictions
+
+    times, k, b = person_seq(40, hands_up=True)
+    for split in ("train", "val"):
+        write_pose_npz(tmp_path, f"posed_{split}", split, "pick_up", times, k, b, bag_near(b))
+        nan = np.full_like(k, np.nan)
+        write_pose_npz(tmp_path, f"empty_{split}", split, "pick_up", times, nan, b, bag_near(b))
+    tr = PoseClips(tmp_path, "train", ["pick_up", "put_down"], POSE["data"], train=True)
+    assert tr.sample_ids == ["posed_train"] and tr.dropped["empty"] == 1
+    torch.manual_seed(0)
+    x, _ = tr[0]
+    assert x.abs().sum() > 0  # the random training window is never all-empty
+    va = PoseClips(tmp_path, "val", ["pick_up", "put_down"], POSE["data"])
+    assert va.sample_ids == ["empty_val", "posed_val"] and va.empty.tolist() == [True, False]
+    probs = np.array([[0.5, 0.5], [0.9, 0.1]], np.float32)
+    assert predictions(probs, va).tolist() == [-1, 0]
+    r = evaluate(probs, va, ["pick_up", "put_down"])
+    assert r["n"] == 2 and r["n_empty_abstained"] == 1 and r["accuracy"] == 0.5
+
+
+def test_abstentions_lower_recall_without_a_false_positive():
+    y, pred = np.array([0, 0, 1]), np.array([-1, 0, 1])
+    assert per_class_accuracy(y, pred, ["a", "b"]) == {"a": 0.5, "b": 1.0}
+    # a: precision 1, recall 0.5 -> F1 2/3; b: F1 1
+    assert abs(macro_f1(y, pred, 2) - (2 / 3 + 1) / 2) < 1e-9
 
 
 def test_interrupted_training_resumes_to_the_same_result(tmp_path, monkeypatch):

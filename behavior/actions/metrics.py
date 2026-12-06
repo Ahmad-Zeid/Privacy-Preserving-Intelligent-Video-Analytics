@@ -7,21 +7,26 @@ import numpy as np
 
 
 def confusion(y_true: np.ndarray, y_pred: np.ndarray, num_classes: int) -> np.ndarray:
+    """Rows = true, cols = predicted. A prediction of -1 (abstain) has no column: it still counts
+    in its true class's support (`support`), so it lowers recall without adding a false positive."""
+    y_true, y_pred = np.asarray(y_true, dtype=int), np.asarray(y_pred, dtype=int)
     cm = np.zeros((num_classes, num_classes), dtype=np.int64)
-    np.add.at(cm, (np.asarray(y_true, dtype=int), np.asarray(y_pred, dtype=int)), 1)
-    return cm  # rows = true, cols = predicted
+    m = y_pred >= 0
+    np.add.at(cm, (y_true[m], y_pred[m]), 1)
+    return cm
 
 
 def macro_f1(y_true: np.ndarray, y_pred: np.ndarray, num_classes: int) -> float:
     """Unweighted mean F1 over every class that occurs in y_true OR y_pred (scikit-learn's default
     label set), so predictions into a class absent from y_true still cost F1."""
     cm = confusion(y_true, y_pred, num_classes)
+    n = np.bincount(np.asarray(y_true, dtype=int), minlength=num_classes)
     tp = np.diag(cm).astype(float)
     precision = np.divide(tp, cm.sum(0), out=np.zeros_like(tp), where=cm.sum(0) > 0)
-    recall = np.divide(tp, cm.sum(1), out=np.zeros_like(tp), where=cm.sum(1) > 0)
+    recall = np.divide(tp, n, out=np.zeros_like(tp), where=n > 0)
     denom = precision + recall
     f1 = np.divide(2 * precision * recall, denom, out=np.zeros_like(tp), where=denom > 0)
-    used = (cm.sum(1) > 0) | (cm.sum(0) > 0)
+    used = (n > 0) | (cm.sum(0) > 0)
     return float(f1[used].mean()) if used.any() else 0.0
 
 
@@ -30,7 +35,7 @@ def per_class_accuracy(
 ) -> dict[str, float | None]:
     """Recall per class (fraction of that class's samples predicted right); None if no support."""
     cm = confusion(y_true, y_pred, len(classes))
-    n = cm.sum(1)
+    n = np.bincount(np.asarray(y_true, dtype=int), minlength=len(classes))
     return {c: (float(cm[i, i] / n[i]) if n[i] else None) for i, c in enumerate(classes)}
 
 

@@ -20,10 +20,10 @@ classes:
 
 data:
   fps: 10 # must equal Team 1's perception.yaml sample_fps: the model sees one time scale
-  frames: 32 # window = 32 grid points at 10 fps = 3.1 s; same in training and deployment
+  frames: 32 # window = 32 grid points at 10 fps = 3.1 s; same in training and deployment. PENDING (2026-12-06): the posed-point count predicts the class at 32 (docs/results/p1.0-meva-action-data.md §5); alternatives under study, not changed yet
   min_keypoint_conf: 0.3 # joints below this RTMPose score are zeroed (Team 1's keypoint_threshold)
-  min_pose_points: 0 # windows with fewer posed grid points are dropped in ALL splits; 0 = keep all (set from pilot coverage)
-  height_bins_px: [100, 200] # person-size ablation bins, fixed before seeing results
+  min_pose_points: 0 # windows with fewer posed grid points are dropped in ALL splits; 0 = keep all (approved 2026-12-06: < 0.1 % of windows have < 4 posed points)
+  height_bins_px: [50, 100, 200] # person-size ablation bins, fixed from the train height distribution before any model result (approved 2026-12-06: p5 28, p25 75, median 103 px)
   object_nodes: true # 19-node graph
   object_max_distance_m: 1.5 # object selection (label-free): nearest candidate within this
   person_height_m: 1.7 # metres per person box height, for the distance above
@@ -48,4 +48,4 @@ train:
 # behavior.actions.predict on tracks.jsonl (window length comes from data.frames / data.fps).
 inference:
   stride_s: 1.0 # score each person once per this many seconds
-  min_pose_frames: 8 # skip windows with fewer grid points that have keypoints
+  min_pose_frames: 8 # skip windows with fewer grid points that have keypoints (must be <= data.frames)

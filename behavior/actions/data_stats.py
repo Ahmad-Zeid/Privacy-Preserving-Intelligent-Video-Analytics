@@ -262,6 +262,80 @@ def window_coverage(rec: dict[str, Any], source_fps: float, points: int, fps: fl
     }
 
 
+def window_options(
+    train_rows: list[dict[str, Any]],
+    val_rows: list[dict[str, Any]],
+    source_fps: float,
+    fps: float,
+    sizes=(8, 16, 32),
+) -> dict[str, dict]:
+    """Compare ways of turning an annotated activity into a fixed-size model input, from the split
+    spans alone (train and val rows only; MEVA boxes, hence poses, exist only inside the activity).
+
+    n = grid points (at `fps`) inside the activity. Per scheme:
+      centred-W     window of W points at native tempo, centred; min(n, W) points posed, rest empty
+      resample-T    the n activity points resampled to T: always full, tempo scaled by n / T
+      crop-W        native tempo, W points inside the activity; activities with n < W are dropped
+    `length_cue_val_f1`: val macro-F1 of a classifier fit on train that sees only the length
+    information the scheme leaves in the input (posed count; for resample-T the tempo factor, an
+    upper bound since tempo is seen only through motion speed). Chance with 8 classes is 0.125.
+    `full_share`: share of inputs with every point posed at native tempo, as continuous Team 1
+    tracks give at deployment. `kept_share`, `coverage` (share of the activity seen) and, for
+    resample-T, `tempo_factor` (n / T) are per class over train (shares: mean, the rest: median)."""
+    from behavior.actions.metrics import count_only_baseline
+
+    step = source_fps / fps
+
+    def n_points(r):
+        return int((r["end_frame"] - r["start_frame"]) // step) + 1
+
+    tr = [(n_points(r), r["label"]) for r in train_rows]
+    va = [(n_points(r), r["label"]) for r in val_rows]
+    classes = sorted({c for _, c in tr})
+
+    def per_class(vals, agg=np.median):
+        return {
+            c: float(agg([v for v, (_, y) in zip(vals, tr, strict=True) if y == c]))
+            for c in classes
+        }
+
+    out: dict[str, dict] = {}
+    for w in sizes:
+        out[f"centred-{w}"] = {
+            "length_cue_val_f1": count_only_baseline(
+                [min(n, w) for n, _ in tr],
+                [y for _, y in tr],
+                [min(n, w) for n, _ in va],
+                [y for _, y in va],
+            ),
+            "full_share": per_class([float(n >= w) for n, _ in tr], np.mean),
+            "kept_share": {c: 1.0 for c in classes},
+            "coverage": per_class([min(n, w) / n for n, _ in tr]),
+        }
+        out[f"resample-{w}"] = {
+            "length_cue_val_f1": count_only_baseline(
+                [n for n, _ in tr], [y for _, y in tr], [n for n, _ in va], [y for _, y in va]
+            ),
+            "full_share": {c: 0.0 for c in classes},  # tempo differs from deployment's 1.0
+            "kept_share": {c: 1.0 for c in classes},
+            "coverage": {c: 1.0 for c in classes},
+            "tempo_factor": per_class([n / w for n, _ in tr]),
+        }
+        kt = [(n, y) for n, y in tr if n >= w]
+        kv = [(n, y) for n, y in va if n >= w]
+        out[f"crop-{w}"] = {
+            "length_cue_val_f1": count_only_baseline(
+                [w] * len(kt), [y for _, y in kt], [w] * len(kv), [y for _, y in kv]
+            )
+            if kt and kv
+            else None,
+            "full_share": {c: 1.0 for c in classes},
+            "kept_share": per_class([float(n >= w) for n, _ in tr], np.mean),
+            "coverage": per_class([min(w / n, 1.0) for n, _ in tr]),
+        }
+    return out
+
+
 def overlapping_pairs(
     spans: list[tuple[str, Any, int, int, str]],
 ) -> list[tuple[str, str, int]]:

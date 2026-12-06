@@ -47,7 +47,14 @@ class PoseClips(Dataset):
     """Samples of one split. Labels outside `classes` are dropped (classes too rare to keep).
 
     `data.min_pose_points` (default 0 = keep all): samples whose centred window has fewer grid
-    points with a full pose are dropped, in every split alike; how many is kept in `dropped`."""
+    points with a full pose are dropped, in every split alike; how many is kept in `dropped`.
+
+    Empty skeleton sequences (no posed grid point in the centred window) never reach the model:
+    in training they are dropped (`dropped["empty"]`), and a random training window that comes out
+    empty is replaced by the sample's centred one. In evaluation they stay, so metrics keep their
+    denominators and rows stay aligned for fusion, and are flagged in `empty`: train.py gives them
+    uniform probabilities and scores them as abstentions (wrong), as deployment skips windows with
+    fewer than `inference.min_pose_frames` posed points."""
 
     def __init__(
         self,
@@ -70,6 +77,13 @@ class PoseClips(Dataset):
         self.dropped = {"min_pose_points": k, "n": int(len(keep) - sum(keep))}
         self.samples = [s for s, ok in zip(self.samples, keep, strict=True) if ok]
         self.eval_windows = [w for w, ok in zip(self.eval_windows, keep, strict=True) if ok]
+        empty = [w.pose_frames() == 0 for _, w in self.eval_windows]
+        self.dropped["empty"] = int(sum(empty)) if train else 0
+        if train:
+            self.samples = [s for s, e in zip(self.samples, empty, strict=True) if not e]
+            self.eval_windows = [w for w, e in zip(self.eval_windows, empty, strict=True) if not e]
+            empty = [False] * len(self.samples)
+        self.empty = np.array(empty, dtype=bool)
 
     def __len__(self) -> int:
         return len(self.samples)
@@ -81,6 +95,8 @@ class PoseClips(Dataset):
             # so augmentation is reproducible for a fixed seed and never repeats across workers.
             rng = np.random.default_rng(int(torch.randint(0, 2**31 - 1, ()).item()))
             _, w = s.window(dc, rng)
+            if w.pose_frames() == 0:  # never train on an all-empty input
+                w = self.eval_windows[i][1]
             aug = dc["augment"]
             x = encode(
                 w,

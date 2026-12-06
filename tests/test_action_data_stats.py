@@ -229,3 +229,18 @@ def test_annotation_match_and_copy(tmp_path):
     bad = ds.annotation_match([row("w1", "train", "pick_up", e=30)], kpf, ms.read_activities)
     assert bad["rows_missing_from_annotations"] == 1
     assert bad["annotation_rows_missing_from_split"] == 1
+
+
+def test_window_options_expose_the_length_cue_of_each_scheme():
+    def rows(n_short, n_long):  # short class: 3 grid points (0.2 s), long class: 40 (3.9 s)
+        return [{"label": "short", "start_frame": 0, "end_frame": 6}] * n_short + [
+            {"label": "long", "start_frame": 0, "end_frame": 117}
+        ] * n_long
+
+    o = ds.window_options(rows(10, 10), rows(5, 5), source_fps=30, fps=10, sizes=(2, 32))
+    assert o["centred-32"]["length_cue_val_f1"] == 1.0  # posed count 3 vs 32 gives the class away
+    assert o["centred-2"]["length_cue_val_f1"] < 0.5  # both full: no cue
+    assert o["resample-2"]["length_cue_val_f1"] == 1.0  # resampling keeps it, as tempo
+    assert o["resample-2"]["tempo_factor"] == {"long": 20.0, "short": 1.5}
+    assert o["crop-32"]["kept_share"] == {"long": 1.0, "short": 0.0}
+    assert o["centred-32"]["full_share"] == {"long": 1.0, "short": 0.0}

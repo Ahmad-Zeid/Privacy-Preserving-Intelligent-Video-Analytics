@@ -9,6 +9,8 @@ class list and order; samples matched by id; when both files carry window_ends, 
 have scored the same window (within half a frame); rows must be probabilities; labels must agree.
 Samples only one model scored are dropped and counted, and both single models are reported on the
 same matched samples as the fusion, so the comparison is fair. The weight is chosen on val only.
+Rows a model flags `empty` (no skeleton; uniform probabilities) count as that model abstaining
+(wrong) in its single-model score; in the fusion they add nothing, so the other model decides.
 """
 
 from __future__ import annotations
@@ -61,13 +63,17 @@ def load_aligned(dir_a: Path, dir_b: Path, split: str, window_tol_s: float = 0.0
         "only_b": len(b["sample_ids"]) - len(keep),
     }
     classes = [str(c) for c in a["classes"]]
-    return a["probs"][keep], b["probs"][idx_b], a["labels"][keep], classes, dropped
+    empty = [
+        z["empty"][i] if "empty" in z.files else np.zeros(len(i), bool)
+        for z, i in ((a, keep), (b, idx_b))
+    ]
+    return a["probs"][keep], b["probs"][idx_b], a["labels"][keep], classes, empty, dropped
 
 
 def run(dir_a: Path, dir_b: Path, out: Path) -> dict:
-    pa, pb, y, classes, dropped_val = load_aligned(dir_a, dir_b, "val")
+    pa, pb, y, classes, _, dropped_val = load_aligned(dir_a, dir_b, "val")
     w = choose_weight(pa, pb, y)
-    pa, pb, y, _, dropped_test = load_aligned(dir_a, dir_b, "test")
+    pa, pb, y, _, (ea, eb), dropped_test = load_aligned(dir_a, dir_b, "test")
     k = len(classes)
     res = {
         "weight_a": w,
@@ -75,10 +81,12 @@ def run(dir_a: Path, dir_b: Path, out: Path) -> dict:
         "n_test_matched": int(len(y)),
         "dropped": {"val": dropped_val, "test": dropped_test},
     }
-    for name, p in (("a", pa), ("b", pb), ("fused", fuse(pa, pb, w))):
+    for name, p, e in (("a", pa, ea), ("b", pb, eb), ("fused", fuse(pa, pb, w), ea & eb)):
+        pred = np.where(e, -1, p.argmax(1))  # -1 = abstained (empty skeleton), always wrong
         res[name] = {
-            "macro_f1": macro_f1(y, p.argmax(1), k),
-            "per_class_accuracy": per_class_accuracy(y, p.argmax(1), classes),
+            "macro_f1": macro_f1(y, pred, k),
+            "per_class_accuracy": per_class_accuracy(y, pred, classes),
+            "n_abstained": int(e.sum()),
         }
     out.mkdir(parents=True, exist_ok=True)
     (out / "fusion.json").write_text(json.dumps(res, indent=2))

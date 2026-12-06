@@ -91,13 +91,23 @@ def predict_probs(model: nn.Module, ds: PoseClips, device: str, batch_size: int)
         torch.softmax(model(x.to(device)), dim=1).cpu().numpy()
         for x, _ in DataLoader(ds, batch_size=batch_size, shuffle=False)
     ]
-    return np.concatenate(out) if out else np.zeros((0, len(ds.class_index)), np.float32)
+    probs = np.concatenate(out) if out else np.zeros((0, len(ds.class_index)), np.float32)
+    probs[ds.empty] = 1.0 / probs.shape[1]  # empty skeleton: no information (see PoseClips)
+    return probs
+
+
+def predictions(probs: np.ndarray, ds: PoseClips) -> np.ndarray:
+    """Argmax, with -1 (abstain, always wrong) for empty skeleton sequences."""
+    pred = probs.argmax(1)
+    pred[ds.empty] = -1
+    return pred
 
 
 def evaluate(probs: np.ndarray, ds: PoseClips, classes: list[str]) -> dict:
-    y, pred = ds.labels, probs.argmax(1)
+    y, pred = ds.labels, predictions(probs, ds)
     return {
         "n": int(len(y)),
+        "n_empty_abstained": int(ds.empty.sum()),
         "macro_f1": macro_f1(y, pred, len(classes)),
         "accuracy": float((y == pred).mean()) if len(y) else None,
         "per_class_accuracy": per_class_accuracy(y, pred, classes),
@@ -114,6 +124,7 @@ def save_probs(path: Path, ds: PoseClips, probs: np.ndarray, classes: list[str])
         window_ends=ds.window_ends,
         probs=probs,
         labels=ds.labels,
+        empty=ds.empty,
         classes=np.array(classes),
         height_bins=np.array(ds.height_bins),
     )
@@ -268,7 +279,7 @@ def train(
         sched.step()
         val_f1 = macro_f1(
             ds["val"].labels,
-            predict_probs(model, ds["val"], device, tc["batch_size"]).argmax(1),
+            predictions(predict_probs(model, ds["val"], device, tc["batch_size"]), ds["val"]),
             len(classes),
         )
         log = {"epoch": epoch, "train_loss": total / len(ds["train"]), "val_macro_f1": val_f1}
