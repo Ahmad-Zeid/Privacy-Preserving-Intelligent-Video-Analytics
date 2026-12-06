@@ -14,6 +14,10 @@ If blurring barely lowers re-ID accuracy, the tracker does not need faces (the p
 | `../../evaluation/team1/reid_metrics.py` | mAP and rank-k, standard / same-outfit / changed-outfit (MEVID protocol: same-camera matches ignored) |
 | `../../configs/reid/` | `osnet_imagenet_frozen.yaml` (no training), `osnet_mevid.yaml` (heads visible), `osnet_mevid_blur.yaml` (heads blurred) |
 | `../../notebooks/team1/rw-reid-osnet.ipynb` | Colab driver: download MEVID, run the three configs, print the table |
+| `dinov2.py` | P4: DINOv2 embedder (same interface as `OSNetEmbedder`): the CLS token of Meta's pretrained ViT, loaded with torch.hub (Apache 2.0) |
+| `eval_dinov2.py` | P4: score a frozen DINOv2 on the MEVID test set with P3's loader, head blur and scoring; writes the same `metrics.json` |
+| `../../configs/reid/dinov2_*.yaml` | P4: frozen ViT-S/14, heads visible and heads blurred |
+| `../../notebooks/team1/az-reid-dinov2.ipynb` | P4 Colab driver: test images only, the two frozen runs, one table with the OSNet runs |
 
 ## Experiments (one seed first)
 

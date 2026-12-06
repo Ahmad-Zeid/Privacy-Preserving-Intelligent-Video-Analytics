@@ -19,6 +19,7 @@ from contracts.schemas import TracksFrame
 from perception.detector.rfdetr_detector import Detector
 from perception.privacy.head_blur import HeadBlurrer
 from perception.tracking.grouped_bytetrack import GroupedTracker
+from perception.tracking.reid_relink import ReidRelinker
 from perception.tracks_writer import frame_record
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "configs" / "perception.yaml"
@@ -44,6 +45,11 @@ def run(
     detector = Detector(cfg["detector"])
     blurrer = HeadBlurrer(cfg["privacy"])
     tracker = GroupedTracker(cfg["tracking"], fps=src_fps / step)
+    reid_cfg = cfg["tracking"].get("reid", {})
+    relinker = None
+    if reid_cfg.get("enabled"):
+        lost_s = cfg["tracking"]["lost_track_seconds"]  # re-link only after ByteTrack gives up
+        relinker = ReidRelinker(reid_cfg, fps=src_fps / step, min_lost_seconds=lost_s)
     writer = None
     out.parent.mkdir(parents=True, exist_ok=True)
     if blurred_video:
@@ -74,6 +80,8 @@ def run(
             det.data["kpts"], det.data["head"] = kpts, heads
 
             tracked = tracker(det)
+            if relinker is not None:
+                tracked = relinker(tracked, frame)  # frame is already head-blurred
             t = frame_idx / src_fps
             if tracked is None:
                 rec = TracksFrame(video_id=video_id, frame=frame_idx, t=round(t, 3), tracks=[])
@@ -90,6 +98,8 @@ def run(
         writer.release()
     dt = time.perf_counter() - t0
     print(f"{n} frames in {dt:.1f}s ({n / dt:.1f} fps) -> {out}")
+    if relinker is not None:
+        print(f"re-ID gave {len(relinker.links)} lost people their old id back")
     return n
 
 
