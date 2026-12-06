@@ -55,3 +55,52 @@ class DINOv2Embedder:
         return torch.nn.functional.normalize(f, dim=1).numpy()
 
     __call__ = embed
+
+
+class DINOv2ReID(torch.nn.Module):
+    """DINOv2 set up for fine-tuning on MEVID, shaped like `OSNet` so P3's training loop can run it.
+
+    Train mode: returns (logits, features); the training loop adds `classifier` (one output per
+    training person). Eval mode: returns features only, so `OSNetEmbedder` / `DINOv2Embedder` and
+    the scoring code use it unchanged.
+
+    Only the last `train_last_blocks` of the ViT's blocks (12 for ViT-S) and the final norm are
+    trained; the rest keeps Meta's weights. `param_groups` gives the new classifier a higher
+    learning rate than the pretrained part.
+    """
+
+    def __init__(self, backbone: torch.nn.Module, train_last_blocks: int):
+        super().__init__()
+        if getattr(backbone, "chunked_blocks", False):
+            raise ValueError("chunked DINOv2 blocks are not supported (torch.hub models are flat)")
+        n = len(backbone.blocks)
+        if not 0 <= train_last_blocks <= n:
+            raise ValueError(f"train_last_blocks must be between 0 and {n}: {train_last_blocks}")
+        self.backbone = backbone
+        # both names: OSNetEmbedder reads feature_dim, DINOv2Embedder reads embed_dim
+        self.feature_dim = self.embed_dim = backbone.embed_dim
+        self.classifier = torch.nn.Identity()  # replaced by the training loop
+        for p in backbone.parameters():
+            p.requires_grad = False
+        trained = list(backbone.blocks[n - train_last_blocks :]) if train_last_blocks else []
+        if trained:
+            trained.append(backbone.norm)  # the final norm sits after the last block
+        for module in trained:
+            for p in module.parameters():
+                p.requires_grad = True
+
+    def forward(self, x):
+        v = self.backbone(x)  # CLS token after the final norm, (B, feature_dim)
+        if not self.training:
+            return v
+        return self.classifier(v), v
+
+    def param_groups(self, train_cfg: dict) -> list[dict]:
+        """Pretrained blocks at `lr`, the new classifier at `lr x classifier_lr_mult`."""
+        lr = train_cfg["lr"]
+        backbone = [p for p in self.backbone.parameters() if p.requires_grad]
+        head = list(self.classifier.parameters())
+        groups = [{"params": head, "lr": lr * train_cfg["classifier_lr_mult"]}]
+        if backbone:
+            groups.append({"params": backbone, "lr": lr})
+        return groups

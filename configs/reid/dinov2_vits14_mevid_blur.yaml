@@ -1,0 +1,40 @@
+# P4: DINOv2 ViT-S/14 fine-tuned on MEVID, heads BLURRED (train and test): the transformer side of the
+# CNN vs. transformer table, next to osnet_mevid_blur.yaml.
+# python -m perception.reid.train_dinov2 --config configs/reid/dinov2_vits14_mevid_blur.yaml --data-root ... --out-dir ...
+# Everything except `model` and the two DINOv2-only keys below matches osnet_mevid_blur.yaml, so the
+# two runs differ by model, not by recipe.
+
+model:
+  name: dinov2_vits14 # torch.hub, Meta's pretrained weights (Apache 2.0); same model as the frozen runs
+
+blur_heads:
+  enabled: true
+  top_fraction: 0.25 # same as the OSNet configs (blur strength from configs/perception.yaml)
+
+data:
+  image_size: [252, 126] # height, width: closest to OSNet's 256x128 that DINOv2's 14-pixel patches allow
+  train_frames_per_tracklet: 8
+  eval_frames_per_tracklet: 8
+  batch_size: 64 # for scoring
+  num_workers: 2
+
+train:
+  epochs: 12
+  ids_per_batch: 16 # P
+  imgs_per_id: 4 # K -> batch of 64
+  # DINOv2-only: train the last 4 of the 12 ViT blocks (+ final norm), keep the first 8 as Meta trained
+  # them. With only 104 training people, retraining everything risks forgetting general features.
+  train_last_blocks: 4
+  # Pretrained blocks learn 10x slower than OSNet's lr, so they are only nudged; the new classifier
+  # learns at OSNet's lr (0.00035 = lr x classifier_lr_mult).
+  lr: 0.000035
+  classifier_lr_mult: 10
+  warmup_epochs: 2
+  weight_decay: 0.0005
+  label_smoothing: 0.1
+  triplet_weight: 0.0 # softmax only, as the OSNet runs (triplet collapsed OSNet on MEVID, Dec 3)
+  triplet_margin: 0.3
+  log_every: 100
+  eval_every: 3
+  collapse_feat_std: 0.01
+  collapse_patience: 3
