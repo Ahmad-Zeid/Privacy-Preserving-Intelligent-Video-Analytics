@@ -15,7 +15,7 @@ job: # what is left to do (estimates from 62 training / 15 valid frames per vide
   rounds: 12 # last run stopped by itself after 8 of 20; 12 leaves room
 
 sam3_frames: 25 # frames timed (after 3 to warm up)
-train_pictures: [160, 480] # two short trainings: the difference is the time per picture
+train_pictures: [320, 960] # two short trainings (after a warm-up): the difference is the time per picture
 scoring_vs_training: 0.35 # scoring a picture runs the model forward only: about 1/3 of training it
 price_per_hour: # USD, on demand, Frankfurt (AWS price list, 2026-12-06)
   NVIDIA L40S: 2.327 # g6e.xlarge

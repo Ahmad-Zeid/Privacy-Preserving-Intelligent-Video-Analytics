@@ -54,7 +54,9 @@ class GpuBusy:
 
     @property
     def busy(self) -> float | None:
-        return statistics.median(self.samples) / 100 if self.samples else None
+        """While it works: seconds with 0% (loading the model, between runs) are left out."""
+        working = [x for x in self.samples if x > 0]
+        return statistics.mean(working) / 100 if working else None
 
 
 def sam3_seconds_per_frame(label_config: Path, data_root: Path, frames: int) -> float:
@@ -106,7 +108,7 @@ def train_seconds_per_picture(
     base = yaml.safe_load(detector_config.read_text())
     took = []
     with tempfile.TemporaryDirectory() as tmp, GpuBusy() as gpu:
-        for n in sizes:
+        for n in [sizes[0] // 4, *sizes]:  # the first only warms up (downloads, GPU kernels)
             name = f"speed-{n}"
             speed_dataset(data_root / base["dataset"], Path(tmp) / name, n)
             cfg = copy.deepcopy(base) | {"name": name, "dataset": name, "labels": {}}
@@ -116,7 +118,8 @@ def train_seconds_per_picture(
             start = time.perf_counter()
             train(config, tmp, out_dir=Path(tmp) / f"run-{n}")
             took.append(time.perf_counter() - start)
-    return (took[1] - took[0]) / (sizes[1] - sizes[0]), gpu.busy
+    print(f"short trainings of {sizes}: {took[1]:.0f} s and {took[2]:.0f} s")
+    return (took[2] - took[1]) / (sizes[1] - sizes[0]), gpu.busy
 
 
 def predict(measured: dict[str, Any], s: dict[str, Any]) -> dict[str, Any]:
