@@ -44,6 +44,9 @@ pipeline = video path + config → `tracks.jsonl`.
 - MEVA types many bags as `other`, not `bag`, and writes types in lowercase (`person`, `bag`, `other`).
 - No test clip has a MEVA abandon activity; the only `person_abandons_package` clip is in `detector_valid.txt`.
 - Golden set A lives on the shared Drive; see data/README.md → Shared Drive layout.
+- RF-DETR fine-tuned on fewer classes keeps COCO's *first* class rows (our backpack started as bicycle).
+  Set `coco_start` in the detector config so each class starts from its own COCO row.
+- onnxruntime-gpu 1.32 needs CUDA 13 and silently runs on the CPU next to PyTorch cu126: the server pins 1.22.
 - Re-ID across outfit changes is effectively unsolved (MEVID best ≈ 4% mAP changed-clothes). Scope:
   reconnect a person within one video, same outfit.
 - RF-DETR: only N–L are Apache 2.0. Never XL/2XL. Never Ultralytics.

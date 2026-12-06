@@ -1,8 +1,14 @@
 """Detection scoring helpers (no torch, no pycocotools)."""
 
 import numpy as np
+import yaml
 
 from evaluation.team1.detection_map import ClassMatches, gain_range, summarize, to_results
+from perception.labeling.sam3_labels import REPO
+
+GOLDEN_RENAME = yaml.safe_load((REPO / "configs/detector/golden_A_scoring.yaml").read_text())[
+    "rename"
+]
 
 
 def test_to_results_uses_dataset_ids_and_drops_other_classes():
@@ -10,6 +16,12 @@ def test_to_results_uses_dataset_ids_and_drops_other_classes():
     res = to_results(7, boxes, [0.9, 0.8], ["backpack", "bus"], {"person": 1, "backpack": 2})
     want = {"image_id": 7, "category_id": 2, "bbox": [10.0, 20.0, 20.0, 40.0], "score": 0.9}
     assert res == [want]
+
+
+def test_to_results_can_score_a_class_as_another():
+    names = ["briefcase", "shopping bag", "box"]
+    res = to_results(1, [[0, 0, 1, 1]] * 3, [0.9, 0.8, 0.7], names, {"handbag": 3}, GOLDEN_RENAME)
+    assert [r["category_id"] for r in res] == [3, 3]
 
 
 def test_summarize_ignores_classes_without_labels():

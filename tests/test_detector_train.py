@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import perception.detector.train as train_module
 from perception.detector.train import best_scores, leaderboard, train
 
 CONFIG = Path(__file__).resolve().parents[1] / "configs/detector/rfdetr_s_pseudolabel.yaml"
@@ -32,6 +33,10 @@ def calls(monkeypatch):
     seen = []
 
     class FakeModel:
+        def __init__(self, **options):
+            self.model_config = SimpleNamespace(pretrain_weights="coco.pth")
+            FakeModel.options = options
+
         def train(self, **kw):
             seen.append(kw)
             out = Path(kw["output_dir"])
@@ -39,12 +44,13 @@ def calls(monkeypatch):
             (out / "metrics.csv").write_text("epoch,val/mAP_50_95\n0,0.3\n1,0.5\n2,0.4\n")
 
     monkeypatch.setitem(sys.modules, "rfdetr", SimpleNamespace(RFDETRSmall=FakeModel))
+    monkeypatch.setattr(train_module, "coco_start_weights", lambda *a: a[-1])
     return seen
 
 
 def test_run_is_recorded_and_resumes(data_root, calls):
     run = train(CONFIG, data_root, seed=3)
-    out = data_root.parent / "runs/rfdetr-s-pseudolabel-s3"
+    out = data_root.parent / "runs/rfdetr-s-pseudolabel-v2-s3"
     assert json.loads((out / "run.json").read_text()) == run
     assert run["seed"] == 3 and run["git_commit"]
     assert run["dataset"]["train"]["classes"] == ["person"]
@@ -89,3 +95,26 @@ def test_best_scores_skips_empty_cells(tmp_path):
         "epoch,train/loss,val/mAP_50_95,val/ema_mAP_50_95\n0,9,,\n0,,0.2,0.1\n1,,0.1,0.3\n"
     )
     assert best_scores(f) == {"val/mAP_50_95": 0.2, "val/ema_mAP_50_95": 0.3}
+
+
+def test_classes_start_from_their_coco_rows(data_root, calls):
+    """The configs turn coco_start on; RF-DETR gets the rewritten weights as pretrain_weights."""
+    import yaml
+
+    from perception.detector.coco_start import coco_rows
+
+    assert yaml.safe_load(CONFIG.read_text())["coco_start"]["briefcase"] == "suitcase"
+    train(CONFIG, data_root)
+    out = data_root.parent / "runs/rfdetr-s-pseudolabel-v2-s0"
+    assert sys.modules["rfdetr"].RFDETRSmall.options["pretrain_weights"] == str(
+        out / "coco_start.pth"
+    )
+
+    coco = {1: "person", 2: "bicycle", 27: "backpack", 33: "suitcase"}
+    ours = [{"id": 1, "name": "person"}, {"id": 2, "name": "backpack"}]
+    ours.append({"id": 3, "name": "briefcase"})
+    assert coco_rows(ours, {"briefcase": "suitcase"}, coco) == [0, 1, 27, 33]
+    with pytest.raises(ValueError, match="not a COCO class"):
+        coco_rows(ours, {}, coco)
+    with pytest.raises(ValueError, match="ids must be"):
+        coco_rows([{"id": 2, "name": "person"}], {}, coco)

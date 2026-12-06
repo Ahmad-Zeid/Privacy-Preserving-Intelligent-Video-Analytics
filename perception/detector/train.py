@@ -31,6 +31,7 @@ from typing import Any
 
 import yaml
 
+from perception.detector.coco_start import coco_start_weights
 from perception.detector.damage import damage
 from perception.detector.rfdetr_detector import SIZES
 
@@ -151,7 +152,15 @@ def _train(cfg: dict[str, Any], dataset_dir: Path, seed: int, out: Path) -> dict
 
     import rfdetr
 
-    model = getattr(rfdetr, SIZES[cfg["model"]])(**cfg.get("model_options", {}))
+    size, options = getattr(rfdetr, SIZES[cfg["model"]]), dict(cfg.get("model_options", {}))
+    if cfg.get("coco_start") is not None:  # each class starts from its COCO row (coco_start.py)
+        coco = json.loads((dataset_dir / "train/_annotations.coco.json").read_text())
+        coco_weights = size(**options).model_config.pretrain_weights
+        start = out / "coco_start.pth"
+        options["pretrain_weights"] = str(
+            coco_start_weights(coco_weights, coco["categories"], cfg["coco_start"], start)
+        )
+    model = size(**options)
     model.train(
         dataset_dir=str(dataset_dir),
         output_dir=str(out),
