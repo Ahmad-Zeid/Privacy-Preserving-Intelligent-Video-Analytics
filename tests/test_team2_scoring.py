@@ -89,6 +89,16 @@ def test_missing_predicted_frames_count_as_wrong():
     assert m["state_accuracy"] == 0.5
 
 
+def test_a_missed_detection_does_not_restart_time_to_correct_owner():
+    true = frames([7] * 20)
+    pred = [f for i, f in enumerate(true) if i not in (5, 15)]  # object missed in 2 frames
+    m = owner_metrics(pred, true, OFFSET)
+    assert m["owner_accuracy"] == 0.9  # the missed frames still count as wrong here
+    assert m["time_to_correct_owner"]["mean_s"] == 0.0  # ...but don't restart the clock
+    m = owner_metrics(frames([9] * 5) + pred[5:], true, OFFSET)  # wrong at first
+    assert m["time_to_correct_owner"]["mean_s"] == pytest.approx(0.6)  # 0.5 s is missed
+
+
 def test_wrong_state_lowers_state_accuracy_only():
     m = owner_metrics(frames([7] * 10, state="carried"), frames([7] * 10), OFFSET)
     assert m["owner_accuracy"] == 1.0 and m["state_accuracy"] == 0.0
