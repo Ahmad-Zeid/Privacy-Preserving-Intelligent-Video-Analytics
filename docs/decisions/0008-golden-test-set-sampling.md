@@ -94,6 +94,16 @@ changing one part never changes another. Same seed + same clip list + same MEVA 
   **Decision:** keep the date + start-hour split for this proof of concept. The golden set config is
   frozen from now on.
 
+## Outcome
+- **A (detection):** 100 frames, labeled and frozen on 2026-12-05
+  ([golden detection guide](../labeling/golden_detection_guide.md)).
+- **B (tracking):** 6 windows (3 school, 2 bus, 1 hospital), 300 frames, labeled in 83 min. Window 3
+  (hospital) took 46 min, 55 % of the time. 1 ignore region (window 3: a distant pair that can't be
+  separated). Ground truth in MOTChallenge format for TrackEval, one set for people and one for bags
+  ([golden tracking guide](../labeling/golden_tracking_guide.md), [data/README.md](../../data/README.md)).
+- **Re-entry rule confirmed** by Ahmad (P4): an object that leaves and re-enters within a window
+  keeps its ID, a [Project] departure from MOT16 §2.3 so that re-identification isn't penalized.
+
 ## References
 - Corona, K., et al. (2021). MEVA: A Large-Scale Multiview, Multimodal Video Dataset for Activity
   Detection. *WACV*.
