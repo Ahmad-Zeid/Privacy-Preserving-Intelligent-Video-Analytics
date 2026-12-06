@@ -55,8 +55,38 @@ the visible run gained only 1 mAP point from epoch 9 to 12.
   not from the face. A 15% band or a pose-based head box would separate the two.
 - MEVID is the same facility as our test footage (in-domain); Airbus footage will differ.
 
+## Missed-head rate of the pipeline's blur (golden A)
+
+**Question:** on frames the system has never seen, how often is a real head left visible?
+
+- **Data:** golden A, 100 hand-labeled MEVA frames (decision 0008), 750 people; the 103 ignore regions
+  are skipped. No head boxes were labeled, so each head is approximated by the top 15% of its person box.
+  Heads are small: the median approximated head is about 10 px tall.
+- **What runs:** the pipeline's own steps (RF-DETR medium → RTMPose → blur, `configs/perception.yaml`),
+  on a laptop CPU. Code `perception/privacy/eval_missed_heads.py`, commit `6dfcd63`, PR #32.
+- **A head counts as hidden** when at least 50% (or 80%) of its area is blurred.
+
+| People (750) | Count | Missed, ≥ 50% rule | Missed, ≥ 80% rule |
+|---|---|---|---|
+| All | 750 | 28.9% (25.8–32.3) | 51.2% (47.6–54.8) |
+| Found by the detector (IoU ≥ 0.5) | 544 | **11.6%** (9.2–14.5) | 39.0% (35.0–43.1) |
+| Never found by the detector | 206 | **74.8%** (68.4–80.2) | 83.5% (77.8–87.9) |
+
+95% Wilson intervals in brackets. By head size (≥ 50% rule): under 10 px 38.6% missed, 10–20 px
+18.6%, 20 px and over 18.1%.
+
+**What it shows:** when the detector finds a person, the blur hides their head in 88% of cases. The
+privacy hole is detection: the detector misses 27% of people, mostly tiny far-away ones, and they get
+no blur at all. A 10 px head is hardly identifiable, so small objects could also be set aside as in
+common detection practice; the size split above allows both readings.
+
+**Limits:** the 15%-of-box head is an approximation, wrong for sitting or bending people; its shape
+differs from the blur box, which is why the strict 80% rule counts many found people as missed. One
+detector setting, one pass over 100 frames.
+
 ## Next
 
-- Ahmad (P4): DINOv2 on the same loader and scoring (`mevid.py`, `reid_metrics.py`) for the CNN vs
-  transformer table.
-- Missed-head rate of the pipeline's blur on the golden frames (PR #15).
+- Ahmad (P4): DINOv2 fine-tuned with heads blurred reaches 20.6% mAP vs OSNet's 15.8% (PR #29), on
+  the same loader and scoring.
+- Detection recall on small people is the main lever for privacy (P1/P2).
+- Optional: OSNet with a 15% blur band, to separate over-blurring from the face's own value.
