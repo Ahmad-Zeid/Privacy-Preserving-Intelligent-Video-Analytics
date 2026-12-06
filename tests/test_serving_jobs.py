@@ -61,3 +61,37 @@ def test_only_real_job_ids_are_read(tmp_path):
     assert jobs.get("../../etc") is None and jobs.file("../x", "events.jsonl") is None
     job = jobs.create("../../my video (1).mp4", upload(tmp_path))
     assert job["video"] == "my_video_1.mp4" and job["name"] == "my video (1).mp4"
+
+
+class FakeStore:
+    def __init__(self):
+        self.saved, self.deleted = {}, []
+
+    def save(self, job_id, folder, skip):
+        self.saved[job_id] = sorted(f.name for f in folder.iterdir() if f.name not in skip)
+
+    def delete(self, job_id):
+        self.deleted.append(job_id)
+
+    def restore(self, root):
+        return []
+
+
+def test_finished_jobs_are_copied_and_deleting_removes_both(tmp_path):
+    store = FakeStore()
+    jobs = Jobs(tmp_path / "jobs", fake_pipeline, web_video=False, store=store)
+    job = jobs.create("clip.mp4", upload(tmp_path))
+    wait(jobs, job["id"])
+    time.sleep(0.05)  # the copy is made right after the status turns done
+    assert "events.jsonl" in store.saved[job["id"]] and "clip.mp4" not in store.saved[job["id"]]
+    assert jobs.delete(job["id"]) and jobs.get(job["id"]) is None
+    assert store.deleted == [job["id"]] and not jobs.delete(job["id"])
+
+
+def test_a_running_job_cannot_be_deleted(tmp_path):
+    jobs = Jobs(tmp_path / "jobs", lambda *a: time.sleep(1), web_video=False)
+    job = jobs.create("clip.mp4", upload(tmp_path))
+    end = time.time() + 2
+    while jobs.get(job["id"])["status"] != "running" and time.time() < end:
+        time.sleep(0.01)
+    assert not jobs.delete(job["id"]) and jobs.get(job["id"])

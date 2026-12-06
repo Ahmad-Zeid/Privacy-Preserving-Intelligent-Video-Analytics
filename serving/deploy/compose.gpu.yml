@@ -1,0 +1,10 @@
+# On a GPU server only (update.sh adds it when nvidia-smi works): give the app the GPU.
+services:
+  app:
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

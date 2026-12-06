@@ -5,6 +5,7 @@ sample_fps: 10 # process this many frames per second of video
 
 detector:
   model: medium # RF-DETR size: nano | small | medium | base | large (never XL/2XL: license)
+  weights: null # a fine-tuned checkpoint (.pth); null: COCO-pretrained. On AWS: models/detector.pth in S3
   threshold: 0.2 # keep weak boxes: ByteTrack uses them to continue tracks, head blur uses them too
   classes: [person, backpack, handbag, suitcase] # COCO names kept in tracks.jsonl
 
@@ -17,10 +18,26 @@ tracking:
   track_activation_threshold: 0.5 # min confidence to START a track (default 0.7 missed bags)
   high_conf_det_threshold: 0.5 # boxes above this are matched first; weaker ones only extend tracks
   minimum_consecutive_frames: 2 # frames a new track must be seen before it gets an ID
+  # Appearance re-linking (perception/tracking/reid_relink.py): when ByteTrack starts a new person id,
+  # compare its head-blurred crop with people lost recently and give back the old id if it matches.
+  reid:
+    enabled: false # off until it is shown to help on test clips
+    model: dinov2_vits14 # frozen DINOv2 ViT-S/14 (torch.hub, Apache 2.0)
+    image_size: [252, 126] # height, width (multiples of 14)
+    classes: [person]
+    # Cosine similarity needed to re-link. Measured on MEVA G331 (Dec 4, 17 people): same person median
+    # 0.73, different people median 0.38; at 0.80 only 0.5% of different-people pairs pass. Strict on
+    # purpose: a wrong merge (bag given to the wrong owner) is worse than a missed re-link.
+    similarity_threshold: 0.80
+    max_lost_seconds: 30.0 # only people lost this recently can be re-linked
+    update_every_frames: 5 # refresh every person's appearance this often (sampled frames)
+    momentum: 0.9 # appearance = 0.9 x old + 0.1 x new crop
+    min_box_height_px: 40 # smaller crops are too blurry to compare
 
 privacy:
   pose_model: https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/rtmpose-m_simcc-body7_pt-body7_420e-256x192-e48f03d0_20230504.zip
   pose_input_size: [192, 256]
+  pose_device: auto # cuda when onnxruntime-gpu sees a GPU (the AWS server), else cpu
   keypoint_threshold: 0.3 # head/shoulder joints below this are ignored
   head_box:
     size_vs_shoulders: 1.3 # head box side >= this x shoulder width

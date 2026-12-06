@@ -37,6 +37,19 @@ def blur_crop_head(crop: np.ndarray, top_fraction: float, blur_cfg: dict[str, An
     return out
 
 
+def pose_device(wanted: str) -> str:
+    """With "auto": the GPU if onnxruntime can use one (onnxruntime-gpu with CUDA), else the CPU."""
+    if wanted != "auto":
+        return wanted
+    import onnxruntime
+
+    if "CUDAExecutionProvider" not in onnxruntime.get_available_providers():
+        return "cpu"
+    if hasattr(onnxruntime, "preload_dlls"):
+        onnxruntime.preload_dlls()  # CUDA and cuDNN from the PyTorch install
+    return "cuda"
+
+
 class HeadBlurrer:
     def __init__(self, cfg: dict[str, Any]):
         from rtmlib import RTMPose
@@ -46,7 +59,7 @@ class HeadBlurrer:
             cfg["pose_model"],
             model_input_size=tuple(cfg["pose_input_size"]),
             backend="onnxruntime",
-            device="cpu",
+            device=pose_device(cfg.get("pose_device", "auto")),
         )
 
     def __call__(self, frame: np.ndarray, persons: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
