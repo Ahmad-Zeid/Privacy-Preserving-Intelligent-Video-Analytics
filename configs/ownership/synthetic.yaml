@@ -40,6 +40,7 @@ scene:
   return_gap_s: [5.0, 15.0, 60.0] # one is drawn per drop_return story
   stranger_delay_s: [2.0, 20.0] # after the owner leaves
   touch_s: [0.5, 1.5] # hand on the bag while putting down, picking up or handing over
+  handoff_distance_m: 0.45 # receiver stands this far from the giver, the bag between them
 
 tracker: # imitates Team 1's tracks
   lost_track_s: 3.0 # as tracking.lost_track_seconds in configs/perception.yaml

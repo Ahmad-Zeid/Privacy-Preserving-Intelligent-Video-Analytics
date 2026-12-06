@@ -179,7 +179,7 @@ class Script:
         if kind == "handoff":
             self.walk(a, self.spot())
             c = self.new_person(t0 + self.u((0.0, 5.0)), self.edge())
-            self.walk(c, self.here(a) + [0.7, 0.0])
+            self.walk(c, self.here(a) + [sc["handoff_distance_m"], 0.0])
             info |= {"receiver": c, "t_transfer": round(self.hand_over(b, a, c), 2)}
             self.walk(a, self.edge())
             self.walk(c, self.edge())
