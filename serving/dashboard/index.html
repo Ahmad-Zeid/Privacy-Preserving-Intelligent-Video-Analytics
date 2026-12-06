@@ -24,6 +24,8 @@
   .row > div { flex: 1; }
   button { margin-top: 12px; width: 100%; padding: 10px; border: 0; border-radius: 6px; background: var(--blue); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
   button:disabled { opacity: .6; cursor: wait; }
+  button.danger { width: auto; padding: 8px 14px; background: #fff; color: #9b1c18; border: 1px solid #e3b4b2; }
+  button.danger:hover { background: #fbe0df; }
   ul { list-style: none; margin: 0; padding: 0; }
   .job { display: block; width: 100%; text-align: left; background: none; color: var(--ink); border: 1px solid transparent; border-radius: 8px; padding: 8px 10px; margin: 0 0 4px; font-weight: 400; }
   .job:hover, .job.on { border-color: var(--line); background: var(--bg); }
@@ -205,7 +207,8 @@ async function show(id) {
   if (job.status !== "done") {
     const msg = job.status === "failed" ? `It failed: ${job.error}` :
       "Working on it. This page updates by itself; a minute of video takes a few minutes.";
-    $("view").replaceChildren(el("div", { className: "card" }, el("h2", {}, job.name), el("p", {}, msg)));
+    $("view").replaceChildren(el("div", { className: "card" }, el("h2", {}, job.name), el("p", {}, msg),
+      ...(job.status === "running" ? [] : [deleteButton(job)])));
     refresh();
     return;
   }
@@ -220,10 +223,21 @@ async function show(id) {
         el("span", {}, el("b", {}, String(s.frames ?? "?")), " frames"),
         el("span", {}, el("b", {}, String(s.fps ?? "?")), " frames per second"),
         el("span", {}, el("b", {}, String(events.length)), " events"),
-        el("span", {}, "code ", el("b", {}, s.git_commit || "?")))),
+        el("span", {}, "code ", el("b", {}, s.git_commit || "?"))), deleteButton(job)),
     eventCard(events, seek),
     ownershipCard(ownership, tracks, seek, video));
   refresh();
+}
+
+function deleteButton(job) {
+  return el("button", { className: "danger", onclick: async () => {
+    if (!confirm(`Delete "${job.name}" and all its results? This can't be undone.`)) return;
+    const r = await fetch(`/jobs/${job.id}`, { method: "DELETE" });
+    if (!r.ok) return alert((await r.json()).detail);
+    current = null;
+    $("view").replaceChildren(el("div", { className: "card empty" }, "Deleted."));
+    refresh();
+  } }, "Delete this video");
 }
 
 function eventCard(events, seek) {

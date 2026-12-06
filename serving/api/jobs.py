@@ -28,12 +28,16 @@ class Jobs:
         run: Callable[..., dict],
         keep_upload: bool = False,
         web_video: bool = True,
+        store=None,
     ):
-        """`run(video, out_dir, start_s, end_s)` is the pipeline (serving.pipeline.run.run)."""
+        """`run(video, out_dir, start_s, end_s)` is the pipeline (serving.pipeline.run.run).
+        `store` (S3Store) keeps a copy of finished jobs, and brings them back on a new server."""
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.run, self.keep_upload, self.web_video = run, keep_upload, web_video
-        self.lock, self.todo = threading.Lock(), queue.Queue()
+        self.lock, self.todo, self.store = threading.Lock(), queue.Queue(), store
+        if store:
+            store.restore(self.root)
         for job in self.list():  # after a restart: requeue what never finished
             if job["status"] in ("queued", "running"):
                 self._update(job["id"], status="queued", started=None)
@@ -70,6 +74,17 @@ class Jobs:
         path = self.root / job_id / name if job else None
         return path if path and path.is_file() and job["status"] == "done" else None
 
+    def delete(self, job_id: str) -> bool:
+        """Remove a job and its results, here and in S3. A running job can't be deleted."""
+        job = self.get(job_id)
+        if not job or job["status"] == "running":
+            return False
+        with self.lock:
+            shutil.rmtree(self.root / job_id, ignore_errors=True)
+        if self.store:
+            self.store.delete(job_id)
+        return True
+
     def _work(self) -> None:
         while True:
             job_id = self.todo.get()
@@ -89,6 +104,11 @@ class Jobs:
                 if not self.keep_upload:
                     (folder / job["video"]).unlink(missing_ok=True)
                 self._update(job_id, finished=time.time())
+                if self.store:
+                    try:
+                        self.store.save(job_id, folder, skip={job["video"]})
+                    except Exception as e:  # results are still here; only the copy failed
+                        self._update(job_id, backup_error=f"{type(e).__name__}: {e}")
 
     def _update(self, job_id: str, **changes) -> None:
         with self.lock:
