@@ -32,3 +32,21 @@ variable "idle_stop_minutes" {
   type        = number
   default     = 60
 }
+
+variable "train_instance_type" {
+  description = "GPU computer for labeling and training (train.tf). \"\": none. g6e.xlarge: NVIDIA L40S 48 GB"
+  type        = string
+  default     = ""
+}
+
+variable "train_ssh_key" {
+  description = "Public SSH key VS Code logs in with: the contents of ~/.ssh/faceblind-train.pub"
+  type        = string
+  default     = ""
+}
+
+variable "train_disk_gb" {
+  description = "Training computer's disk. Kept while it is stopped (about $0.1 per GB a month)"
+  type        = number
+  default     = 150
+}

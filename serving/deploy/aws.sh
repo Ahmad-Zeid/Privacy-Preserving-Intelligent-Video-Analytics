@@ -7,12 +7,16 @@
 #   serving/deploy/aws.sh start | stop       the server stops itself after an idle hour
 #   serving/deploy/aws.sh status             state, address and the release that is live
 #   serving/deploy/aws.sh logs               the last log lines from CloudWatch
+#   serving/deploy/aws.sh train-ssh          once: VS Code's "faceblind-train" host (train.tf)
+#   serving/deploy/aws.sh train-start | train-stop   the GPU computer for labeling and training
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 tf() { tofu -chdir=serving/deploy/terraform output -raw "$1"; }
 BUCKET=$(tf bucket)
 ID=$(tf instance_id)
 export AWS_DEFAULT_REGION=$(tf region)
+
+TRAIN=$(tf train_instance_id 2>/dev/null || true)
 
 state() { aws ec2 describe-instances --instance-ids "$ID" --query 'Reservations[0].Instances[0].State.Name' --output text; }
 
@@ -63,5 +67,29 @@ case "${1:-}" in
     echo "release: $(aws s3 cp "s3://$BUCKET/code/current.txt" - 2>/dev/null || echo none)"
     echo "weights: $(aws s3 ls "s3://$BUCKET/models/detector.pth" >/dev/null 2>&1 && echo fine-tuned || echo COCO-pretrained)" ;;
   logs) aws logs tail /faceblind-va/server --since 1h ;;
+  train-ssh)
+    [ -n "$TRAIN" ] || { echo "no training computer: see serving/deploy/terraform/train.tf"; exit 1; }
+    if ! grep -q "Host faceblind-train" ~/.ssh/config 2>/dev/null; then
+      cat >> ~/.ssh/config <<EOF
+
+Host faceblind-train
+  HostName $TRAIN
+  User ubuntu
+  IdentityFile ~/.ssh/faceblind-train
+  ProxyCommand sh -c 'PATH=\$HOME/.local/sessionmanagerplugin/bin:/opt/homebrew/bin:/usr/local/bin:\$PATH; aws ssm start-session --region $AWS_DEFAULT_REGION --target %h --document-name AWS-StartSSHSession --parameters portNumber=%p'
+EOF
+    fi
+    echo "VS Code: Remote-SSH: Connect to Host... -> faceblind-train" ;;
+  train-start)
+    if [ "$(state)" = running ]; then
+      echo "the server is running and uses the GPU quota: serving/deploy/aws.sh stop, then try again"; exit 1
+    fi
+    aws ec2 start-instances --instance-ids "$TRAIN" >/dev/null
+    echo "starting the training computer (about a minute)..."
+    aws ec2 wait instance-running --instance-ids "$TRAIN"
+    until aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$TRAIN" \
+        --query 'InstanceInformationList[0].PingStatus' --output text | grep -q Online; do sleep 5; done
+    echo "ready: in VS Code, connect to faceblind-train" ;;
+  train-stop) aws ec2 stop-instances --instance-ids "$TRAIN" >/dev/null && echo "stopping (files are kept)" ;;
   *) sed -n '2,10p' "$0"; exit 1 ;;
 esac

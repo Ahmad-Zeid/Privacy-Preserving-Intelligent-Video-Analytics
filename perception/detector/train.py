@@ -102,6 +102,38 @@ def dataset_view(dataset_dir: Path, view: Path, options: dict[str, Any]) -> Path
     return view
 
 
+# GPU memory one training picture needs, relative to Medium at 576 px (measured: 4 fit a 16 GB T4)
+SIZE_MEMORY = {"nano": 0.5, "small": 0.75, "medium": 1.0, "base": 1.0, "large": 2.0}
+
+
+def gpu_memory_gb() -> float | None:
+    try:
+        import torch
+    except ImportError:
+        return None
+    if not torch.cuda.is_available():
+        return None
+    return torch.cuda.get_device_properties(0).total_memory / 2**30
+
+
+def fit_batch(cfg: dict[str, Any], gpu_gb: float | None) -> dict[str, Any]:
+    """`batch_size: auto`: as many pictures per step as the GPU holds, same pictures per update.
+
+    The model sees the same `images_per_update` either way, so results match; a bigger GPU takes
+    fewer, larger steps (faster). T4 16 GB: 4 x 4; L40S 48 GB: 8 x 2; A100 80 GB: 16 x 1.
+    """
+    train = dict(cfg["train"])
+    if train.get("batch_size") != "auto":
+        return train
+    per_update = train.pop("images_per_update")
+    need = SIZE_MEMORY[cfg["model"]] * (train.get("resolution", 576) / 576) ** 2
+    fits = (gpu_gb or 14) / 3.5 / need  # no GPU visible: as on a T4
+    batch = 1
+    while batch * 2 <= min(fits, per_update):
+        batch *= 2
+    return train | {"batch_size": batch, "grad_accum_steps": per_update // batch}
+
+
 def run_score(run: dict[str, Any]) -> float | None:
     """A run's best validation mAP, or None if it did not finish."""
     scores = run.get("best_val") or {}
@@ -161,12 +193,14 @@ def _train(cfg: dict[str, Any], dataset_dir: Path, seed: int, out: Path) -> dict
             coco_start_weights(coco_weights, coco["categories"], cfg["coco_start"], start)
         )
     model = size(**options)
+    steps = fit_batch(cfg, gpu_memory_gb())
+    print(f"{steps['batch_size']} pictures per step x {steps['grad_accum_steps']} steps per update")
     model.train(
         dataset_dir=str(dataset_dir),
         output_dir=str(out),
         seed=seed,
         resume=str(last) if last.exists() else None,
-        **cfg["train"],
+        **steps,
     )
     run["best_val"] = best_scores(out / "metrics.csv")
     run_file.write_text(json.dumps(run, indent=2) + "\n")

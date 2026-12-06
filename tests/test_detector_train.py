@@ -118,3 +118,20 @@ def test_classes_start_from_their_coco_rows(data_root, calls):
         coco_rows(ours, {}, coco)
     with pytest.raises(ValueError, match="ids must be"):
         coco_rows([{"id": 2, "name": "person"}], {}, coco)
+
+
+def test_batch_fits_the_gpu_and_keeps_pictures_per_update():
+    from perception.detector.train import fit_batch
+
+    cfg = {"model": "medium", "train": {"batch_size": "auto", "images_per_update": 16}}
+    sizes = {gb: fit_batch(cfg, gb) for gb in (14.6, 44.4, 79.2, None)}
+    assert [(t["batch_size"], t["grad_accum_steps"]) for t in sizes.values()] == [
+        (4, 4),  # T4
+        (8, 2),  # L40S
+        (16, 1),  # A100 80 GB
+        (4, 4),  # no GPU visible
+    ]
+    big = {"model": "large", "train": cfg["train"] | {"resolution": 832}}
+    assert fit_batch(big, 44.4)["batch_size"] == 2
+    fixed = {"model": "medium", "train": {"batch_size": 4, "grad_accum_steps": 4}}
+    assert fit_batch(fixed, 79.2) == fixed["train"]
