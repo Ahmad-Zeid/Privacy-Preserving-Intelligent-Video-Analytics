@@ -5,7 +5,15 @@ import math
 import numpy as np
 import pytest
 
-from evaluation.team1.missed_heads import covered_fraction, missed_head_rate, proxy_heads, wilson
+from evaluation.team1.missed_heads import (
+    covered_fraction,
+    head_inside_detection,
+    iou_matrix,
+    matched_by_detection,
+    missed_head_rate,
+    proxy_heads,
+    wilson,
+)
 
 
 def test_coverage_full_none_and_half():
@@ -67,8 +75,39 @@ def test_ground_truth_prefers_labeled_heads_then_proxy():
             {"image_id": 1, "category_id": 2, "bbox": [110, 200, 20, 20]},
         ],
     }
-    source, gt = load_ground_truth(coco, cfg)
+    source, gt, persons = load_ground_truth(coco, cfg)
     assert source == "labeled_heads" and gt[1].tolist() == [[110, 200, 130, 220]]
     coco["annotations"] = coco["annotations"][:1]  # no head labels -> proxy from the person box
-    source, gt = load_ground_truth(coco, cfg)
+    source, gt, persons = load_ground_truth(coco, cfg)
     assert source == "person_proxy" and gt[1].tolist() == [[100, 200, 140, 215]]
+    # an "ignore" region (crowd box) is not a person: it must not become a proxy head
+    coco["annotations"].append(
+        {"image_id": 1, "category_id": 1, "bbox": [0, 0, 300, 90], "iscrowd": 1}
+    )
+    source, gt, persons = load_ground_truth(coco, cfg)
+    assert gt[1].tolist() == [[100, 200, 140, 215]]
+
+
+def test_iou_and_one_to_one_matching():
+    gt = np.array([[0, 0, 10, 10], [100, 100, 110, 110], [0, 0, 10, 10]])
+    det = np.array([[1, 1, 11, 11], [200, 200, 210, 210]])
+    assert iou_matrix(gt[:1], det[:1])[0, 0] == pytest.approx(81 / 119)
+    # one detection can only find one of the two identical labeled people
+    assert matched_by_detection(gt, det, 0.5).tolist() == [True, False, False]
+    assert matched_by_detection(gt, np.zeros((0, 4)), 0.5).tolist() == [False, False, False]
+
+
+def test_head_inside_detection():
+    heads = np.array([[10, 10, 20, 20], [300, 300, 310, 310]])
+    assert head_inside_detection(heads, np.array([[0, 0, 50, 100]])).tolist() == [True, False]
+
+
+def test_misses_split_by_detection():
+    gt = [np.array([[0, 0, 10, 10], [50, 50, 60, 60], [90, 90, 99, 99]])]
+    blur = [np.array([[0, 0, 10, 10]])]  # only the first head is blurred
+    found = [np.array([True, True, False])]  # the third person was never detected
+    r = missed_head_rate(gt, blur, 0.8, [10], detected=found)["by_detection"]
+    assert (r["person_detected"]["heads"], r["person_detected"]["missed"]) == (2, 1)
+    assert (r["person_not_detected"]["heads"], r["person_not_detected"]["missed"]) == (1, 1)
+    with pytest.raises(ValueError):
+        missed_head_rate(gt, blur, 0.8, detected=[np.array([True])])

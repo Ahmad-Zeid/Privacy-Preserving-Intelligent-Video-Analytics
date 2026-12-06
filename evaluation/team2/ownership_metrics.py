@@ -16,7 +16,9 @@ first.
 - **Time to correct owner:** each object's true history is cut into stretches with one owner (a
   handoff starts a new stretch). For each stretch: seconds from its first frame until the prediction
   becomes the true owner *and stays correct to the end of the stretch*. A guess that is right at
-  first and then flips does not count as found. Never stably correct = not found.
+  first and then flips does not count as found. Never stably correct = not found. A frame where the
+  object is missing from the predictions (e.g. the detector missed it) neither breaks nor starts
+  this; owner and state accuracy still count it as wrong.
 """
 
 from __future__ import annotations
@@ -54,8 +56,8 @@ def owner_metrics(
     pred: list[OwnershipFrame], true: list[OwnershipFrame], max_offset_s: float
 ) -> dict:
     owner_ok = owner_n = state_ok = state_n = 0
-    # (video, object) -> [(t, true owner, predicted owner is correct)]
-    history: dict[tuple[str, int], list[tuple[float, int | None, bool]]] = defaultdict(list)
+    # (video, object) -> [(t, true owner, predicted owner is correct, object was predicted)]
+    history: dict[tuple[str, int], list[tuple[float, int | None, bool, bool]]] = defaultdict(list)
 
     for tf, pf in _pair_frames(pred, true, max_offset_s):
         predicted: dict[int, ObjectOwnership] = (
@@ -69,7 +71,9 @@ def owner_metrics(
             if o.owner_track_id is not None:
                 owner_n += 1
                 owner_ok += correct
-            history[(tf.video_id, o.object_track_id)].append((tf.t, o.owner_track_id, correct))
+            history[(tf.video_id, o.object_track_id)].append(
+                (tf.t, o.owner_track_id, correct, p is not None)
+            )
 
     stretches = []
     for (video, obj), rows in sorted(history.items()):
@@ -97,11 +101,16 @@ def owner_metrics(
     }
 
 
-def _time_to_correct(video: str, obj: int, rows: list[tuple[float, int | None, bool]]) -> dict:
-    """rows: one owner's stretch, sorted by time. First index from which every row is correct."""
+def _time_to_correct(
+    video: str, obj: int, rows: list[tuple[float, int | None, bool, bool]]
+) -> dict:
+    """rows: one owner's stretch, sorted by time. The first predicted row from which every
+    predicted row is correct (rows where the object was not predicted are skipped)."""
     k = len(rows)
-    while k > 0 and rows[k - 1][2]:
+    while k > 0 and (rows[k - 1][2] or not rows[k - 1][3]):
         k -= 1
+    while k < len(rows) and not rows[k][3]:
+        k += 1
     return {
         "video_id": video,
         "object_track_id": obj,
