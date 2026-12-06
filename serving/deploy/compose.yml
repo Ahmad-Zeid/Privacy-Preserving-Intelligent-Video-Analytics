@@ -7,6 +7,7 @@ services:
       dockerfile: serving/deploy/Dockerfile
       args:
         TORCH_INDEX: ${TORCH_INDEX:-https://download.pytorch.org/whl/cpu}
+        ONNXRUNTIME: ${ONNXRUNTIME:-onnxruntime}
     restart: unless-stopped
     environment:
       FACEBLIND_DETECTOR_WEIGHTS: ${DETECTOR_WEIGHTS:-}

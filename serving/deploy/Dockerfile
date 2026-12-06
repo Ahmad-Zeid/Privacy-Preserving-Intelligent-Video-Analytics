@@ -3,6 +3,7 @@
 # CPU by default; on a GPU server update.sh passes TORCH_INDEX=https://download.pytorch.org/whl/cu126
 FROM python:3.12-slim
 ARG TORCH_INDEX=https://download.pytorch.org/whl/cpu
+ARG ONNXRUNTIME=onnxruntime
 
 ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 FACEBLIND_HOST=0.0.0.0
 RUN apt-get update \
@@ -19,6 +20,8 @@ RUN python -c "import tomllib; p = tomllib.load(open('pyproject.toml', 'rb'))['p
 print('\n'.join(p['dependencies'] + p['optional-dependencies']['perception'] + p['optional-dependencies']['serving']))" \
     > /tmp/requirements.txt \
  && pip install -r /tmp/requirements.txt
+# On a GPU server, head-finding (RTMPose, through onnxruntime) runs on the GPU too.
+RUN if [ "$ONNXRUNTIME" != onnxruntime ]; then pip uninstall -y onnxruntime && pip install "$ONNXRUNTIME"; fi
 
 COPY . .
 RUN pip install --no-deps -e .

@@ -37,6 +37,7 @@ ENV
 files=(-f compose.yml -f compose.aws.yml)
 if nvidia-smi >/dev/null 2>&1; then # GPU server: CUDA PyTorch and the GPU in the container
   echo "TORCH_INDEX='https://download.pytorch.org/whl/cu126'" >> .env
+  echo "ONNXRUNTIME='onnxruntime-gpu'" >> .env
   files+=(-f compose.gpu.yml)
   echo "GPU: $(nvidia-smi --query-gpu=name --format=csv,noheader)"
 fi

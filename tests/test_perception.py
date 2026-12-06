@@ -80,3 +80,21 @@ def test_frame_record_is_contract_valid():
     person, bag = rec.tracks
     assert person.kpts is not None and len(person.kpts) == 17 and person.head_bbox is not None
     assert bag.kpts is None and bag.head_bbox is None and bag.score == 1.0
+
+
+def test_pose_device_uses_the_gpu_only_when_onnxruntime_can(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    import pytest
+
+    pytest.importorskip("cv2")  # head_blur needs OpenCV, which CI doesn't install
+    from perception.privacy.head_blur import pose_device
+
+    assert pose_device("cpu") == "cpu"
+    cpu_only = SimpleNamespace(get_available_providers=lambda: ["CPUExecutionProvider"])
+    monkeypatch.setitem(sys.modules, "onnxruntime", cpu_only)
+    assert pose_device("auto") == "cpu"
+    gpu = SimpleNamespace(get_available_providers=lambda: ["CUDAExecutionProvider", "CPU"])
+    monkeypatch.setitem(sys.modules, "onnxruntime", gpu)
+    assert pose_device("auto") == "cuda"
