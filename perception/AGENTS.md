@@ -53,3 +53,4 @@ pipeline = video path + config → `tracks.jsonl`.
   `export SSL_CERT_FILE="$(uv run python -c 'import certifi; print(certifi.where())')"` first.
 - `GH_TOKEN` on Colab: GitHub's fine-grained tokens don't work for collaborators on a personal repo, so
   everyone except the repo owner needs a **classic** token with the `repo` scope.
+- ByteTrack (`trackers` 2.7) returns a new track's first box with `tracker_id` -1; the ID comes with its 2nd box.
