@@ -12,7 +12,8 @@ RTMPose head joints, `head_box.py`; no head joint found → the top 30% of the p
   frame (`min_coverage`, `configs/privacy/missed_heads.yaml`). Also reported at 50% and 95%, so the
   cut-off's effect is visible.
 - **Missed-head rate** = heads not blurred / all labeled heads, with a 95% Wilson interval (the sample
-  is small), and per head size: under 20 px tall, 20–40 px, 40 px and over.
+  is small), and per head size: under 10 px tall, 10–20 px, 20 px and over (golden A heads are
+  small: the median proxy head is ~10 px).
 - **Ground truth:** "head" boxes drawn by hand in CVAT on the golden detection frames, one per visible
   head (back of the head included). Without them, a weaker proxy: the top 15% of each labeled person
   box, which assumes people stand upright. Ignore regions (crowd boxes) are

@@ -9,4 +9,4 @@ proxy_top_fraction: 0.15 # proxy head = top 15% of a labeled person box (an upri
 
 min_coverage: 0.8 # a head counts as blurred when >= 80% of its area is inside the blur
 report_coverages: [0.5, 0.95] # also report these, to show how much the rate depends on the cut-off
-size_edges_px: [20, 40] # rates for heads < 20 px tall, 20-40 px, >= 40 px
+size_edges_px: [10, 20] # heads < 10 px tall, 10-20 px, >= 20 px (golden A: median proxy head ~10 px)
