@@ -1,0 +1,101 @@
+# P4 results: the tracker, scored on golden set B
+
+Ahmad Zeid (P4), Dec 2026. Code: `perception/tracking/`, `evaluation/team1/tracking_metrics.py`,
+configs `configs/perception.yaml` (`tracking`) and `configs/tracking/golden_b_variants.yaml`.
+
+## Question
+
+How well does the pipeline follow people and bags, keeping one ID per object, and what does each
+part of the tracker add: per-group confidence bars, duplicate-box removal, a short wait
+before a bag gets an ID, and re-ID with the
+fine-tuned DINOv2 (online re-linking vs. offline stitching)?
+
+## Setup
+
+- **Data:** golden set B (decision 0008, labeled by Nour, PR #33): 6 held-out MEVA windows (3 school,
+  2 bus, 1 hospital), 10 s each, 50 labeled frames at 5 fps. People: 25 tracks, 1,040 boxes, 1 ignore
+  region. Bags: 18 tracks, 761 boxes (windows 2 and 5 have none).
+- **What runs:** the real pipeline (RF-DETR medium COCO, RTMPose, head blur) at its own 10 fps on the
+  original videos, once per window; then every tracker version on the same detections. Only the
+  labeled frames are scored, in the labeled frames' pixels.
+- **Scores:** `trackers.eval` (matches TrackEval). IDF1: share of boxes given the right identity.
+  HOTA: detection and association together. MOTA: misses + false boxes + ID switches.
+- **Re-ID:** DINOv2 ViT-S/14 fine-tuned on MEVID with heads blurred (PR #29, 20.6% mAP), or frozen.
+- Command: `python -m perception.tracking.eval_golden_b --gt-root .../golden_B/ground_truth
+  --videos-dir ... --out-dir ... --finetuned-weights .../model.pth`.
+
+## Results (commit `3bb557c`, seed-free: the pipeline is deterministic)
+
+Tracker code from #34; `metrics.json` of the command above records the commit, configs and scores.
+
+| Tracker version | People IDF1 | People HOTA | Bags IDF1 | Bags HOTA | Bags recall | Bags precision | Bag ID switches |
+|---|---|---|---|---|---|---|---|
+| ByteTrack as on `main` (one 0.5 bar) | 86.5 | 73.3 | 4.0 | 6.6 | 2.1% | 42.1% | 0 |
+| + bags start tracks at 0.2 | 86.5 | 73.3 | 37.0 | 33.3 | 26.4% | 76.7% | 9 |
+| + one box per object (people IoU >= 0.9, bags >= 0.5) | 86.5 | 73.3 | 37.6 | 33.7 | 26.3% | 82.3% | 6 |
+| + a bag must be seen 0.5 s before it gets an ID | 86.5 | 73.3 | 37.5 | 33.2 | 24.1% | 89.7% | 1 |
+| + online re-linking (fine-tuned) | 86.5 | 73.3 | 37.5 | 33.2 | 24.1% | 89.7% | 1 |
+| + offline stitching (frozen) | 86.5 | 73.3 | 37.5 | 33.2 | 24.1% | 89.7% | 1 |
+| **+ offline stitching (fine-tuned): the pipeline** | **86.5** | **73.3** | **37.5** | **33.2** | 24.1% | **89.7%** | **1** |
+
+People: MOTA 76.9, recall 78.5%, precision 98.4%, 3 ID switches (all in the crowded hospital window).
+
+## What it shows
+
+- **People are tracked well inside a window** (IDF1 86.5, 98% of person boxes correct). The 3 ID
+  switches are all in the one crowded window.
+- **Bags were nearly invisible to the tracker:** the COCO detector finds MEVA's small bags (10-30 px)
+  in the right place but at confidence ~0.1-0.3, and the shared 0.5 bar started almost no bag track
+  (IDF1 4.0, 2% of bag boxes found). Letting bags start at the detector's own bar (0.2) gives **9x
+  the bag IDF1** (37.5 in the end) with *higher* precision. Lower bars (0.15, 0.1) find a few more bags but add
+  more false ones (sweep: IDF1 ~38-40, precision 50-63%).
+- **One bag, two boxes:** the detector often boxes one bag twice, as two kinds (handbag + suitcase),
+  overlapping 50-90%. With weak bags let in, the two boxes take turns and the bag's ID keeps breaking
+  (9 bag ID switches). Bags never sit inside each other, so for bags an overlap >= 0.5 is one object
+  (people keep 0.9: in a crowd they really overlap up to ~0.8). With a 0.5 s wait before a new bag
+  gets an ID, false bags fall from 61 to 21 and bag ID switches from 9 to 1, for the same IDF1.
+- **Scores were not enough, the events decided it:** with the 0.2 bar alone, MEVA G331's abandoned
+  bag (below) broke into 7 IDs, the owner link was lost and **its abandoned-object alert vanished**.
+  Merging overlaps alone left 2 IDs, the wait alone 5; both together give one ID and the alert is
+  back with the same times (191.4-204.1 s, 207.8-236.6 s), and still no alert in the G423 crowd.
+- **Re-ID changes nothing on golden B, by construction:** in 10 s windows nobody leaves for longer
+  than ByteTrack's 3 s memory and comes back, so neither re-linking nor stitching has anything to
+  join (no join was made). Its effect is shown on longer footage below.
+- **The bag ceiling is the detector:** even at the best bar ~75% of bag boxes are missed. A detector
+  trained on MEVA (P1 SAM 3 pseudo-labels, P2 active learning) is the lever, not the tracker.
+
+## Re-ID on longer footage: MEVA G331 (bus stop, 3:00-4:00)
+
+No identity labels exist for this minute, so this is a checked case, not a score.
+
+- A woman enters, puts her bag down, leaves on the right for 13 s, comes back, walks out of
+  the left door for 20 s, and returns to her bag. ByteTrack gave her **3 IDs** (with the final settings 23, 39, 53): her bag's
+  owner "left for good" and the bag stayed *abandoned* after she came back.
+- **The fine-tuned model knows it is her:** whole-track similarity 0.92-0.95 between her pieces,
+  <= 0.29 to anyone else. The online re-linker still missed her, because it decides once, on the
+  new ID's first crop (half outside the picture: 0.76; in the doorway: 0.46; bar 0.80).
+- **Offline stitching** compares whole track pieces (mean embedding of uncut crops) after the clip,
+  only joins pieces never on screen together, and requires the match to beat, by 0.20, how alike
+  each piece looks to people it surely is not (on screen at the same time). Result: one ID for her,
+  and her bag goes back to *attended* when she returns. Also fixed: a 1 s break of a seated person.
+- **Crowd check, MEVA G423 (school hallway, 2:20-3:20):** blurred strangers look alike there (up to
+  0.90), the bar rises by itself, and stitching joins nothing. The frozen model's online re-linker
+  made 3 wrong joins in the same minute.
+- **Frozen vs. fine-tuned with stitching:** the frozen model also stays safe in the crowd but misses
+  her. The fine-tuned model is what makes stitching work.
+
+## Limits
+
+- 6 windows, 25 people, 18 bags: differences of a few points are noise; bag scores come from 4
+  windows. The windows are too short to score re-ID (see above).
+- The bag settings (bar 0.2, overlap 0.5, 0.5 s wait) were chosen with golden B and G331 in view (a
+  14-setting sweep of bag bars, then 8 settings scored on golden B and G331/G423 together). They are
+  round values (0.2 is the detector's own threshold), not fitted decimals; still, a fresh labeled clip
+  would be the clean check.
+- Stitching's two numbers (0.75, 0.20) were set on G331 and G423, then checked on golden B (no join,
+  no harm). Its success on G331 has a small margin (0.225 vs 0.20).
+- Stitching needs the whole clip: fine for uploaded recordings (the brief); a live camera would use
+  the online re-linker.
+- The golden B drafts came from our own ByteTrack before hand correction, which could slightly favour
+  ByteTrack-like output.
+- MEVA is the same facility as training and test (in-domain).
