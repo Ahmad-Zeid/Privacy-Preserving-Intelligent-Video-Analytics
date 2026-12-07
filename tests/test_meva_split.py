@@ -30,9 +30,8 @@ def test_no_group_in_two_splits():
         date, start = row["clip_id"].split(".")[:2]
         g = f"{date}.{start[:2]}"
         if g in group_split:
-            assert (
-                group_split[g] == row["split"]
-            ), f"Group {g} appears in both {group_split[g]} and {row['split']}"
+            msg = f"Group {g} appears in both {group_split[g]} and {row['split']}"
+            assert group_split[g] == row["split"], msg
         group_split[g] = row["split"]
 
 
@@ -49,9 +48,8 @@ def test_labels_match_classes():
     actual = {row["label"] for row in _load_rows()}
     missing = expected - actual
     extra = actual - expected
-    assert (
-        actual == expected
-    ), f"Labels in split do not match CLASSES.\n  missing: {missing}\n  extra: {extra}"
+    msg = f"Labels in split do not match CLASSES.\n  missing: {missing}\n  extra: {extra}"
+    assert actual == expected, msg
 
 
 def test_no_golden_clips_in_train_or_val():
@@ -61,6 +59,5 @@ def test_no_golden_clips_in_train_or_val():
     golden = {line.strip() for line in golden_path.read_text().splitlines() if line.strip()}
     for row in _load_rows():
         if row["split"] in ("train", "val"):
-            assert (
-                row["clip_id"] not in golden
-            ), f"Golden clip {row['clip_id']} found in {row['split']}"
+            msg = f"Golden clip {row['clip_id']} found in {row['split']}"
+            assert row["clip_id"] not in golden, msg
