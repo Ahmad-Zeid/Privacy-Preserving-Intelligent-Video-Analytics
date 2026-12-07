@@ -15,6 +15,7 @@ merge: {briefcase: handbag, shopping bag: handbag}
 # Pool: training frames that SAM 3 already labeled. Never rerun SAM 3 for this.
 pseudo_labels: labels/sam3_pseudo_v4 # under data_root; its train/ split is the pool
 train_clips: data/splits/detector_train.txt # in the repo; every pool frame's clip must be listed here
+valid_clips: data/splits/detector_valid.txt # SAM 3 valid: monitoring during training, never golden A
 pool_every: 1 # keep every n-th frame of each clip (2 halves the pool if scoring is too slow)
 
 student:
@@ -36,3 +37,13 @@ disagreement:
   student_threshold: {person: 0.5, backpack: 0.2, handbag: 0.2, suitcase: 0.2}
 
 golden: configs/detector/golden_A_scoring.yaml # in the repo: golden A's folder, split and class renames
+
+recipe: configs/active_learning/recipe_v1.yaml # in the repo: how every model is trained
+checkpoint_file: last_ema.pth # the final (averaged) weights of a run; never best-on-validation
+
+# Recipe trial: fixes freezing and the number of epochs once, before round 1. 20 random pool frames
+# with their raw SAM 3 labels, trained with and without a frozen backbone; validation (SAM 3 valid,
+# 4 classes) after every epoch. Golden A is never used here.
+trial:
+  frames: 20
+  freeze_encoder: [false, true]
