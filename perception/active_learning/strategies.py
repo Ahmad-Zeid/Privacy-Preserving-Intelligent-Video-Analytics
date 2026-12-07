@@ -80,9 +80,12 @@ def frame_disagreement(teacher: dict[str, list], student: dict[str, list], iou: 
     return 1 - 2 * hits / (n_teacher + n_student)  # F1 = 2 TP / (2 TP + FP + FN)
 
 
-def keep_sure(dets: dict[str, list], threshold: float) -> dict[str, list]:
-    """Only the boxes with score >= threshold."""
-    keep = [i for i, s in enumerate(dets["scores"]) if s >= threshold]
+def keep_sure(dets: dict[str, list], thresholds: dict[str, float]) -> dict[str, list]:
+    """Only the boxes with score >= their class's threshold."""
+    if unknown := sorted(set(dets["labels"]) - set(thresholds)):
+        raise ValueError(f"no threshold for classes {unknown}")
+    pairs = enumerate(zip(dets["scores"], dets["labels"], strict=True))
+    keep = [i for i, (score, name) in pairs if score >= thresholds[name]]
     return {k: [dets[k][i] for i in keep] for k in ("boxes", "scores", "labels")}
 
 
@@ -91,9 +94,9 @@ def disagreement(
     student: dict[str, dict[str, list]],
     frames: Iterable[str],
     iou: float,
-    student_threshold: float,
+    student_threshold: dict[str, float],
 ) -> dict[str, float]:
-    """frame_disagreement for every frame; student boxes below student_threshold don't count."""
+    """frame_disagreement per frame; student boxes below their class's threshold don't count."""
     return {
         f: frame_disagreement(
             teacher.get(f, EMPTY), keep_sure(student.get(f, EMPTY), student_threshold), iou

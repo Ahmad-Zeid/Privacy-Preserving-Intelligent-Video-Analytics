@@ -92,8 +92,29 @@ def test_matching_is_one_to_one_and_finds_the_best_pairing():
     assert frame_disagreement(teacher, student, iou=0.5) == 0.0
 
 
-def test_disagreement_drops_student_boxes_below_its_threshold():
-    teacher = {"a/0.jpg": dets((BOX, 0.9, "person"))}
-    student = {"a/0.jpg": dets((BOX, 0.3, "person"))}
-    got = disagreement(teacher, student, ["a/0.jpg", "b/0.jpg"], iou=0.5, student_threshold=0.5)
-    assert got == {"a/0.jpg": 1.0, "b/0.jpg": 0.0}  # b: neither has boxes
+THRESHOLDS = {"person": 0.5, "backpack": 0.2, "handbag": 0.2, "suitcase": 0.2}
+
+
+def test_disagreement_drops_student_boxes_below_their_class_threshold():
+    teacher = {"a/0.jpg": dets((BOX, 0.9, "person")), "b/0.jpg": dets((BOX, 0.9, "handbag"))}
+    student = {"a/0.jpg": dets((BOX, 0.3, "person")), "b/0.jpg": dets((BOX, 0.3, "handbag"))}
+    frames = ["a/0.jpg", "b/0.jpg", "c/0.jpg"]
+    got = disagreement(teacher, student, frames, iou=0.5, student_threshold=THRESHOLDS)
+    # 0.3 is below the person bar (0.5) but above the bag bar (0.2); c: neither has boxes
+    assert got == {"a/0.jpg": 1.0, "b/0.jpg": 0.0, "c/0.jpg": 0.0}
+
+
+def test_disagreement_needs_a_threshold_for_every_class_it_sees():
+    student = {"a/0.jpg": dets((BOX, 0.9, "bottle"))}
+    with pytest.raises(ValueError, match="bottle"):
+        disagreement({}, student, ["a/0.jpg"], iou=0.5, student_threshold=THRESHOLDS)
+
+
+def test_config_thresholds_match_the_pipeline_tracker():
+    import yaml
+
+    from perception.labeling.sam3_labels import REPO
+
+    cfg = yaml.safe_load((REPO / "configs/active_learning/al_v1.yaml").read_text())
+    assert cfg["disagreement"]["student_threshold"] == THRESHOLDS
+    assert set(THRESHOLDS) == set(cfg["classes"])

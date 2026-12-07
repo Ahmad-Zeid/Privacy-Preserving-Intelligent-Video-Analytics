@@ -30,6 +30,9 @@ least_confident:
   min_score: 0.05 # RF-DETR boxes below this are not counted (u = min(p, 1 - p) is near 0 there anyway)
 disagreement:
   iou: 0.5 # a SAM 3 box and an RF-DETR box match at IoU >= this, same class
-  student_threshold: 0.5 # RF-DETR boxes below this count as "not found" (SAM 3's own threshold is 0.5)
+  # RF-DETR boxes below their class's bar count as "not found". The pipeline tracker's bars to start a
+  # track (configs/perception.yaml on main, Dec 7: person 0.5, bags 0.2), copied here so this experiment
+  # stays fixed if the tracker changes. SAM 3's own threshold is 0.5 for every class.
+  student_threshold: {person: 0.5, backpack: 0.2, handbag: 0.2, suitcase: 0.2}
 
 golden: configs/detector/golden_A_scoring.yaml # in the repo: golden A's folder, split and class renames
