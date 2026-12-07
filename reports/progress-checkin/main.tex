@@ -93,7 +93,7 @@
     & \textbf{Goal} & \textbf{Measure} & \textbf{Target} \\
     \midrule
     G1 & Detector trained on MEVA beats the off-the-shelf one & mAP on golden A, bootstrap 95\% range of the gain & Range above 0 \\
-    G2 & Label-efficient detection & mAP vs.\ number of labeled frames & 3 selection strategies vs.\ random \\
+    G2 & Label-efficient detection: least-confident and teacher--student disagreement vs.\ random & Golden A mAP vs.\ human-corrected frames and labeling minutes & 3 rounds $\times$ 20 frames (min.\ 2), one seed; 95\% ranges \\
     G3 & Re-identify people with heads blurred & MEVID mAP and rank-1, CNN vs.\ transformer & Both above untrained baselines \\
     G4 & One ID per person and per bag & IDF1 and HOTA on golden B, with and without appearance & People IDF1 $\geq$ 85; bags reported \\
     G5 & Blur every head & Missed-head rate on golden A, with 95\% interval & Lower than at the check-in \\
@@ -120,6 +120,7 @@ for every person and bag, and events such as an abandoned bag. Team~1 builds the
     \textbf{Part} & \textbf{Baseline} & \textbf{Our approach} & \textbf{Data, commit} \\
     \midrule
     Detection (G1, G2) & COCO RF-DETR-M: person AP 0.44 & 13 controlled fine-tunes: \textbf{person 0.50 (+14\%)}; objects below COCO; golden A next & SAM~3, 20 clips \\
+    Labeling cost (G2) & From scratch: 3.1 min/frame & \textbf{Correcting SAM~3 drafts in CVAT: 0.67 min/frame (4.7$\times$)}; golden B: 83 min for 300 frames & Golden A, B \\
     Re-ID, heads blurred (G3) & Frozen DINOv2: 2.7 mAP; untrained OSNet: 4.0 & \textbf{DINOv2: 20.6 mAP, 47.5\% rank-1, 29.9 same-outfit mAP}; OSNet: 15.8 mAP, 36.7\% rank-1 & MEVID, \texttt{3e4c352}, \texttt{ac423c9} \\
     Cost of head blur (G3) & OSNet, heads visible: 23.1 mAP & OSNet, heads blurred: 15.8 mAP (same 9 epochs) & MEVID, \texttt{ac423c9} \\
     Tracking people (G4) & ByteTrack: IDF1 86.5, HOTA 73.3 & \textbf{Same} (IDF1 86.5, HOTA 73.3, MOTA 76.9, 3 ID switches) & Golden B, \texttt{3bb557c} \\
@@ -147,12 +148,7 @@ All data is public (CC BY 4.0); videos, labels and weights stay on a private dri
   180 clips (5.6k frames) done; the rest on an AWS L40S, 2.8$\times$ faster than Colab.
   \item \textbf{MEVID}~\cite{davila2023mevid}: re-ID on MEVA people. Train: 104 people, 6,338 tracklets;
   test: 54 people, 316 query tracklets.
-  \item \textbf{Golden set A} (detection): 100 frames, one per test clip, drawn at random and
-  stratified by site; 750 people with hand-corrected boxes for person, backpack, handbag, suitcase.
-  Labeled and frozen.
-  \item \textbf{Golden set B} (tracking): 6 test windows of 10\,s at 5\,fps, boxes with identities:
-  25 people (1,040 boxes) and 18 bags (761 boxes). Labeled; in review.
-  \item \textbf{Golden set C} (demo): 2 abandoned-bag test clips chosen by hand (G330, G331), scored apart.
+  \item \textbf{Golden sets} (P2), hand-corrected in CVAT and frozen with checksums. \textbf{A} (detection): 100 frames, one per test clip, random and stratified by site; 874 boxes (750 people, 124 bags) and 103 ignore regions. \textbf{B} (tracking): 6 windows of 10\,s at 5\,fps; 25 people (1,040 boxes), 18 bags (761). \textbf{C} (demo, for Team~2): G330, G331, chosen by hand.
 \end{itemize}
 All golden sets come from the 111 test clips, which the training code refuses to use.
 
@@ -160,7 +156,7 @@ All golden sets come from the 111 test clips, which the training code refuses to
 \section{Approach and Evaluation Plan}
 \textbf{Detection.} RF-DETR~\cite{robinson2025rfdetr} (sizes S/M, Apache 2.0) is fine-tuned in two
 regimes: on SAM~3 pseudo-labels with no human labels (P1), and on human-corrected frames chosen by
-active learning (P2): random, least-confident and teacher--student disagreement over 3 rounds.
+active learning (P2)~\cite{settles2009al}: starting from COCO RF-DETR, random, least-confident and teacher--student disagreement each pick 20 frames per round for 3 rounds; P2 corrects them and the model is retrained.
 
 \textbf{Privacy.} RTMPose~\cite{jiang2023rtmpose} finds head keypoints in each detected person; the head
 region is blurred in place before tracking (P3).
@@ -230,7 +226,7 @@ buffer; report due Dec 16; Airbus demo in late December.
   \textbf{Member} & \textbf{Responsibilities until Dec 16} \\
   \midrule
   Ward (P1) & Label all clips; train the best class set; golden A mAP vs.\ COCO with 95\% range; deploy \\
-  Nour (P2) & \todo{Nour: confirm} Active-learning rounds and the mAP-vs-labels curve; labeling time; golden B merged \\
+  Nour (P2) & Active learning from COCO RF-DETR (P1's fine-tunes are currently below COCO): 3 rounds $\times$ 20 frames per strategy; mAP vs.\ frames and vs.\ minutes on golden A \\
   Rozan (P3) & \todo{Rozan: confirm} OSNet heads-blurred run to 12 epochs (to match DINOv2); missed-head rate with the new detector \\
   Ahmad (P4) & Two more DINOv2 seeds; re-score the tracker with the new detector; fine-tuned re-ID on AWS \\
   All & End-to-end run on the golden clips with Team~2; report; poster \\
@@ -252,6 +248,7 @@ buffer; report due Dec 16; Airbus demo in late December.
 \bibitem{oquab2024dinov2} M.~Oquab et al. DINOv2: Learning robust visual features without supervision. TMLR, 2024.
 \bibitem{ristani2016idf1} E.~Ristani et al. Performance measures and a data set for multi-target, multi-camera tracking. ECCV Workshops, 2016.
 \bibitem{robinson2025rfdetr} Roboflow. RF-DETR: Real-time detection transformer. \url{https://github.com/roboflow/rf-detr}, 2025.
+\bibitem{settles2009al} B.~Settles. Active learning literature survey. Tech.\ Rep.\ 1648, Univ.\ of Wisconsin--Madison, 2009.
 \bibitem{zhang2022bytetrack} Y.~Zhang et al. ByteTrack: Multi-object tracking by associating every detection box. ECCV, 2022.
 \bibitem{zhou2019osnet} K.~Zhou, Y.~Yang, A.~Cavallaro, T.~Xiang. Omni-scale feature learning for person re-identification. ICCV, 2019.
 \end{thebibliography}}
