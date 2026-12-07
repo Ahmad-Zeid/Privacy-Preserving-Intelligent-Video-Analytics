@@ -539,6 +539,7 @@ def test_development_runs_never_score_test(tmp_path):
 
 
 def test_window_is_placed_on_the_annotated_activity(tmp_path):
+    pytest.importorskip("torch")  # dataset.py imports torch; CI installs no torch
     from behavior.actions.dataset import PoseSample
     from behavior.actions.windows import window_seconds
 
