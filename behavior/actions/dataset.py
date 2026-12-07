@@ -2,6 +2,7 @@
 
 Windows are cut by the same `windows.build_window` used in deployment: training draws a random
 window end inside each annotated activity, evaluation the centred one (`windows.training_t_end`).
+Optional temporal thinning of training windows: `data.augment.thinning` (thinning.py).
 The activity is `activity_t` when the pose file has it (P2's annotated span); older files without it
 fall back to the span of their sampled frames.
 The person-size bin of an evaluation sample is the median box height of its evaluation window.
@@ -15,6 +16,7 @@ import numpy as np
 import torch
 from torch.utils.data import Dataset
 
+from behavior.actions.thinning import maybe_thin
 from behavior.actions.windows import build_window, encode, height_bin, training_t_end
 
 
@@ -98,11 +100,13 @@ class PoseClips(Dataset):
             if w.pose_frames() == 0:  # never train on an all-empty input
                 w = self.eval_windows[i][1]
             aug = dc["augment"]
+            flip = bool(rng.random() < aug["flip_prob"])
+            w = maybe_thin(w, aug.get("thinning"), rng)  # training only; none: no draw
             x = encode(
                 w,
                 dc["min_keypoint_conf"],
                 dc["object_nodes"],
-                flip=bool(rng.random() < aug["flip_prob"]),
+                flip=flip,
                 scale_jitter=aug["scale_jitter"],
                 rng=rng,
             )

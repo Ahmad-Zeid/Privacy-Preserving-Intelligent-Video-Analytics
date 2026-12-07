@@ -694,3 +694,49 @@ def test_window_study_reports_every_condition_on_val(tmp_path):
     assert set(r["coverage"]) == set(classes)
     rows = summary_rows({16: {0: r}})
     assert [x["condition"] for x in rows] == list(CONDITIONS)
+
+
+def test_thinning_study_trains_baselines_and_variants_identically_and_reuses_runs(tmp_path):
+    pytest.importorskip("torch")
+    import json
+
+    from behavior.actions.window_study import (
+        CONDITIONS,
+        STUDY_FILE,
+        run_thinning_study,
+        study_rows,
+    )
+
+    poses = tmp_path / "poses"
+    write_synthetic_poses(poses, n_train=6)
+    base = yaml.safe_load(tiny_cfg(tmp_path, POSE).read_text())
+    base["train"]["epochs"] = 1
+    cfg_path = tmp_path / "base.yaml"
+    cfg_path.write_text(yaml.safe_dump(base))
+    plan = {
+        "base": {"sizes": [16], "thinning": None},
+        "crop": {"sizes": [16], "thinning": {"mode": "crop", "p": 1.0, "min_points": 8}},
+    }
+    out = tmp_path / "runs"
+    recs = run_thinning_study(str(cfg_path), str(poses), str(out), plan, seeds=[0], device="cpu")
+    assert [(r["variant"], r["frames"]) for r in recs] == [("base", 16), ("crop", 16)]
+    base_cfg = yaml.safe_load((out / "W16-s0" / "study_config.yaml").read_text())
+    crop_cfg = yaml.safe_load((out / "W16-crop-s0" / "study_config.yaml").read_text())
+    assert "thinning" not in base_cfg["data"]["augment"]
+    assert crop_cfg["data"]["augment"].pop("thinning")["mode"] == "crop"
+    assert crop_cfg == base_cfg  # only the thinning differs
+    r = recs[1]["study"]
+    assert set(r["conditions"]) == set(CONDITIONS) and r["thinning"]["mode"] == "crop"
+    assert "real_full_windows" in r and "by_person_height" in r["conditions"]["pad_full"]
+    assert len(study_rows(recs)) == 2 * len(CONDITIONS)
+    stamp = (out / "W16-s0" / "metrics.json").stat().st_mtime
+    again = run_thinning_study(str(cfg_path), str(poses), str(out), plan, seeds=[0], device="cpu")
+    assert (out / "W16-s0" / "metrics.json").stat().st_mtime == stamp  # reused, not retrained
+    assert json.loads((out / STUDY_FILE).read_text())[0]["seed"] == 0 and len(again) == 2
+    (out / "W16-s0" / STUDY_FILE).unlink()  # re-study a finished run with a changed config
+    changed = {
+        **plan,
+        "base": {"sizes": [16], "thinning": {"mode": "stride", "p": 1.0, "min_points": 8}},
+    }
+    with pytest.raises(ValueError, match="different config"):
+        run_thinning_study(str(cfg_path), str(poses), str(out), changed, seeds=[0], device="cpu")
