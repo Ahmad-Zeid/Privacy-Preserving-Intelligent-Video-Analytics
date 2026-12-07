@@ -65,3 +65,33 @@ def test_long_cell_progress_is_saved_while_it_runs(tmp_path):
     st = run_sequence(["slow.ipynb"], tmp_path, out, save_every_s=1)
     th.join()
     assert st["ok"] and seen == [True]
+
+
+def test_interrupted_driver_stops_the_notebook_kernel(tmp_path):
+    import _thread
+    import threading
+    import time
+
+    psutil = pytest.importorskip("psutil")
+    pid_file = tmp_path / "pid"
+    _nb(
+        tmp_path / "slow.ipynb",
+        (f"import os; open(r'{pid_file}', 'w').write(str(os.getpid()))", []),
+        ("import time; time.sleep(60)", []),
+    )
+
+    def interrupt():  # Ctrl-C / "Interrupt" on the driver while the long cell runs
+        while not pid_file.exists():
+            time.sleep(0.1)
+        time.sleep(1)
+        _thread.interrupt_main()
+
+    threading.Thread(target=interrupt, daemon=True).start()
+    st = run_sequence(["slow.ipynb"], tmp_path, tmp_path / "out", save_every_s=1)
+    assert st["steps"][0]["state"] == "failed" and st["steps"][0]["error"] == "interrupted"
+    pid = int(pid_file.read_text())
+    for _ in range(50):  # give the OS a moment to reap it
+        if not psutil.pid_exists(pid):
+            break
+        time.sleep(0.1)
+    assert not psutil.pid_exists(pid), "the notebook kernel survived the interrupted driver"

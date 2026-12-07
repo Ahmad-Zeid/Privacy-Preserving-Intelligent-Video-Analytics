@@ -36,6 +36,7 @@ from torch.utils.data import DataLoader, Dataset
 
 from behavior.actions.dataset import PoseClips
 from behavior.actions.metrics import confusion, count_only_baseline, macro_f1, per_class_accuracy
+from behavior.actions.runlock import RunLock
 from behavior.actions.windows import PoseWindow, encode
 
 CONDITIONS = ("original", "central_k", "freeze")
@@ -214,9 +215,6 @@ def run_study(
 
     import yaml
 
-    from behavior.actions.stgcn import build_model
-    from behavior.actions.train import train
-
     base = yaml.safe_load(Path(base_config).read_text())
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     root = Path(out_root)
@@ -225,26 +223,38 @@ def run_study(
         for frames in sizes:
             run = root / f"W{frames}-s{seed}"
             done = run / "window_study.json"
-            if done.exists():
-                results.setdefault(frames, {})[seed] = json.loads(done.read_text())
-                continue
-            cfg = yaml.safe_load(yaml.safe_dump(base))
-            cfg["data"]["frames"] = frames
-            cfg["inference"]["min_pose_frames"] = min(cfg["inference"]["min_pose_frames"], frames)
-            run.mkdir(parents=True, exist_ok=True)
-            cfg_path = run / "study_config.yaml"
-            cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False))
-            if not (run / "metrics.json").exists():
-                train(cfg_path, pose_dir, run, seed=seed, use_wandb=use_wandb, device=device)
-            classes, dc = cfg["classes"], cfg["data"]
-            model = build_model(cfg, len(classes)).to(device)
-            ck = torch.load(run / "best.pt", map_location=device)
-            model.load_state_dict(ck["state_dict"])
-            tr = PoseClips(pose_dir, "train", classes, dc, train=True)
-            va = PoseClips(pose_dir, "val", classes, dc)
-            r = study(model, tr, va, classes, device, cfg["train"]["batch_size"], probe_points)
-            r.update(seed=seed, best_epoch=ck["epoch"], commit=ck.get("commit"))
-            done.write_text(json.dumps(r, indent=2))
-            results.setdefault(frames, {})[seed] = r
+            if not done.exists():
+                with RunLock(run):  # one writer per run folder (see runlock.py)
+                    _study_run(base, run, frames, seed, pose_dir, probe_points, use_wandb, device)
+            results.setdefault(frames, {})[seed] = json.loads(done.read_text())
     (root / "window_study.json").write_text(json.dumps(results, indent=2))
     return results
+
+
+def _study_run(base, run, frames, seed, pose_dir, probe_points, use_wandb, device) -> None:
+    import json
+
+    import yaml
+
+    from behavior.actions.stgcn import build_model
+    from behavior.actions.train import train
+
+    if (run / "window_study.json").exists():  # finished by the previous holder
+        return
+    cfg = yaml.safe_load(yaml.safe_dump(base))
+    cfg["data"]["frames"] = frames
+    cfg["inference"]["min_pose_frames"] = min(cfg["inference"]["min_pose_frames"], frames)
+    run.mkdir(parents=True, exist_ok=True)
+    cfg_path = run / "study_config.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg, sort_keys=False))
+    if not (run / "metrics.json").exists():
+        train(cfg_path, pose_dir, run, seed=seed, use_wandb=use_wandb, device=device)
+    classes, dc = cfg["classes"], cfg["data"]
+    model = build_model(cfg, len(classes)).to(device)
+    ck = torch.load(run / "best.pt", map_location=device)
+    model.load_state_dict(ck["state_dict"])
+    tr = PoseClips(pose_dir, "train", classes, dc, train=True)
+    va = PoseClips(pose_dir, "val", classes, dc)
+    r = study(model, tr, va, classes, device, cfg["train"]["batch_size"], probe_points)
+    r.update(seed=seed, best_epoch=ck["epoch"], commit=ck.get("commit"))
+    (run / "window_study.json").write_text(json.dumps(r, indent=2))

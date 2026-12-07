@@ -109,6 +109,13 @@ Data evidence: `p1.0-meva-action-data.md` §5–6 (train/val only).
 
 **Model** [lit] ST-GCN [Y18], trained from scratch on 17 COCO keypoints (architecture source only).
 
+## Run integrity (2026-12-07)
+The first window-study launch is excluded: two processes (an orphaned kernel of an interrupted
+driver and a relaunch) wrote the same run folders, so its W8/W16 numbers are not reported. The
+rerun (`runs/window-study-r2`) uses the same design; only execution changed: the driver kills its
+kernel on interrupt, each run folder has one writer (`runlock.py`), and poses are read from a local
+copy verified by hash and against the extraction manifest (`pose_cache.py`).
+
 ## Resolved in code (2026-12-06)
 - **Window position:** `pose_extract` saves `activity_t` (from `activity_span`) and
   `PoseSample.window` places the window on the annotated activity (test
