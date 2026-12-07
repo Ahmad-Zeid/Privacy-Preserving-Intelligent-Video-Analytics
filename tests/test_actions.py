@@ -600,7 +600,10 @@ def test_abstentions_lower_recall_without_a_false_positive():
     assert abs(macro_f1(y, pred, 2) - (2 / 3 + 1) / 2) < 1e-9
 
 
-def test_interrupted_training_resumes_to_the_same_result(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "thinning", [None, {"mode": "crop", "p": 0.5, "min_points": 8}], ids=["base", "crop"]
+)
+def test_interrupted_training_resumes_to_the_same_result(tmp_path, monkeypatch, thinning):
     pytest.importorskip("torch")
     from behavior.actions import train as tr
 
@@ -608,6 +611,8 @@ def test_interrupted_training_resumes_to_the_same_result(tmp_path, monkeypatch):
     cfg = tiny_cfg(tmp_path, POSE)
     c = yaml.safe_load(cfg.read_text())
     c["train"]["epochs"] = 4
+    if thinning:  # thinning draws come from the per-sample generator: resumed runs match too
+        c["data"]["augment"]["thinning"] = thinning
     cfg.write_text(yaml.safe_dump(c))
     full = tr.train(cfg, tmp_path / "poses", tmp_path / "full", seed=0, device="cpu")
 
@@ -740,3 +745,46 @@ def test_thinning_study_trains_baselines_and_variants_identically_and_reuses_run
     }
     with pytest.raises(ValueError, match="different config"):
         run_thinning_study(str(cfg_path), str(poses), str(out), changed, seeds=[0], device="cpu")
+
+
+def test_preflight_checks_reproduce_seed0_baselines_and_gate_the_study(tmp_path):
+    pytest.importorskip("torch")
+    import json
+
+    from behavior.actions.thinning_checks import approved_plan, run_checks
+    from behavior.actions.window_study import run_study
+
+    poses = tmp_path / "poses"
+    write_synthetic_poses(poses, n_train=6)
+    base = yaml.safe_load(tiny_cfg(tmp_path, POSE).read_text())
+    base["train"]["epochs"] = 1
+    cfg_path = tmp_path / "base.yaml"
+    cfg_path.write_text(yaml.safe_dump(base))
+    out = tmp_path / "runs"
+    run_study(str(cfg_path), str(poses), str(out), sizes=[16], seeds=[0], device="cpu")
+    (out / "pose_cache.json").write_text(json.dumps({"content_fingerprint": "abc"}))
+    S = {
+        "probe_points": 8,
+        "screen": {"seed": 0, "tolerance": 0.01},
+        "plan": {
+            "base": {"sizes": [16], "thinning": None},
+            "crop": {"sizes": [16], "thinning": {"mode": "crop", "p": 0.5, "min_points": 8}},
+            "stride": {"sizes": [16], "thinning": {"mode": "stride", "p": 0.5, "min_points": 8}},
+        },
+    }
+    r = run_checks(S, base, poses, out, {"content_fingerprint": "abc"}, "cpu")
+    b = r["baselines"]["W16"]
+    assert b["data"]["ok"] and b["rescored"]["ok"] and r["ok"]  # exact reproduction
+    assert all(b["rescored"][c]["same_confusion"] for c in ("original", "central_k", "freeze"))
+    assert "pad_full" in json.loads((out / "W16-s0" / "study_v2.json").read_text())["conditions"]
+    d = r["variants"]["crop"]["W16"]["distortion"]
+    assert set(d["classes"]) == {"pick_up", "put_down"} and "after" in d["classes"]["pick_up"]
+    clean = {**r, "dirty": False}  # the test runs in a working tree with edits
+    plan = approved_plan(S, clean, r["commit"])
+    assert "base" in plan and set(plan) <= {"base", "crop", "stride"}
+    with pytest.raises(RuntimeError, match="rerun"):
+        approved_plan(S, clean, "other-commit")
+    bad = run_checks(S, base, poses, out, {"content_fingerprint": "xyz"}, "cpu")
+    assert not bad["ok"]
+    with pytest.raises(RuntimeError, match="failed"):
+        approved_plan(S, {**bad, "dirty": False}, bad["commit"])

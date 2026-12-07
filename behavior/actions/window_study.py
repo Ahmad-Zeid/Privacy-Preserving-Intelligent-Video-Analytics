@@ -320,7 +320,9 @@ def run_thinning_study(
                         )
                 r = json.loads(done.read_text())
                 records.append({"frames": frames, "variant": variant, "seed": seed, "study": r})
-    (root / STUDY_FILE).write_text(json.dumps(records, indent=2))
+    from behavior.actions.train import write_atomic
+
+    write_atomic(root / STUDY_FILE, json.dumps(records, indent=2))
     return records
 
 
@@ -371,7 +373,7 @@ def _study_run(
     import yaml
 
     from behavior.actions.stgcn import build_model
-    from behavior.actions.train import git_state, train
+    from behavior.actions.train import git_state, train, write_atomic
 
     if (run / study_file).exists():  # finished by the previous holder
         return
@@ -399,12 +401,12 @@ def _study_run(
         study_commit=git_state().get("commit"),
         thinning=thinning,
     )
-    (run / study_file).write_text(json.dumps(r, indent=2))
+    write_atomic(run / study_file, json.dumps(r, indent=2))
 
 
 # ------------------------------------------------------------------ tables across seeds
 
-ROBUST_CONDITIONS = ("original", "central_k", "pad_full")
+PRIMARY, TIEBREAK = "original", "pad_full"
 
 
 def study_rows(records: list[dict]) -> list[dict]:
@@ -420,29 +422,6 @@ def study_rows(records: list[dict]) -> list[dict]:
                 row[f"f1_h{g}"] = v["macro_f1"]
             rows.append(row)
     return rows
-
-
-def robust_rows(rows: list[dict]) -> list[dict]:
-    """Per (window, variant, seed): the worst macro-F1 over ROBUST_CONDITIONS (in-distribution,
-    count-equalised, full-window proxy) and which condition it was."""
-    by: dict = {}
-    for r in rows:
-        if r["condition"] in ROBUST_CONDITIONS:
-            by.setdefault((r["frames"], r["variant"], r["seed"]), []).append(r)
-    out = []
-    for (f, v, s), rs in sorted(by.items()):
-        worst = min(rs, key=lambda r: r["macro_f1"])
-        out.append(
-            {
-                "frames": f,
-                "variant": v,
-                "seed": s,
-                "robust_f1": worst["macro_f1"],
-                "worst_condition": worst["condition"],
-                "n_conditions": len(rs),
-            }
-        )
-    return out
 
 
 def _sort_key(k: tuple) -> tuple:
@@ -497,22 +476,36 @@ def paired_deltas(rows: list[dict], value: str = "macro_f1") -> list[dict]:
     return out
 
 
-def select_config(robust: list[dict], min_seeds: int = 3) -> dict:
-    """The pre-registered choice (design doc D-W5): highest mean robust macro-F1 over seeds, among
-    configurations with at least `min_seeds` seeds; a configuration within one SD (the larger of
-    the two) of the best counts as tied, and ties go to the shorter window, then to no thinning."""
-    agg = [
-        a
-        for a in aggregate(robust, "robust_f1", ("frames", "variant"))
-        if a["n_seeds"] >= min_seeds
-    ]
-    if not agg:
+def within_one_se(items: list[dict]) -> list[dict]:
+    """Items whose `mean` is within one standard error (sd / sqrt(n_seeds)) of the best one's:
+    the one-standard-error rule (Breiman et al. 1984; Hastie et al. 2009, sec. 7.10)."""
+    best = max(items, key=lambda a: a["mean"])
+    se = np.nan_to_num(best["sd"]) / np.sqrt(max(best["n_seeds"], 1))
+    return [a for a in items if best["mean"] - a["mean"] <= se + 1e-12]
+
+
+def select_config(rows: list[dict], min_seeds: int = 3) -> dict:
+    """The window choice (design doc D-W5), from study rows over seeds:
+
+    1. realistic performance decides: mean val macro-F1 on the original windows; every
+       configuration within one standard error of the best is kept (one-SE rule);
+    2. only among those, the full-window deployment proxy (`pad_full`) breaks the tie, again with
+       the one-SE rule, so a diagnostic probe never outweighs a real performance difference;
+    3. remaining ties go to the simpler configuration: shorter window, then no thinning.
+    Configurations with fewer than `min_seeds` seeds are not eligible."""
+    agg = [a for a in aggregate(rows, "macro_f1") if a["n_seeds"] >= min_seeds]
+    prim = [a for a in agg if a["condition"] == PRIMARY]
+    if not prim:
         raise ValueError(f"no configuration has {min_seeds} seeds yet")
-    best = max(agg, key=lambda a: a["mean"])
-    tied = [
-        a
-        for a in agg
-        if best["mean"] - a["mean"] <= max(np.nan_to_num(a["sd"]), np.nan_to_num(best["sd"]))
-    ]
-    pick = min(tied, key=lambda a: (a["frames"], a["variant"] != "base"))
-    return {"best_mean": best, "tied": tied, "selected": pick}
+    step1 = within_one_se(prim)
+    keys = {(a["frames"], a["variant"]) for a in step1}
+    tb = [a for a in agg if a["condition"] == TIEBREAK and (a["frames"], a["variant"]) in keys]
+    step2 = within_one_se(tb) if tb else step1
+    pick = min(step2, key=lambda a: (a["frames"], a["variant"] != "base"))
+    strip = ("frames", "variant", "mean", "sd", "n_seeds")
+    return {
+        "best_original": {k: max(prim, key=lambda a: a["mean"])[k] for k in strip},
+        "within_one_se_original": [{k: a[k] for k in strip} for a in step1],
+        "within_one_se_pad_full": [{k: a[k] for k in strip} for a in step2],
+        "selected": {"frames": pick["frames"], "variant": pick["variant"]},
+    }

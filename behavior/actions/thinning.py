@@ -184,3 +184,63 @@ def screen_verdict(none: dict, thinned: dict, tolerance: float = 0.01) -> dict:
         "reduction": none["pattern"] - thinned["pattern"],
         "passes": bool(no_new and no_gap),
     }
+
+
+# ------------------------------------------------------------------ class-wise distortion
+
+
+def _q(v) -> dict:
+    v = np.asarray(v, dtype=float)
+    if len(v) == 0:
+        return {}
+    p10, p50, p90 = np.percentile(v, [10, 50, 90])
+    return {"mean": float(v.mean()), "p10": float(p10), "p50": float(p50), "p90": float(p90)}
+
+
+def distortion_report(
+    windows, labels, classes: list[str], cfg: dict | None, seed: int = 0, gap_tolerance=0.01
+) -> dict:
+    """What thinning does to each class's training inputs: posed count and posed span (first to
+    last posed point) before and after (mean, p10, p50, p90), share of windows altered, mean
+    share of posed points removed, and share of windows with a gap inside the span.
+
+    `windows` are training windows as the model gets them before thinning
+    (`PoseClips.train_window`). Thinning only shortens long inputs, so it alters long classes
+    more by design; the checks are that it adds no gaps to any class (`no_new_gaps`, crop) and
+    that the classes' median counts move closer (`median_count_range` shrinks)."""
+    rng = np.random.default_rng(seed)
+    y = np.asarray(labels)
+    per: dict = {c: {"before": [], "after": [], "altered": [], "removed": []} for c in classes}
+    for w, yi in zip(windows, y, strict=True):
+        a = posed_mask(w)
+        t = maybe_thin(w, cfg, rng)
+        b = posed_mask(t)
+        d = per[classes[int(yi)]]
+        d["before"].append(pattern_features(a))
+        d["after"].append(pattern_features(b))
+        d["altered"].append(t is not w)
+        d["removed"].append(1 - b.sum() / max(a.sum(), 1))
+    out = {"classes": {}}
+    for c, d in per.items():
+        if not d["before"]:
+            continue
+        side = {}
+        for k in ("before", "after"):
+            side[k] = {
+                "count": _q([f["count_span"][0] for f in d[k]]),
+                "span": _q([f["count_span"][1] for f in d[k]]),
+                "gap_share": float(np.mean([f["gaps"][0] for f in d[k]])),
+            }
+        out["classes"][c] = {
+            "n": len(d["before"]),
+            **side,
+            "altered_share": float(np.mean(d["altered"])),
+            "removed_share_mean": float(np.mean(d["removed"])),
+        }
+    cl = out["classes"].values()
+    out["no_new_gaps"] = bool(
+        all(c["after"]["gap_share"] <= c["before"]["gap_share"] + gap_tolerance for c in cl)
+    )
+    med = {k: [c[k]["count"]["p50"] for c in cl] for k in ("before", "after")}
+    out["median_count_range"] = {k: float(max(v) - min(v)) for k, v in med.items()}
+    return out

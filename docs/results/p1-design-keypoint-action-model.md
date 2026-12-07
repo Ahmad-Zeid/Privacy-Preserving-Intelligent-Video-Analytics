@@ -62,6 +62,10 @@ Data evidence: `p1.0-meva-action-data.md` §5–6 (train/val only).
 - [S20] Sagawa et al., Distributionally Robust Neural Networks for Group Shifts: On the Importance
   of Regularization for Worst-Case Generalization, *ICLR* 2020.
 - [B21] Bouthillier et al., Accounting for Variance in Machine Learning Benchmarks, *MLSys* 2021.
+- [BF84] Breiman, Friedman, Olshen & Stone, *Classification and Regression Trees*, Wadsworth 1984
+  (one-standard-error rule, ch. 3).
+- [H09] Hastie, Tibshirani & Friedman, *The Elements of Statistical Learning*, 2nd ed., Springer
+  2009, §7.10 (cross-validation and the one-standard-error rule).
 
 **D-W1. Treat the posed-point count as a candidate shortcut and test for it out of distribution.**
 - [lit] [G20]: shortcuts are decision rules that do well on the standard (i.i.d.) test but fail to
@@ -151,27 +155,55 @@ from these numbers (D-W5).
   really full in MEVA (only long classes have them), per class, and per person-size bin for every
   condition. Without thinning the training draws no extra random number, so the baselines train
   bit-identically for a given seed (tested).
+- **Pre-flight checks (`thinning_checks.py`, `hz-thinning-checks.ipynb`; before any training):**
+  (1) same data as the seed-0 baselines: pose-copy content fingerprint, dataset fingerprint
+  (sample id, split, label) and sizes equal the stored ones; (2) same preprocessing, architecture
+  and evaluation: each seed-0 baseline checkpoint loads strictly into the current model and its
+  re-scoring reproduces the stored `original`, `central_k` and `freeze` results exactly (macro-F1
+  and confusion matrix); (3) per class, on the real training windows, posed count and span
+  (mean, p10/p50/p90) before and after thinning, share of windows altered, share of posed points
+  removed and share with gaps (`thinning.distortion_report`), plus the artifact screen. A variant
+  is approved only if it adds no gaps in any class and passes the screen at every window length.
+  Thinning only shortens, so long classes are altered more by design; that is the intended
+  effect on the cue (class-wise median counts move closer), not a new artifact. The study trains
+  only the approved plan, and only on the commit the checks ran on (`approved_plan`).
+- Interruptions: each run (window × variant × seed) resumes on its own: `last.pt` resumes
+  training to the same result (tested with and without thinning), `best.pt`, `metrics.json` and
+  study files are written atomically, a finished run is only re-scored, a finished study is read
+  back, and a run whose saved config differs from the plan is refused.
 - Limits: `pad_full` holds the person still before and after the activity; a real track shows
   walking or standing, so it is a proxy for deployment, not a copy. Crop-trained models see
   short crops in training, so `central_k` is less out of distribution for them (the ROAR caveat
   of [H19]); their shortcut sensitivity is read from `pad_full`, the count-rule agreement and the
   `freeze` gap (motion still used) rather than from `central_k` alone.
 
-**D-W5. Seeds and the window choice (pre-registered 2026-12-07, before any thinned model).**
+**D-W5. Seeds and the window choice (pre-registered 2026-12-07, before any thinned model;
+revised the same day, before any training, from a worst-case rule).**
 - [lit] [B21]: seed-to-seed variance can be as large as the differences between methods, so
   comparisons need several runs. Every configuration gets seeds 0, 1, 2; results are mean ± SD,
   and each variant is compared with its baseline at the same seed (same initialisation and batch
   order; thinning draws from the per-sample generator, not torch's), reported as paired
   differences.
-- [lit] [S20]: average accuracy can hide poor performance on the shifted groups that matter;
-  they evaluate the worst group. Choice [hyp]: the configuration (window length × thinning) with
-  the highest mean over seeds of its **worst** macro-F1 across `original`, `central_k` and
-  `pad_full` (`freeze` is a control, not a target). A configuration within one SD of the best
-  (the larger SD of the two) is tied; ties go to the shorter window (less latency, less exposure
-  to the fill cue), then to no thinning. Raw `original` macro-F1 alone does not decide.
-- Limits: three seeds give an imprecise SD, and seeds do not capture the variance of the val
-  sample itself [B21]; the one-SD tie margin is a convention, not a test. The choice is made on
-  val; test is scored once, after it (`--eval-test`).
+- Rule (`window_study.select_config`): (1) **realistic performance decides**: mean over seeds of
+  val macro-F1 on the `original` windows; every configuration (window length × thinning) within
+  one standard error of the best is kept. (2) Only among those, `pad_full` (the deployment proxy)
+  breaks the tie, with the same margin. (3) Remaining ties go to the simpler configuration:
+  shorter window (less latency, less exposure to the fill cue), then no thinning. `central_k` and
+  `freeze` are reported as diagnostics and never select.
+- [lit] [BF84], [H09] §7.10: the one-standard-error rule picks the simplest model whose estimated
+  error is within one standard error of the best, because differences smaller than the
+  estimate's own noise are not evidence. The SE of a mean over seeds is SD/√n, the noise of the
+  quantity being compared; an SD margin would describe single runs and treat up to √3 ≈ 1.7 SE as
+  ties. We use the best configuration's SE, as [H09] do.
+- Why not the worst case [S20] (the first version of this rule): [S20] evaluate worst-group
+  accuracy over real subpopulations of the data. Our probes are synthetic interventions:
+  `central_k` also removes real motion, and `pad_full` is an imperfect proxy (D-W4). A worst case
+  over them would let an artificial condition outweigh a real recognition difference, so the
+  probes now act only inside the margin of the realistic metric. Real subgroups (classes, person
+  size, really full windows) are reported, not optimised.
+- Limits: with three seeds the SE is itself imprecise, and seeds do not capture the variance of
+  the val sample [B21]; the one-SE margin is a convention, not a test. The choice is made on val;
+  test is scored once, after it (`--eval-test`).
 
 **D-E. Empty skeleton sequences: never trained on; in evaluation, abstain and count as wrong.**
 - [hyp] project rule, chosen to keep metrics at full coverage and rows aligned for fusion; it

@@ -132,42 +132,41 @@ def rows(values: dict) -> list[dict]:
     return out
 
 
-def test_robust_score_paired_deltas_and_selection_rule():
-    from behavior.actions.window_study import (
-        aggregate,
-        paired_deltas,
-        robust_rows,
-        select_config,
-    )
+def test_paired_deltas_and_selection_rule():
+    from behavior.actions.window_study import aggregate, paired_deltas, select_config
 
-    vals = {}
-    for s in range(3):
-        for c, (b8, b32, crop32) in {
-            "original": (0.56, 0.68, 0.67),
-            "central_k": (0.56, 0.34, 0.60),
-            "pad_full": (0.55, 0.40, 0.62),
-            "freeze": (0.15, 0.20, 0.18),
-        }.items():
-            e = 0.01 * s
-            vals[(8, "base", s, c)] = b8 + e
-            vals[(32, "base", s, c)] = b32 + e
-            vals[(32, "crop", s, c)] = crop32 + e
-    rs = rows(vals)
-    rob = robust_rows(rs)
-    r32 = [r for r in rob if r["frames"] == 32 and r["variant"] == "base"]
-    assert r32[0]["worst_condition"] == "central_k" and r32[0]["n_conditions"] == 3  # freeze out
+    def table(b8, b32, crop32):
+        vals = {}
+        for s in range(3):
+            e = 0.01 * s  # seed effect shared by all configurations: SD 0.01, SE 0.0058
+            for c in b8:
+                vals[(8, "base", s, c)] = b8[c] + e
+                vals[(32, "base", s, c)] = b32[c] + e
+                vals[(32, "crop", s, c)] = crop32[c] + e
+        return rows(vals)
+
+    b8 = {"original": 0.56, "central_k": 0.56, "pad_full": 0.55, "freeze": 0.15}
+    b32 = {"original": 0.68, "central_k": 0.34, "pad_full": 0.40, "freeze": 0.20}
+    crop = {"original": 0.67, "central_k": 0.60, "pad_full": 0.62, "freeze": 0.18}
+    rs = table(b8, b32, crop)
     d = {(x["variant"], x["condition"]): x for x in paired_deltas(rs)}
     assert d[("crop", "central_k")]["delta_mean"] == pytest.approx(0.26)
     assert d[("crop", "central_k")]["delta_sd"] == pytest.approx(0.0)  # same seed offsets
-    agg = {
-        (a["frames"], a["variant"]): a for a in aggregate(rob, "robust_f1", ("frames", "variant"))
+    agg = {(a["frames"], a["variant"], a["condition"]): a for a in aggregate(rs, "macro_f1")}
+    assert agg[(32, "crop", "original")]["n_seeds"] == 3
+    # realistic performance first: crop is 0.01 below base W32, more than one SE (0.0058)
+    sel = select_config(rs)
+    assert sel["selected"] == {"frames": 32, "variant": "base"}  # the probes cannot override
+    # within one SE on original: the deployment proxy breaks the tie
+    crop_tied = {**crop, "original": 0.677}
+    sel = select_config(table(b8, b32, crop_tied))
+    assert {(a["frames"], a["variant"]) for a in sel["within_one_se_original"]} == {
+        (32, "base"),
+        (32, "crop"),
     }
-    assert agg[(32, "crop")]["mean"] == pytest.approx(0.61) and agg[(32, "crop")]["n_seeds"] == 3
-    sel = select_config(rob)
-    assert (sel["selected"]["frames"], sel["selected"]["variant"]) == (32, "crop")
-    # within one SD of the best: the shorter window wins the tie
-    vals2 = {k: (v + 0.05 if k[1] == "base" and k[0] == 8 else v) for k, v in vals.items()}
-    sel2 = select_config(robust_rows(rows(vals2)))
-    assert sel2["selected"]["frames"] == 8
+    assert sel["selected"] == {"frames": 32, "variant": "crop"}
+    # tied on both: the simpler configuration (no thinning)
+    sel = select_config(table(b8, b32, {**crop_tied, "pad_full": 0.397}))
+    assert sel["selected"] == {"frames": 32, "variant": "base"}
     with pytest.raises(ValueError):
-        select_config(rob, min_seeds=4)
+        select_config(rs, min_seeds=4)

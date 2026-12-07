@@ -56,6 +56,14 @@ def git_state() -> dict:
     }
 
 
+def write_atomic(path: Path, text: str) -> None:
+    """Write via a temporary file, so an interruption never leaves a partial file that looks
+    finished (metrics.json and study files mark a run as done)."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    tmp.replace(path)
+
+
 def set_seed(seed: int) -> None:
     random.seed(seed)
     np.random.seed(seed)
@@ -310,8 +318,9 @@ def _train(config, pose_dir, out_dir, seed, use_wandb, device, eval_test) -> dic
                     "seed": seed,
                     "epoch": epoch,
                 },
-                out_dir / "best.pt",
+                out_dir / "best.pt.tmp",
             )
+            (out_dir / "best.pt.tmp").replace(out_dir / "best.pt")  # never a half-written best.pt
         save_last(
             out_dir,
             model,
@@ -333,7 +342,7 @@ def _train(config, pose_dir, out_dir, seed, use_wandb, device, eval_test) -> dic
         probs = predict_probs(model, ds[split], device, tc["batch_size"])
         save_probs(out_dir / f"{split}_probs.npz", ds[split], probs, classes)
         results[split] = evaluate(probs, ds[split], classes) if len(ds[split]) else None
-    (out_dir / "metrics.json").write_text(json.dumps(results, indent=2, default=str))
+    write_atomic(out_dir / "metrics.json", json.dumps(results, indent=2, default=str))
     if run:
         run.summary.update(
             {
