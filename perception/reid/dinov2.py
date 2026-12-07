@@ -8,6 +8,8 @@ Weights: Meta's official DINOv2 release via torch.hub (Apache 2.0). No extra pip
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import torch
 
@@ -20,6 +22,34 @@ HUB_REPO = "facebookresearch/dinov2"
 def load_dinov2(name: str = "dinov2_vits14") -> torch.nn.Module:
     """Download (first time only, then cached) and build a pretrained DINOv2 backbone."""
     return torch.hub.load(HUB_REPO, name)
+
+
+def load_finetuned(
+    weights: str | Path, name: str = "dinov2_vits14", backbone=None
+) -> torch.nn.Module:
+    """DINOv2 with the weights of a MEVID fine-tuning run (`model.pth` from `train_dinov2.py`).
+
+    That file holds a `DINOv2ReID` state dict ("backbone.*" plus the training-only classifier). Only
+    the backbone is kept: the tracker compares embeddings and never needs the 104-person classifier.
+    `backbone`: an already built model to load into (tests use a fake one, no download).
+    """
+    state = torch.load(weights, map_location="cpu", weights_only=True)
+    prefix = "backbone."
+    kept = {k[len(prefix) :]: v for k, v in state.items() if k.startswith(prefix)}
+    if not kept:
+        raise ValueError(f"{weights} has no '{prefix}*' tensors: not a train_dinov2.py model.pth")
+    model = backbone if backbone is not None else load_dinov2(name)
+    model.load_state_dict(kept)  # strict: every backbone tensor must be there
+    return model
+
+
+def embedder_from_config(cfg: dict) -> DINOv2Embedder:
+    """The tracker's re-ID model from `tracking.reid` in configs/perception.yaml: fine-tuned weights
+    if `weights` is set, else Meta's frozen ones."""
+    size = tuple(cfg["image_size"])
+    if cfg.get("weights"):
+        return DINOv2Embedder(image_size=size, model=load_finetuned(cfg["weights"], cfg["model"]))
+    return DINOv2Embedder(name=cfg["model"], image_size=size)
 
 
 class DINOv2Embedder:
