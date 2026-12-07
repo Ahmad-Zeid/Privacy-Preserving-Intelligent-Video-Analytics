@@ -47,3 +47,12 @@ def test_gain_range_tells_real_gains_from_luck():
     assert real["gain"] > 0.4 and 0 < real["low"] <= real["high"]
     same = gain_range([half], [half], n=50)
     assert same == {"gain": 0.0, "low": 0.0, "high": 0.0, "videos": 20}
+
+
+def test_ignored_boxes_count_as_neither_right_nor_wrong():
+    # 2 labels; detections by score: right, ignored (in a crowd region), wrong, right.
+    right = np.array([[True, True, False, True]])
+    ignored = np.array([[False, True, False, False]])
+    m = ClassMatches([0.9, 0.8, 0.7, 0.6], right, [0, 0, 0, 0], [2.0], ignored)
+    # Without the ignored box: right, wrong, right -> precision 1 up to recall 0.5, then 2/3.
+    assert abs(m.ap(np.ones(1)) - (51 * 1 + 50 * (2 / 3)) / 101) < 1e-9

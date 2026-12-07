@@ -1,0 +1,183 @@
+"""Score tracker versions on golden set B (P4): HOTA / IDF1 / MOTA for people and bags.
+
+python -m perception.tracking.eval_golden_b --gt-root DRIVE/labels/golden_B/ground_truth \
+    --videos-dir ~/meva --out-dir runs/tracking-golden-b [--finetuned-weights model.pth]
+
+For each window of data/splits/golden_tracking_windows.csv: read the clip (downloaded from MEVA
+into --videos-dir if missing), run the pipeline's detector, pose and head blur ONCE at its own
+fps (configs/perception.yaml `sample_fps`), then every version of
+configs/tracking/golden_b_variants.yaml on the same detections. Only the 50 labeled frames (5 fps)
+are scored, in the labeled 1280-px frames' pixels. Writes the tracker files and metrics.json
+(git commit, configs, scores, stitching joins).
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import csv
+import json
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+import yaml
+
+from evaluation.team1.tracking_metrics import drop_ignored, mot_rows, read_gt, score, write_rows
+
+REPO = Path(__file__).resolve().parents[2]
+SETS = {"GoldenB_person": "person", "GoldenB_bag": "bag"}  # golden B set -> tracking group
+GT_WIDTH = 1280  # golden B frames are saved 1280 px wide
+
+
+def deep_merge(base: dict, extra: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in extra.items():
+        nested = isinstance(v, dict) and v and isinstance(out.get(k), dict)
+        out[k] = deep_merge(out[k], v) if nested else v
+    return out
+
+
+def labeled_frames(first: int, fps: float, window: dict) -> dict[int, int]:
+    """Source frame -> labeled frame number (1..n), as golden_tracking.window_frames."""
+    step = round(fps / float(window["sample_fps"]))
+    n = round((float(window["end_s"]) - float(window["start_s"])) * float(window["sample_fps"]))
+    return {first + k * step: k + 1 for k in range(n)}
+
+
+def perceive(video: Path, window: dict, cfg: dict, detector, blurrer):
+    """[(source frame, head-blurred BGR frame, sv.Detections)] at sample_fps, and frame info."""
+    import cv2
+
+    cap = cv2.VideoCapture(str(video))
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    w, h = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    step = max(1, round(fps / cfg["sample_fps"]))
+    first = round(float(window["start_s"]) * fps)
+    last = round(float(window["end_s"]) * fps)
+    for _ in range(first):  # read in order: seeking is not exact in every video format
+        cap.grab()
+    frames = []
+    for f in range(first, last):
+        ok, frame = cap.read()
+        if not ok:
+            break
+        if (f - first) % step:
+            continue
+        det = detector(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+        det.xyxy = np.clip(det.xyxy, 0, [w, h, w, h])
+        person = det.data["cls"] == "person"
+        kpts, heads = np.full((len(det), 17, 3), np.nan), np.full((len(det), 4), np.nan)
+        kpts[person], heads[person] = blurrer(frame, det.xyxy[person])  # blurs `frame` in place
+        det.data["kpts"], det.data["head"] = kpts, heads
+        frames.append((f, frame, det))
+    cap.release()
+    return frames, labeled_frames(first, fps, window), fps / step, w
+
+
+def track(frames, fps: float, tcfg: dict, embedder):
+    """Run one tracker version: [(source frame, id, class, box, conf)] and the stitching joins."""
+    from perception.tracking.grouped_bytetrack import GroupedTracker
+    from perception.tracking.reid_relink import ReidRelinker
+    from perception.tracking.stitch import TrackletStitcher
+
+    tracker = GroupedTracker(tcfg, fps)
+    reid, stitch = tcfg["reid"], tcfg["stitch"]
+    relinker = stitcher = None
+    if reid.get("enabled"):
+        relinker = ReidRelinker(reid, fps, tcfg["lost_track_seconds"], embedder=embedder)
+    if stitch.get("enabled"):
+        stitcher = TrackletStitcher(
+            stitch, reid["classes"], reid["min_box_height_px"], fps, embedder
+        )
+    out = []
+    for f, frame, det in frames:
+        d = tracker(copy.deepcopy(det))
+        if relinker is not None:
+            d = relinker(d, frame)
+        if stitcher is not None:
+            stitcher.observe(d, frame)
+        if d is not None:
+            ids, cls = d.tracker_id.tolist(), d.data["cls"]
+            rows = zip(ids, cls, d.xyxy, d.confidence, strict=True)
+            out += [(f, t, c, b, s) for t, c, b, s in rows]
+    if stitcher is None:
+        return out, []
+    remap = stitcher.solve()
+    return [(f, remap.get(t, t), c, b, s) for f, t, c, b, s in out], stitcher.links
+
+
+def run(gt_root: Path, videos_dir: Path, out_dir: Path, config: Path, variants: Path,
+        finetuned_weights: str | None) -> dict:  # fmt: skip
+    from perception.detector.rfdetr_detector import Detector
+    from perception.labeling.sam3_labels import clip_url
+    from perception.privacy.head_blur import HeadBlurrer
+    from perception.reid.dinov2 import embedder_from_config
+    from serving.pipeline.run import git_commit
+
+    cfg = yaml.safe_load(config.read_text())
+    versions = yaml.safe_load(variants.read_text())["variants"]
+    windows = list(csv.DictReader(open(REPO / "data/splits/golden_tracking_windows.csv")))
+    reid = cfg["tracking"]["reid"]
+    embedders = {"frozen": embedder_from_config(reid | {"weights": None})}
+    if finetuned_weights:
+        embedders["finetuned"] = embedder_from_config(reid | {"weights": finetuned_weights})
+    detector, blurrer = Detector(cfg["detector"]), HeadBlurrer(cfg["privacy"])
+    groups = cfg["tracking"]["groups"]
+    joins: dict[str, dict] = {v: {} for v in versions}
+
+    videos_dir.mkdir(parents=True, exist_ok=True)
+    for n, window in enumerate(windows, 1):
+        seq = f"{n}_{window['clip']}"
+        video = videos_dir / f"{window['clip']}.r13.avi"
+        if not video.exists():
+            print(f"downloading {window['clip']}", flush=True)
+            urllib.request.urlretrieve(clip_url(window["clip"]), video)
+        frames, frame_map, fps, width = perceive(video, window, cfg, detector, blurrer)
+        print(f"{seq}: {len(frames)} frames", flush=True)
+        for name, v in versions.items():
+            tcfg = deep_merge(cfg["tracking"], v.get("tracking", {}))
+            emb = embedders[v.get("reid_weights", "frozen")]
+            boxes, joins[name][seq] = track(frames, fps, tcfg, emb)
+            for set_name, group in SETS.items():
+                kept = [(f, t, b, s) for f, t, c, b, s in boxes if c in groups[group]]
+                rows = mot_rows(kept, frame_map, GT_WIDTH / width)
+                gt = read_gt(gt_root / f"{set_name}-test" / seq / "gt" / "gt.txt")
+                write_rows(out_dir / set_name / name / f"{seq}.txt", drop_ignored(rows, gt))
+
+    scores = {
+        s: {name: score(gt_root / f"{s}-test", out_dir / s / name) for name in versions}
+        for s in SETS
+    }
+    result = {
+        "git_commit": git_commit(), "config": cfg, "variants": versions,
+        "finetuned_weights": finetuned_weights, "scores": scores, "stitch_joins": joins,
+    }  # fmt: skip
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "metrics.json").write_text(json.dumps(result, indent=2, default=str) + "\n")
+    for s in SETS:
+        for name in versions:
+            c = scores[s][name]["combined"]
+            print(
+                f"{s:15} {name:26} HOTA {c['HOTA']:5.1f} IDF1 {c['IDF1']:5.1f} "
+                f"MOTA {c['MOTA']:6.1f} recall {c['recall']:5.1f} "
+                f"precision {c['precision']:5.1f} IDSW {c['IDSW']} FP {c['FP']}"
+            )
+    return result
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
+    p.add_argument("--gt-root", type=Path, required=True, help="golden_B/ground_truth")
+    p.add_argument("--videos-dir", type=Path, required=True, help="MEVA clips (fetched if missing)")
+    p.add_argument("--out-dir", type=Path, required=True)
+    p.add_argument("--config", type=Path, default=REPO / "configs/perception.yaml")
+    variants = REPO / "configs/tracking/golden_b_variants.yaml"
+    p.add_argument("--variants", type=Path, default=variants)
+    p.add_argument("--finetuned-weights", help="model.pth of a train_dinov2.py run")
+    a = p.parse_args(argv)
+    run(a.gt_root, a.videos_dir, a.out_dir, a.config, a.variants, a.finetuned_weights)
+
+
+if __name__ == "__main__":
+    main()

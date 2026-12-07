@@ -1,0 +1,13 @@
+# Alternatives to Team 2's MEVA split, compared in decision 0008.
+# Used by data/scripts/simulate_split_alternatives.py. Seed, tries and the 70/15/15 window target come
+# from Team 2's make_split.py itself, so they are not repeated here.
+
+make_split_ref: origin/mariam/meva-split # git ref holding data/scripts/make_split.py
+halfday:
+  split_hour: 13 # morning block = clips starting before 13:00
+  min_gap_hours: 2 # a date's two blocks stay separate only if at least this far apart
+buffer_hours: 1 # drop train/valid clips starting within this many hours of a test hour, same date
+criteria: # what a split must meet
+  test_clip_share: [0.15, 0.25]
+  test_sites: [school, bus, hospital]
+  min_windows_valid_and_test: { transfer: 100 }

@@ -12,16 +12,21 @@ class GroupedTracker:
         from trackers import ByteTrackTracker
 
         self.groups = {g: set(classes) for g, classes in cfg["groups"].items()}
-        self.trackers = {
-            g: ByteTrackTracker(
+        overrides = cfg.get("group_overrides") or {}  # e.g. lower thresholds for small bags
+        if unknown := set(overrides) - set(self.groups):
+            raise ValueError(f"group_overrides for unknown groups: {sorted(unknown)}")
+        self.trackers = {}
+        self.duplicate_iou = {}  # per group; None: keep every box
+        for g in self.groups:
+            c = cfg | overrides.get(g, {})
+            self.duplicate_iou[g] = c.get("duplicate_iou")
+            self.trackers[g] = ByteTrackTracker(
                 frame_rate=fps,
-                lost_track_buffer=round(cfg["lost_track_seconds"] * fps),
-                track_activation_threshold=cfg["track_activation_threshold"],
-                high_conf_det_threshold=cfg["high_conf_det_threshold"],
-                minimum_consecutive_frames=cfg["minimum_consecutive_frames"],
+                lost_track_buffer=round(c["lost_track_seconds"] * fps),
+                track_activation_threshold=c["track_activation_threshold"],
+                high_conf_det_threshold=c["high_conf_det_threshold"],
+                minimum_consecutive_frames=c["minimum_consecutive_frames"],
             )
-            for g in self.groups
-        }
         self._ids: dict[tuple[str, int], int] = {}  # (group, tracker's own id) -> video-wide id
 
     def __call__(self, det):
@@ -34,7 +39,10 @@ class GroupedTracker:
 
         parts = []
         for g, classes in self.groups.items():
-            d = self.trackers[g].update(det[np.isin(det.data["cls"], list(classes))])
+            d = det[np.isin(det.data["cls"], list(classes))]
+            if (iou := self.duplicate_iou[g]) is not None:
+                d = d[keep_non_duplicates(d.xyxy, d.confidence, iou)]
+            d = self.trackers[g].update(d)
             d = d[d.tracker_id >= 0]  # -1 = not confirmed yet
             if len(d):
                 d.tracker_id = np.array(
@@ -42,3 +50,32 @@ class GroupedTracker:
                 )
                 parts.append(d)
         return sv.Detections.merge(parts) if parts else None
+
+
+def keep_non_duplicates(
+    xyxy: np.ndarray, conf: np.ndarray | None, iou_threshold: float
+) -> np.ndarray:
+    """Indices of the boxes to keep when the detector draws one object twice.
+
+    Two boxes in one group that overlap with IoU >= `iou_threshold` are the same object (the
+    detector has no class-agnostic NMS, so e.g. a bag can come out twice): keep the more confident
+    one. The threshold is high on purpose: people standing close overlap for real (IoU up to ~0.8
+    in MEVA crowds) and must both stay.
+    """
+    n = len(xyxy)
+    if n < 2:
+        return np.arange(n)
+    order = np.argsort(-(conf if conf is not None else np.ones(n)), kind="stable")
+    area = (xyxy[:, 2] - xyxy[:, 0]) * (xyxy[:, 3] - xyxy[:, 1])
+    keep: list[int] = []
+    for i in order:
+        if keep:
+            k = np.array(keep)
+            lo = np.maximum(xyxy[k, :2], xyxy[i, :2])  # top-left of the intersection
+            hi = np.minimum(xyxy[k, 2:], xyxy[i, 2:])  # bottom-right
+            inter = np.clip(hi - lo, 0, None).prod(axis=1)
+            iou = inter / np.maximum(area[k] + area[i] - inter, 1e-9)
+            if (iou >= iou_threshold).any():
+                continue
+        keep.append(int(i))
+    return np.array(sorted(keep), dtype=int)
