@@ -1,6 +1,8 @@
 """Video -> tracks.jsonl (Team 1 baseline pipeline).
 
 Order (must not change): decode at sample_fps -> detect -> pose -> BLUR HEADS -> track -> write.
+With `tracking.stitch.enabled`, the track pieces of one person are joined after the last frame and
+tracks.jsonl is rewritten with the joined ids (same format).
 
 python -m perception.run VIDEO --out tracks.jsonl [--blurred-video b.mp4] [--start 180 --end 200]
 """
@@ -8,6 +10,8 @@ python -m perception.run VIDEO --out tracks.jsonl [--blurred-video b.mp4] [--sta
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import time
 from pathlib import Path
 
@@ -20,6 +24,7 @@ from perception.detector.rfdetr_detector import Detector
 from perception.privacy.head_blur import HeadBlurrer
 from perception.tracking.grouped_bytetrack import GroupedTracker
 from perception.tracking.reid_relink import ReidRelinker
+from perception.tracking.stitch import TrackletStitcher
 from perception.tracks_writer import frame_record
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[1] / "configs" / "perception.yaml"
@@ -46,10 +51,19 @@ def run(
     blurrer = HeadBlurrer(cfg["privacy"])
     tracker = GroupedTracker(cfg["tracking"], fps=src_fps / step)
     reid_cfg = cfg["tracking"].get("reid", {})
-    relinker = None
+    stitch_cfg = cfg["tracking"].get("stitch", {})
+    relinker = stitcher = embedder = None
+    if reid_cfg.get("enabled") or stitch_cfg.get("enabled"):
+        from perception.reid.dinov2 import embedder_from_config
+
+        embedder = embedder_from_config(reid_cfg)  # one re-ID model, shared by both steps
     if reid_cfg.get("enabled"):
         lost_s = cfg["tracking"]["lost_track_seconds"]  # re-link only after ByteTrack gives up
-        relinker = ReidRelinker(reid_cfg, fps=src_fps / step, min_lost_seconds=lost_s)
+        relinker = ReidRelinker(reid_cfg, fps=src_fps / step, min_lost_seconds=lost_s,
+                                embedder=embedder)  # fmt: skip
+    if stitch_cfg.get("enabled"):
+        stitcher = TrackletStitcher(stitch_cfg, reid_cfg["classes"], reid_cfg["min_box_height_px"],
+                                    fps=src_fps / step, embedder=embedder)  # fmt: skip
     writer = None
     out.parent.mkdir(parents=True, exist_ok=True)
     if blurred_video:
@@ -82,6 +96,8 @@ def run(
             tracked = tracker(det)
             if relinker is not None:
                 tracked = relinker(tracked, frame)  # frame is already head-blurred
+            if stitcher is not None:
+                stitcher.observe(tracked, frame)  # frame is already head-blurred
             t = frame_idx / src_fps
             if tracked is None:
                 rec = TracksFrame(video_id=video_id, frame=frame_idx, t=round(t, 3), tracks=[])
@@ -100,7 +116,25 @@ def run(
     print(f"{n} frames in {dt:.1f}s ({n / dt:.1f} fps) -> {out}")
     if relinker is not None:
         print(f"re-ID gave {len(relinker.links)} lost people their old id back")
+    if stitcher is not None:
+        remap = stitcher.solve()
+        rewrite_ids(out, remap)
+        print(f"stitching joined {len(stitcher.links)} track pieces: {stitcher.links}")
     return n
+
+
+def rewrite_ids(path: Path, remap: dict[int, int]) -> None:
+    """Rewrite tracks.jsonl in place with `remap` ({old id: new id}); every line stays valid."""
+    if not remap:
+        return
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with open(path, encoding="utf-8") as src, open(tmp, "w", encoding="utf-8") as dst:
+        for line in src:
+            rec = json.loads(line)
+            for t in rec["tracks"]:
+                t["track_id"] = remap.get(t["track_id"], t["track_id"])
+            dst.write(TracksFrame.model_validate(rec).model_dump_json(exclude_none=True) + "\n")
+    os.replace(tmp, path)
 
 
 def main(argv: list[str] | None = None) -> None:
