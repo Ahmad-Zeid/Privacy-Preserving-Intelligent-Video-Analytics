@@ -658,6 +658,8 @@ perception = [
     { name = "opencv-python-headless" },
     { name = "rfdetr" },
     { name = "rtmlib" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "supervision" },
     { name = "torch" },
     { name = "torchvision" },
@@ -679,6 +681,8 @@ dev = [
     { name = "pre-commit" },
     { name = "pytest" },
     { name = "ruff" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 
 [package.metadata]
@@ -696,6 +700,7 @@ requires-dist = [
     { name = "rfdetr", marker = "extra == 'perception'", specifier = ">=1.12" },
     { name = "rtmlib", marker = "extra == 'behavior'", specifier = ">=0.0.13" },
     { name = "rtmlib", marker = "extra == 'perception'", specifier = ">=0.0.13" },
+    { name = "scipy", marker = "extra == 'perception'", specifier = ">=1.11" },
     { name = "supervision", marker = "extra == 'perception'", specifier = ">=0.25" },
     { name = "torch", marker = "extra == 'behavior'", specifier = ">=2.4" },
     { name = "torch", marker = "extra == 'perception'", specifier = ">=2.4" },
@@ -714,6 +719,7 @@ dev = [
     { name = "pre-commit", specifier = ">=3.7" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.6" },
+    { name = "scipy", specifier = ">=1.11" },
 ]
 
 [[package]]

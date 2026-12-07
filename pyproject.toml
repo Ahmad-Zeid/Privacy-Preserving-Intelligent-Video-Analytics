@@ -25,6 +25,7 @@ perception = [
     "rtmlib>=0.0.13",
     # ByteTrack moved out of supervision (removed in 0.31) into Roboflow's `trackers` (Apache 2.0).
     "trackers>=2.7",
+    "scipy>=1.11",
 ]
 # Team 2: action recognition and ownership models.
 behavior = [
@@ -53,6 +54,7 @@ dev = [
     "ruff>=0.6",
     "pre-commit>=3.7",
     "nbstripout>=0.7",
+    "scipy>=1.11",
 ]
 
 [build-system]
