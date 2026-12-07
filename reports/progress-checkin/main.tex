@@ -148,9 +148,8 @@ All data is public (CC BY 4.0); videos, labels and weights stay on a private dri
   180 clips (5.6k frames) done; the rest on an AWS L40S, 2.8$\times$ faster than Colab.
   \item \textbf{MEVID}~\cite{davila2023mevid}: re-ID on MEVA people. Train: 104 people, 6,338 tracklets;
   test: 54 people, 316 query tracklets.
-  \item \textbf{Golden sets} (P2), hand-corrected in CVAT and frozen with checksums. \textbf{A} (detection): 100 frames, one per test clip, random and stratified by site; 874 boxes (750 people, 124 bags) and 103 ignore regions. \textbf{B} (tracking): 6 windows of 10\,s at 5\,fps; 25 people (1,040 boxes), 18 bags (761). \textbf{C} (demo, for Team~2): G330, G331, chosen by hand.
+  \item \textbf{Golden test sets} the 111 test clips, (P2), hand-corrected in CVAT and frozen with checksums. \textbf{A} (detection): 100 frames, one per test clip, random and stratified by site. \textbf{B} (tracking): 6 windows of 10\,s at 5\,fps.
 \end{itemize}
-All golden sets come from the 111 test clips, which the training code refuses to use.
 
 % =====================================================================
 \section{Approach and Evaluation Plan}
