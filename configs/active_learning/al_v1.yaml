@@ -1,0 +1,35 @@
+# P2: active learning for RF-DETR. Used by perception/active_learning/.
+# Each round, every strategy picks frames from the pool; Nour corrects their SAM 3 drafts in CVAT; RF-DETR
+# is fine-tuned on that strategy's corrected frames so far and scored on golden A.
+# Changed something that affects picks or training? Change `name` too, so runs never mix.
+
+name: al-v1 # run folder: <runs>/<name>/
+seed: 0
+
+# The 4 pipeline classes. SAM 3's briefcase and shopping bag boxes count as handbag (golden A's rule,
+# golden detection guide §2); SAM 3's other classes are dropped. Drafts, corrections, training,
+# validation and the disagreement score all use these 4.
+classes: [person, backpack, handbag, suitcase]
+merge: {briefcase: handbag, shopping bag: handbag}
+
+# Pool: training frames that SAM 3 already labeled. Never rerun SAM 3 for this.
+pseudo_labels: labels/sam3_pseudo_v4 # under data_root; its train/ split is the pool
+train_clips: data/splits/detector_train.txt # in the repo; every pool frame's clip must be listed here
+pool_every: 1 # keep every n-th frame of each clip (2 halves the pool if scoring is too slow)
+
+student:
+  model: medium # RF-DETR size (N-L only: license)
+  checkpoint: null # null: plain COCO RF-DETR. Fixed for the whole experiment
+
+strategies: [random, least_confident, disagreement] # also the CVAT job order: a shared frame goes in the first
+rounds: 3
+frames_per_round: 20 # per strategy per round
+max_per_clip: 1 # per strategy per round; a clip may come back in a later round, a frame never
+
+least_confident:
+  min_score: 0.05 # RF-DETR boxes below this are not counted (u = min(p, 1 - p) is near 0 there anyway)
+disagreement:
+  iou: 0.5 # a SAM 3 box and an RF-DETR box match at IoU >= this, same class
+  student_threshold: 0.5 # RF-DETR boxes below this count as "not found" (SAM 3's own threshold is 0.5)
+
+golden: configs/detector/golden_A_scoring.yaml # in the repo: golden A's folder, split and class renames
