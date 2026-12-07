@@ -57,8 +57,9 @@ resource "aws_security_group" "train" {
 
 resource "aws_instance" "train" {
   count                  = local.train ? 1 : 0
-  ami                    = data.aws_ami.gpu.id
+  ami                    = var.train_ami != "" ? var.train_ami : data.aws_ami.gpu.id
   instance_type          = var.train_instance_type
+  availability_zone      = var.train_zone != "" ? var.train_zone : null
   iam_instance_profile   = aws_iam_instance_profile.train[0].name
   vpc_security_group_ids = [aws_security_group.train[0].id]
 

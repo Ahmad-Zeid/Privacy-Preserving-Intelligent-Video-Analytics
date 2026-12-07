@@ -50,3 +50,15 @@ variable "train_disk_gb" {
   type        = number
   default     = 150
 }
+
+variable "train_zone" {
+  description = "Zone for the training computer, e.g. eu-central-1a. Another zone helps when AWS has no free GPU (InsufficientInstanceCapacity); changing it replaces the computer"
+  type        = string
+  default     = ""
+}
+
+variable "train_ami" {
+  description = "Start the training computer from this image (e.g. a copy of the old one, to keep its files when moving zones). \"\": the plain GPU image"
+  type        = string
+  default     = ""
+}
