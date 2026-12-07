@@ -36,13 +36,24 @@ the keypoint (P1, ST-GCN) vs RGB comparison, and its per-class probabilities fee
 |---|---|---|---|---|---|
 | Qwen3-VL-4B zero-shot (baseline) | none | no | – | 0.26* | – |
 | **MViTv2-S** | 35% (7,722 clips) | Team 1 | 6 | **0.772** | **0.813** |
-| MViTv2-S | 35% (same clips) | none | 6 | pending | pending |
+| MViTv2-S | 35% (same clips) | none | 6 | 0.816 | 0.851 |
 | MViTv2-S | 100% (22,319 clips) | Team 1 | 5 | pending | pending |
 
 \* Earlier 6-class version of the split, 148 val windows; not directly comparable.
 
-Training curve (blurred, 35%): val macro-F1 0.513, 0.709, 0.741, 0.749, 0.768, 0.772 over the 6
-epochs; train loss 1.30 → 0.21. Val still rising at the end, so no sign of overfitting yet.
+Training curves (val macro-F1 per epoch, 35% of train):
+- blurred: 0.513, 0.709, 0.741, 0.749, 0.768, 0.772 (train loss 1.30 → 0.21)
+- unblurred: 0.612, 0.738, 0.789, 0.799, 0.813, 0.816 (train loss 1.23 → 0.17)
+
+Both still rising slightly at the end, so no sign of overfitting yet.
+
+### Cost of the head blur
+Same model, same 7,722 training clips, same settings, only the blur differs:
+**0.816 − 0.772 = 0.044 val macro-F1** (accuracy 0.851 → 0.813). The blurred model keeps about
+95% of the unblurred score (0.772 / 0.816) while heads are pixelated. One seed each, so a
+difference of ±0.01–0.02 would be within noise; 0.044 is larger than that, and extra seeds are
+planned to confirm it. A likely reason for the gap: head direction helps tell enter from exit and
+the direction of an action, and the blur removes it.
 
 ### Per class (blurred, 35%, val)
 | Class | n | Precision | Recall | F1 |
@@ -76,6 +87,9 @@ pick_up → put_down 80, carry → put_down 55, exit → enter 47.
 - No background class: every window is forced into one of the 8 classes.
 - One seed so far; extra seeds are planned.
 
+Code: `mariam/mvit-actions` at commit `fcf9874` (the runs used the same code before it was
+reformatted for the repo's line-length check).
+
 ## Reproduce
 ```
 python data/scripts/extract_clips.py meva_windows_v1.jsonl.gz --out CLIPS --split train
@@ -86,4 +100,4 @@ Outputs per run (not committed): `best.pt`, `last.pt`, `history.csv`, `metrics.j
 `val_probs.npz` (and `test_metrics.json`, `test_probs.npz` after `--eval-test`).
 
 ## Next
-Unblurred run (blur cost), full-data run, one test evaluation, extra seeds, late fusion with P1.
+Full-data blurred run, one test evaluation, extra seeds, late fusion with P1.
