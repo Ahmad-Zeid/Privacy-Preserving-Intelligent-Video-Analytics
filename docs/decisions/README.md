@@ -19,3 +19,4 @@ agreement from both teams.
 | [0006](0006-agent-instructions.md) | AGENTS.md is the shared source of project context; personal config stays local | Accepted |
 | [0007](0007-team1-work-split.md) | Team 1 work split: two workstreams (detection, identity), four roles P1–P4 | Accepted |
 | [0008](0008-golden-test-set-sampling.md) | Golden test set: seeded sample stratified by site (100 detection frames, 6 tracking windows) + 2 chosen event clips | Proposed — needs both teams |
+| [0009](0009-split-id-lists-size-limit.md) | One 2 MB file limit (pre-commit and CI) so split ID lists fit; amends 0003's 1 MB | Proposed — needs both teams |
