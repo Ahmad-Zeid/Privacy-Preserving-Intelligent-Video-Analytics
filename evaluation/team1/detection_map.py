@@ -3,6 +3,8 @@
     from evaluation.team1.detection_map import compare
     compare("small", dataset_dir, out="scores.json")                           # ready-made only
     compare("small", dataset_dir, out="scores.json", checkpoint="best.pth")    # both
+    # golden A (configs/detector/golden_A_scoring.yaml): split "test", briefcase scored as handbag
+    compare("medium", golden_dir, out="scores.json", checkpoint="best.pth", **golden_settings)
 
 Every model is scored twice: on the clean pictures, and on the same pictures made to look like a bad
 camera. The gain from fine-tuning comes with a 95% range: if it is all above 0, it isn't luck.
@@ -29,10 +31,17 @@ METRICS = ("AP", "AP50", "AP_small")
 RECALLS = np.linspace(0, 1, 101)
 
 
-def to_results(image_id: int, xyxy, scores, names, category_ids: dict[str, int]) -> list[dict]:
-    """One image's detections as COCO results. Classes the dataset doesn't have are dropped."""
+def to_results(
+    image_id: int, xyxy, scores, names, category_ids: dict[str, int], rename: dict | None = None
+) -> list[dict]:
+    """One image's detections as COCO results. Classes the dataset doesn't have are dropped.
+
+    `rename` scores a predicted class as another, e.g. briefcase as handbag on golden A, whose
+    handbag includes briefcases and shopping bags (golden detection guide §8).
+    """
     out = []
     for (x0, y0, x1, y1), s, n in zip(np.asarray(xyxy, float), scores, names, strict=True):
+        n = (rename or {}).get(n, n)
         if n in category_ids:
             box = [x0, y0, x1 - x0, y1 - y0]
             out.append({"image_id": image_id, "category_id": category_ids[n]})
@@ -146,7 +155,7 @@ def class_matches(ev) -> list[ClassMatches]:
     return out
 
 
-def evaluate(model, dataset_dir: Path, split: str, damaged: bool):
+def evaluate(model, dataset_dir: Path, split: str, damaged: bool, rename: dict | None = None):
     """Run a model on every picture of a split and match its boxes to the labels (COCOeval)."""
     import cv2
     from pycocotools.coco import COCO
@@ -162,7 +171,7 @@ def evaluate(model, dataset_dir: Path, split: str, damaged: bool):
             bgr = damage(bgr, image["file_name"])
         det = model.predict(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), threshold=0.001)
         names = det.data["class_name"]
-        results += to_results(image["id"], det.xyxy, det.confidence, names, category_ids)
+        results += to_results(image["id"], det.xyxy, det.confidence, names, category_ids, rename)
     coco.dataset.setdefault("info", {})
     ev = COCOeval(coco, coco.loadRes(results), "bbox")
     ev.evaluate()
@@ -176,6 +185,7 @@ def compare(
     out: str | Path,
     checkpoint: str | Path | None = None,
     split: str = "valid",
+    rename: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Score the ready-made model, and the fine-tuned one if given. Prints a table, saves JSON."""
     import rfdetr
@@ -186,6 +196,7 @@ def compare(
     ann = Path(dataset_dir) / split / "_annotations.coco.json"
     run: dict[str, Any] = {"git_commit": git_commit(), "model": size, "split": split}
     run |= {"dataset": str(dataset_dir), "checkpoint": str(checkpoint) if checkpoint else None}
+    run["rename"] = rename or {}
     run["labels_sha256"] = hashlib.sha256(ann.read_bytes()).hexdigest()[:12]
     models = {"ready_made": cls}
     if checkpoint:
@@ -194,7 +205,8 @@ def compare(
     for name, load in models.items():
         model, run[name] = load(), {}
         for pictures in matches:
-            ev = evaluate(model, Path(dataset_dir), split, damaged=pictures == "damaged")
+            hurt = pictures == "damaged"
+            ev = evaluate(model, Path(dataset_dir), split, damaged=hurt, rename=rename)
             classes = [ev.cocoGt.cats[i]["name"] for i in ev.params.catIds]
             run[name][pictures] = summarize(ev.eval["precision"], classes, known)
             # The gain only counts objects the original model knows: it can't find the others.
