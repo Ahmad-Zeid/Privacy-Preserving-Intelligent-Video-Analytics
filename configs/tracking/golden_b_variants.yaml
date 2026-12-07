@@ -1,0 +1,26 @@
+# P4: tracker versions scored on golden set B by perception/tracking/eval_golden_b.py.
+# Each version = configs/perception.yaml `tracking` with these keys replaced (nested keys merged).
+# `reid_weights`: frozen (Meta's DINOv2) or finetuned (--finetuned-weights, MEVID, heads blurred).
+# Every version runs on the same detections, pose and head blur, so only the tracker differs.
+
+variants:
+  bytetrack: # main before Dec 7: one bar (0.5) for people and bags, every box kept
+    tracking: { duplicate_iou: null, group_overrides: {}, stitch: { enabled: false } }
+  bytetrack+bag_bar: # bags start tracks at the detector's own bar (0.2)
+    tracking:
+      duplicate_iou: null
+      group_overrides: { bag: { duplicate_iou: null, minimum_consecutive_frames: 2 } }
+      stitch: { enabled: false }
+  bytetrack+bag_bar+dedupe: # + one box per object (people IoU 0.9, bags 0.5)
+    tracking:
+      group_overrides: { bag: { minimum_consecutive_frames: 2 } }
+      stitch: { enabled: false }
+  bytetrack+bag_bar+dedupe+bag_wait: # + a bag must be seen 0.5 s before it gets an ID
+    tracking: { stitch: { enabled: false } }
+  +relink_finetuned: # + the online re-linker (first crop only)
+    tracking: { stitch: { enabled: false }, reid: { enabled: true } }
+    reid_weights: finetuned
+  +stitch_frozen: # + offline stitching with the frozen model
+    reid_weights: frozen
+  +stitch_finetuned: # + offline stitching with the fine-tuned model: the pipeline's tracker
+    reid_weights: finetuned
