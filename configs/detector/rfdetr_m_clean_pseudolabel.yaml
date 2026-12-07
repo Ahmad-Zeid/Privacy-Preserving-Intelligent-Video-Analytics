@@ -3,12 +3,15 @@
 
 name: rfdetr-m-clean-v2 # run folder is <name>-s<seed>
 model: medium # nano | small | medium | base | large (never XL/2XL: license)
-# Each class starts from the COCO row with its name; classes COCO lacks start from a relative.
-# Without this RF-DETR keeps COCO's first rows: backpack would start as bicycle (coco_start.py).
-coco_start: {briefcase: suitcase, shopping bag: handbag, box: suitcase, stroller: bicycle}
+# Each class starts from the COCO row with its name. Without this RF-DETR keeps COCO's first rows:
+# backpack would start as bicycle (coco_start.py). All classes kept below are COCO classes.
+coco_start: {}
 dataset: labels/sam3_pseudo_v4 # under data_root, COCO format (layout: perception/detector/train.py)
 
 labels:
+  # Only COCO classes with enough training boxes in SAM 3's labels (20-video count, 2026-12-06):
+  # laptop and umbrella had 0, briefcase 1, shopping bag 10, book 44; box and stroller are not COCO.
+  classes: [person, backpack, handbag, suitcase, bottle, cell phone]
   damaged_train: 0.0 # share of pictures made blurry, noisy, dark, low-res or badly compressed
   damaged_valid: 0.4 # same for validation, so models are picked for bad cameras too
 

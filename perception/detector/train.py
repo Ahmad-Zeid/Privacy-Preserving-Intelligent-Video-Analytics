@@ -69,16 +69,34 @@ def _place(source: Path, target: Path, name: str, hurt: float) -> None:
     cv2.imwrite(str(target), damage(cv2.imread(str(source)), name))
 
 
+def only_classes(coco: dict[str, Any], keep: list[str]) -> dict[str, Any]:
+    """The same COCO labels with only `keep` classes, renumbered 1..n in that order."""
+    name = {c["id"]: c["name"] for c in coco["categories"]}
+    if missing := sorted(set(keep) - set(name.values())):
+        raise ValueError(f"classes not in the labels: {missing}")
+    new = {n: i + 1 for i, n in enumerate(keep)}
+    anns = [
+        a | {"category_id": new[name[a["category_id"]]]}
+        for a in coco["annotations"]
+        if name[a["category_id"]] in new
+    ]
+    cats = [{"id": i, "name": n, "supercategory": ""} for n, i in new.items()]
+    return coco | {"annotations": anns, "categories": cats}
+
+
 def dataset_view(dataset_dir: Path, view: Path, options: dict[str, Any]) -> Path:
     """The same dataset with some pictures damaged, fewer pictures, or without weak labels.
 
     Options: `damaged_train` / `damaged_valid` is the share of pictures made to look like a bad
     camera (the others are linked, not copied); `min_score` drops training labels SAM 3 was less
     sure about (validation keeps all, so runs stay comparable); `train_images` / `valid_images` keep
-    a random part.
+    a random part; `classes` keeps only these classes, numbered 1.. in this order (the others' boxes
+    are dropped, as if never labeled).
     """
     for split in ("train", "valid"):
         coco = json.loads((dataset_dir / split / "_annotations.coco.json").read_text())
+        if keep := options.get("classes"):
+            coco = only_classes(coco, keep)
         limit = options.get(f"{split}_images") or len(coco["images"])
         if limit < len(coco["images"]):
             coco["images"] = random.Random(0).sample(coco["images"], limit)

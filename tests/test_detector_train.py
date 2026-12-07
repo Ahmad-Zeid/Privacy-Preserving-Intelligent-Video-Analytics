@@ -10,6 +10,9 @@ import pytest
 import perception.detector.train as train_module
 from perception.detector.train import best_scores, leaderboard, train
 
+SAM3_CLASSES = ["person", "backpack", "handbag", "suitcase", "briefcase", "shopping bag", "box"]
+SAM3_CLASSES += ["laptop", "cell phone", "bottle", "umbrella", "book", "stroller"]
+KEPT = ["person", "backpack", "handbag", "suitcase", "bottle", "cell phone"]
 CONFIG = Path(__file__).resolve().parents[1] / "configs/detector/rfdetr_s_pseudolabel.yaml"
 
 
@@ -18,7 +21,7 @@ def data_root(tmp_path):
     coco = {
         "images": [{"id": 1, "file_name": "a.jpg", "width": 10, "height": 10}],
         "annotations": [{"id": 1, "image_id": 1, "category_id": 1, "bbox": [0, 0, 5, 5]}],
-        "categories": [{"id": 1, "name": "person"}],
+        "categories": [{"id": i + 1, "name": n} for i, n in enumerate(SAM3_CLASSES)],
     }
     for split in ("train", "valid"):
         d = tmp_path / "data/labels/sam3_pseudo_v4" / split
@@ -53,7 +56,7 @@ def test_run_is_recorded_and_resumes(data_root, calls):
     out = data_root.parent / "runs/rfdetr-s-pseudolabel-v2-s3"
     assert json.loads((out / "run.json").read_text()) == run
     assert run["seed"] == 3 and run["git_commit"]
-    assert run["dataset"]["train"]["classes"] == ["person"]
+    assert run["dataset"]["train"]["classes"] == KEPT  # only the config's classes
     assert run["best_val"] == {"val/mAP_50_95": 0.5}
     assert calls[0]["resume"] is None and calls[0]["seed"] == 3
 
@@ -77,7 +80,7 @@ def test_leaderboard_sorts_finished_runs(tmp_path):
 def test_changed_labels_do_not_continue_an_old_run(data_root, calls):
     train(CONFIG, data_root)
     ann = data_root / "labels/sam3_pseudo_v4/train/_annotations.coco.json"
-    ann.write_text(ann.read_text().replace("person", "backpack"))
+    ann.write_text(ann.read_text().replace("[0, 0, 5, 5]", "[1, 1, 5, 5]"))
     with pytest.raises(ValueError, match="other settings or data"):
         train(CONFIG, data_root)
     assert len(calls) == 1
@@ -103,7 +106,7 @@ def test_classes_start_from_their_coco_rows(data_root, calls):
 
     from perception.detector.coco_start import coco_rows
 
-    assert yaml.safe_load(CONFIG.read_text())["coco_start"]["briefcase"] == "suitcase"
+    assert yaml.safe_load(CONFIG.read_text())["coco_start"] == {}  # all kept classes are COCO's
     train(CONFIG, data_root)
     out = data_root.parent / "runs/rfdetr-s-pseudolabel-v2-s0"
     assert sys.modules["rfdetr"].RFDETRSmall.options["pretrain_weights"] == str(
@@ -135,3 +138,15 @@ def test_batch_fits_the_gpu_and_keeps_pictures_per_update():
     assert fit_batch(big, 44.4)["batch_size"] == 2
     fixed = {"model": "medium", "train": {"batch_size": 4, "grad_accum_steps": 4}}
     assert fit_batch(fixed, 79.2) == fixed["train"]
+
+
+def test_only_classes_drops_and_renumbers():
+    from perception.detector.train import only_classes
+
+    coco = {"categories": [{"id": 1, "name": "box"}, {"id": 2, "name": "person"}]}
+    coco["annotations"] = [{"id": 1, "category_id": 1}, {"id": 2, "category_id": 2}]
+    out = only_classes(coco, ["person"])
+    assert out["categories"] == [{"id": 1, "name": "person", "supercategory": ""}]
+    assert out["annotations"] == [{"id": 2, "category_id": 1}]
+    with pytest.raises(ValueError, match="not in the labels"):
+        only_classes(coco, ["laptop"])
