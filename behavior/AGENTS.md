@@ -29,3 +29,7 @@ motion, pose and interaction alone?
 - Qwen3-VL 8B ≈ 18–19 GB in 16-bit; on a 16 GB card use 4B or 4-bit 8B, and measure.
 - VideoMAE weights are CC BY-NC — do not use. MViTv2-S from torchvision is fine.
 - Ownership has almost no public benchmark; the staged script-sheet ground truth is the real test set.
+- MEVA lists an activity's object **first** in about half of pick up / put down / carry. Find the
+  person by type (`types.yml`), never as `actors[0]`. MEVA types are lower case (`person`, `bag`, `other`).
+- MEVA scenes are crowded (median 17 other people within ±2 s of an object activity): the nearest
+  person is the labelled one in under a third of pairs, so nearness alone is a weak owner signal.
