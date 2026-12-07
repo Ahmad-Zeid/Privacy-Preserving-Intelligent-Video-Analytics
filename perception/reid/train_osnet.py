@@ -157,9 +157,10 @@ def train(
         drop_last=True,
         pin_memory=device == "cuda",
     )
-    opt = torch.optim.Adam(
-        model.parameters(), lr=t["lr"], weight_decay=t["weight_decay"], amsgrad=True
-    )
+    # A model can ask for its own learning rates per part (DINOv2ReID: slower pretrained blocks,
+    # faster new classifier); OSNet trains everything at `lr` as before.
+    params = model.param_groups(t) if hasattr(model, "param_groups") else model.parameters()
+    opt = torch.optim.Adam(params, lr=t["lr"], weight_decay=t["weight_decay"], amsgrad=True)
     sched = torch.optim.lr_scheduler.LambdaLR(
         opt, lambda e: lr_factor(e, t["warmup_epochs"], t["epochs"])
     )

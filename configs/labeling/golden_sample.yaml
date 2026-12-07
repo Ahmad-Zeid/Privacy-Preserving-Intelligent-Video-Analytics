@@ -1,0 +1,39 @@
+# P2: the golden test set, drawn at random from the held-out clips. Used by
+# perception/labeling/golden_sample.py. Same seed + same clip list + same MEVA annotations = same set.
+# Changing anything here changes the golden set: only do it before humans start labeling.
+
+seed: 2026
+clips: data/splits/detector_test.txt # every golden item comes from here, so sam3_labels' guard covers it
+fps: 30 # MEVA ground cameras
+sources: [kitware, kitware-meva-training] # MEVA annotations used to check for people, as in golden_candidates.yaml
+
+# (A) Detection frames, split over sites in proportion to their clip counts (Webster), at most one
+# frame per clip until every clip of the site has one. Rows come in labeling order (label_order):
+# any first N rows are the N-frame sample, and raising `frames` only appends rows.
+detection:
+  frames: 100
+  every_seconds: 20 # same grid as sam3_pseudo_v1.yaml (test: 20): frames 0, 600, 1200, ...
+
+# (B) Tracking windows: sites in proportion again, one random window per clip. A window counts only
+# if MEVA boxes at least one person in one of its sampled frames; otherwise another clip of the
+# same site is drawn.
+tracking:
+  clips: 6
+  window_seconds: 10
+  sample_fps: 5
+  start_step_seconds: 1
+
+# (C) Event supplement: chosen by hand after watching, not random. Score these apart from (A)/(B).
+events:
+  - clip: 2018-03-11.13-55-00.14-00-00.school.G330
+    time: "03:55"
+    note: bag and coat left on the benches, nobody comes back (abandoned)
+  - clip: 2018-03-07.11-00-00.11-05-00.bus.G331
+    time: "02:57"
+    note: suitcase left, owner comes back (unattended)
+
+outputs:
+  detection: data/splits/golden_detection_frames.csv
+  tracking: data/splits/golden_tracking_windows.csv
+  events: data/splits/golden_events.csv
+  clips: data/splits/golden_clips.txt # union of the three; read by sam3_labels' guard

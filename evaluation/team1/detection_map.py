@@ -70,11 +70,17 @@ def summarize(
 
 
 class ClassMatches:
-    """One class: which boxes were right, grouped by video, so whole videos can be redrawn."""
+    """One class: which boxes were right, grouped by video, so whole videos can be redrawn.
 
-    def __init__(self, scores, right, group, labels_per_group):
+    `ignored` [IoU threshold, detection]: boxes COCOeval counts as neither right nor wrong
+    (inside an ignore region, iscrowd: 1).
+    """
+
+    def __init__(self, scores, right, group, labels_per_group, ignored=None):
         order = np.argsort(-np.asarray(scores), kind="stable")
-        self.right = np.asarray(right, bool)[:, order]  # [IoU threshold, detection]
+        right = np.asarray(right, bool)[:, order]  # [IoU threshold, detection]
+        ignored = np.zeros_like(right) if ignored is None else np.asarray(ignored, bool)[:, order]
+        self.right, self.wrong = right & ~ignored, ~right & ~ignored
         self.group = np.asarray(group, int)[order]
         self.labels = np.asarray(labels_per_group, float)
 
@@ -86,7 +92,7 @@ class ClassMatches:
         if not len(self.group):
             return 0.0
         w = weight[self.group]
-        tp, fp = np.cumsum(self.right * w, 1), np.cumsum(~self.right * w, 1)
+        tp, fp = np.cumsum(self.right * w, 1), np.cumsum(self.wrong * w, 1)
         precision = tp / np.maximum(tp + fp, 1e-9)
         precision = np.maximum.accumulate(precision[:, ::-1], 1)[:, ::-1]
         out = []
@@ -116,22 +122,27 @@ def gain_range(
 
 
 def class_matches(ev) -> list[ClassMatches]:
-    """The detections COCOeval matched, per class. Pictures in one folder are one video."""
+    """The detections COCOeval matched, per class. Pictures in one folder are one video; a picture
+    with no folder (golden set A: one frame per clip) is a video of its own."""
     ids, areas = ev.params.imgIds, len(ev.params.areaRng)
-    videos = [str(Path(ev.cocoGt.imgs[i]["file_name"]).parent) for i in ids]
+    names = [Path(ev.cocoGt.imgs[i]["file_name"]) for i in ids]
+    videos = [str(n.parent) if n.parent != Path(".") else n.name for n in names]
     number = {v: n for n, v in enumerate(sorted(set(videos)))}
     out = []
     for k in range(len(ev.params.catIds)):
-        scores, right, group, labels = [], [], [], np.zeros(len(number))
+        scores, right, ignored, group, labels = [], [], [], [], np.zeros(len(number))
         for i, video in enumerate(videos):
             e = ev.evalImgs[k * areas * len(ids) + i]  # first area range = all sizes
             if e is not None:
                 labels[number[video]] += (np.asarray(e["gtIgnore"]) == 0).sum()
                 scores += list(e["dtScores"])
                 right.append(np.asarray(e["dtMatches"]) > 0)
+                ignored.append(np.asarray(e["dtIgnore"], bool).reshape(len(ev.params.iouThrs), -1))
                 group += [number[video]] * len(e["dtScores"])
-        hits = np.concatenate(right, 1) if right else np.zeros((len(ev.params.iouThrs), 0))
-        out.append(ClassMatches(scores, hits, group, labels))
+        empty = np.zeros((len(ev.params.iouThrs), 0), bool)
+        hits = np.concatenate(right, 1) if right else empty
+        skip = np.concatenate(ignored, 1) if ignored else empty
+        out.append(ClassMatches(scores, hits, group, labels, skip))
     return out
 
 

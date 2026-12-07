@@ -1,0 +1,23 @@
+# P2: which held-out MEVA clips are worth labeling as the golden test set.
+# Used by perception/labeling/golden_candidates.py. Reads annotations only, never video.
+
+clips: data/splits/detector_test.txt # only held-out clips can become golden clips
+# Kitware's annotations: exactly one version per clip. The contrib/ folder (CMU, UMD, IBM) holds
+# extra versions of some clips under other file names, so it is left out.
+sources: [kitware, kitware-meva-training]
+fps: 30 # MEVA ground cameras
+window_seconds: 10 # length of the "busiest stretch" reported per clip
+window_step_seconds: 1
+
+# MEVA activity names counted as object interactions, grouped into one column each.
+interactions:
+  pick_up: [person_picks_up_object]
+  put_down: [person_puts_down_object]
+  carry: [person_carries_heavy_object]
+  transfer: [person_transfers_object] # handoff
+  abandon: [person_abandons_package]
+  steal: [person_steals_object]
+# yes/no columns: a clip has the flag if any of these interaction columns is above zero.
+flags:
+  has_transfer: [transfer]
+  has_abandon: [abandon]

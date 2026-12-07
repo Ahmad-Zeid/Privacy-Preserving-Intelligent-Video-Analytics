@@ -1,0 +1,34 @@
+# Ownership rules baseline (behavior/ownership/rules.py) and the pair features it shares with the
+# GRU and transformer (behavior/ownership/features.py). Event thresholds (unattended / abandoned
+# distance and duration) are read from configs/indicators.yaml, not from here.
+# Tune these on validation data only (synthetic val seeds, MEVA val clips), never on test/golden.
+
+# No camera calibration: a person's box height in pixels is taken to be this many metres.
+person_height_m: 1.7
+
+features:
+  window_s: 1.0 # motion is measured over the last window_s
+  min_motion_m: 0.3 # an object "moves" if it moved at least this far in window_s
+  wrist_conf: 0.3 # wrist keypoints below this confidence are ignored
+  contact_m: 0.15 # a wrist within this distance of the object's box touches it
+  contact_overlap: 0.5 # without keypoints: touching = this share of the object's box inside the person's
+
+rules:
+  # Evidence per second that a person owns an object; it fades with time constant decay_s while the
+  # person is visible and stays frozen while they are out of view (an owner who leaves keeps the bag).
+  w_contact: 1.0
+  w_comotion: 2.0
+  w_near: 0.2
+  near_m: 1.0 # "near" evidence when the person's foot is within this distance of the object
+  decay_s: 30.0
+  min_score: 0.5 # evidence needed before an object gets an owner
+  confirm_score: 2.0 # below this the owner can still change to anyone with more evidence
+  switch_margin: 0.5 # ...who must lead by at least this much
+  # Handoff: the owner and another person touch the object within handoff_window_s of each other, then
+  # within confirm_s the other person moves with the object and the owner does not.
+  handoff_window_s: 3.0
+  handoff_confirm_s: 5.0
+  moving_with: 0.5 # co-motion at or above this = moving with the object
+  owner_grace_s: 1.0 # owner missing for less than this still counts as visible (detector flicker)
+  carried_overlap: 0.3 # held and still: owner touching it with this share of its box inside theirs
+  still_max_motion_m: 0.3 # the abandoned clock restarts if the object moves this far from where it rested
