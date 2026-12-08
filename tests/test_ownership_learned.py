@@ -1,0 +1,117 @@
+"""Episodes, the GRU and pair-transformer ownership models, and their training loss (CPU)."""
+
+import copy
+from pathlib import Path
+
+import numpy as np
+import pytest
+import yaml
+
+from behavior.ownership import episodes as ep
+from behavior.ownership.synthetic import generate_scene, load_config
+from contracts.schemas import Track, TracksFrame
+
+ROOT = Path(__file__).resolve().parents[1]
+RULES = yaml.safe_load((ROOT / "configs" / "ownership" / "rules.yaml").read_text())
+CFG = yaml.safe_load((ROOT / "configs" / "ownership" / "learned.yaml").read_text())
+SYN, IND = load_config()
+CLIP = CFG["features_clip"]
+
+
+def scene():
+    return generate_scene(0, 3, SYN, IND, stories=["handoff"], n_bystanders=1)
+
+
+def test_synthetic_episodes_label_the_true_owner_on_seen_columns():
+    s = scene()
+    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CLIP)
+    truth = {(o.object_track_id, tf.t): o.owner_track_id for tf in s.ownership for o in tf.objects}
+    assert eps
+    for e in eps:
+        assert e.x.shape == (len(e.t), len(e.person_ids), 7)
+        assert (e.y.sum(1)[e.labeled] <= 1).all()
+        assert not (e.y > 0)[~e.seen].any()  # never a label on someone not seen yet
+        for k in np.flatnonzero(e.labeled):
+            owner = truth[(e.object_id, round(float(e.t[k]), 3))]
+            assert e.person_ids[int(e.y[k].argmax())] == owner
+    owners = {e.person_ids[int(e.y[k].argmax())] for e in eps for k in np.flatnonzero(e.labeled)}
+    assert len(owners) == 2  # the handoff moves ownership
+
+
+def frame(i, people, objects):
+    tracks = [Track(track_id=p, cls="person", bbox=(x - 30, 160, x + 30, 330), score=0.9)
+              for p, x in people]  # fmt: skip
+    tracks += [Track(track_id=o, cls="bag", bbox=(x - 15, 300, x + 15, 330), score=0.9)
+               for o, x in objects]  # fmt: skip
+    return TracksFrame(video_id="v", frame=i, t=i / 10, tracks=tracks)
+
+
+def test_meva_episode_is_labeled_once_at_its_end_with_the_activity_people():
+    frames = [
+        frame(i, [(1, 400), (2, 600 + i)], [(3, 410)] if 2 <= i <= 8 else []) for i in range(12)
+    ]
+    pairs = [{"act_id": 7, "object_id": 3, "person_id": 1, "t_start": 0.3, "t_end": 0.7}]
+    (e,) = ep.meva_episodes(frames, pairs, RULES, CLIP, context_s=0.0)
+    assert e.person_ids == [1, 2] and len(e.t) == 5  # frames 3..7: inside [t_start, t_end]
+    assert e.labeled.tolist() == [False] * 4 + [True]
+    assert e.y[-1].tolist() == [1.0, 0.0]
+
+
+def test_episodes_survive_save_and_load(tmp_path):
+    s = scene()
+    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CLIP)
+    ep.save(eps, tmp_path / "e.npz", {"a": 1})
+    back, meta = ep.load(tmp_path / "e.npz")
+    assert meta == {"a": 1} and len(back) == len(eps)
+    for a, b in zip(eps, back, strict=True):
+        assert a.person_ids == b.person_ids and a.object_id == b.object_id
+        for k in ("t", "x", "vis", "gap", "seen", "y", "labeled"):
+            np.testing.assert_array_equal(getattr(a, k), getattr(b, k))
+
+
+@pytest.mark.parametrize("kind", ["gru", "transformer"])
+def test_online_inference_matches_the_training_forward_pass(kind):
+    torch = pytest.importorskip("torch")
+    from behavior.ownership import learned, train
+
+    torch.manual_seed(0)
+    model = learned.OwnershipNet(kind, CFG["model"]).eval()
+    cfg = copy.deepcopy(CFG)
+    cfg["inference"]["min_prob"] = 0.0  # always pick someone, to compare the argmax
+    s = scene()
+    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CLIP)
+    pred = learned.compute_ownership(s.tracks, model, cfg, RULES, IND["indicators"])
+    online = {(o.object_track_id, f.t): o for f in pred for o in f.objects}
+    for e in eps:
+        e.labeled[:] = True  # score every frame
+        with torch.no_grad():
+            logits, _, sel = train.forward(model, train.collate([e], [1.0]))
+            p = model.probs(logits, sel["seen"]).numpy()
+        for k in range(len(e.t)):
+            if not e.seen[k].any():
+                continue
+            o = online[(e.object_id, round(float(e.t[k]), 3))]
+            assert o.owner_track_id == e.person_ids[int(p[k].argmax())]
+            assert o.owner_score == pytest.approx(p[k].max(), abs=1e-3)
+
+
+@pytest.mark.parametrize("kind", ["gru", "transformer"])
+def test_a_few_training_steps_lower_the_loss(kind):
+    torch = pytest.importorskip("torch")
+    from behavior.ownership import learned, train
+
+    torch.manual_seed(0)
+    model = learned.OwnershipNet(kind, CFG["model"])
+    s = scene()
+    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CLIP)
+    d = train.collate(eps, [1.0] * len(eps))
+    opt = torch.optim.Adam(model.parameters(), lr=0.01)
+    losses = []
+    for _ in range(15):
+        logits, episode, sel = train.forward(model, d)
+        loss = train.loss_fn(model, logits, episode, sel, d["w"])
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+        losses.append(loss.item())
+    assert np.isfinite(losses).all() and losses[-1] < losses[0]
