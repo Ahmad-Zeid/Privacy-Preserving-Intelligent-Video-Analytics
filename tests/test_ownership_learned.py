@@ -115,3 +115,25 @@ def test_a_few_training_steps_lower_the_loss(kind):
         opt.step()
         losses.append(loss.item())
     assert np.isfinite(losses).all() and losses[-1] < losses[0]
+
+
+def test_batches_never_mix_sources_and_respect_the_cell_cap():
+    pytest.importorskip("torch")
+    from behavior.ownership import train
+
+    def fake(video_id, n_t, n_p):
+        z = np.zeros((n_t, n_p), bool)
+        return ep.Episode(video_id, 1, list(range(n_p)), np.arange(n_t, dtype=float),
+                          np.zeros((n_t, n_p, 7), np.float32), z, z.astype(np.float32), z,
+                          z.astype(np.float32), np.zeros(n_t, bool))  # fmt: skip
+
+    data = [(fake("syn-0-00001", 100, 4), 1.0) for _ in range(5)]
+    data += [(fake("meva-clip", 50, 30), 1.0) for _ in range(3)] + [
+        (fake("meva-clip", 900, 200), 1.0)
+    ]
+    sizes = []
+    for d in train.batches(data, size=4, max_cells=5000, rng=None):
+        b, n_t, n_p = d["vis"].shape
+        sizes.append((b, n_t, n_p))
+        assert b == 1 or b * n_t * n_p <= 5000
+    assert sizes == [(3, 50, 30), (1, 900, 200), (4, 100, 4), (1, 100, 4)]

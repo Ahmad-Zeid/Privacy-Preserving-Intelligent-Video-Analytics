@@ -176,10 +176,27 @@ def accuracy(model, logits, sel, min_prob: float) -> tuple[int, int]:
     return int(right.sum()), len(right)
 
 
-def batches(data: list[tuple[ep.Episode, float]], size: int, rng: random.Random | None):
-    """Batches of episodes of similar length (less padding); shuffled when rng is given."""
-    order = sorted(range(len(data)), key=lambda i: (len(data[i][0].t), len(data[i][0].person_ids)))
-    chunks = [order[i : i + size] for i in range(0, len(order), size)]
+def batches(
+    data: list[tuple[ep.Episode, float]], size: int, max_cells: int, rng: random.Random | None
+):
+    """Batches of at most `size` episodes of one source (synthetic or MEVA) and similar length, and
+    at most `max_cells` padded frames x people (bounds memory: crowded MEVA episodes have up to
+    ~200 people). A bigger episode gets a batch of its own. Shuffled when rng is given."""
+
+    def key(i):
+        e = data[i][0]
+        return (e.video_id.startswith("syn-"), len(e.t), len(e.person_ids))
+
+    chunks, cur, cur_t, cur_p, cur_src = [], [], 0, 0, None
+    for i in sorted(range(len(data)), key=key):
+        e = data[i][0]
+        src, n_t, n_p = key(i)[0], max(cur_t, len(e.t)), max(cur_p, len(e.person_ids), 1)
+        if cur and (src != cur_src or len(cur) == size or (len(cur) + 1) * n_t * n_p > max_cells):
+            chunks.append(cur)
+            cur, n_t, n_p = [], len(e.t), max(len(e.person_ids), 1)
+        cur, cur_t, cur_p, cur_src = cur + [i], n_t, n_p, src
+    if cur:
+        chunks.append(cur)
     if rng is not None:
         rng.shuffle(chunks)
     for c in chunks:
@@ -187,11 +204,11 @@ def batches(data: list[tuple[ep.Episode, float]], size: int, rng: random.Random 
 
 
 @torch.no_grad()
-def evaluate(model, data, size: int, min_prob: float) -> dict:
+def evaluate(model, data, size: int, max_cells: int, min_prob: float) -> dict:
     model.eval()
     right = n = 0
     loss_sum = loss_n = 0.0
-    for d in batches([(e, 1.0) for e in data], size, None):
+    for d in batches([(e, 1.0) for e in data], size, max_cells, None):
         logits, episode, sel = forward(model, d)
         if len(episode) == 0:
             continue
@@ -256,7 +273,7 @@ def main(argv: list[str] | None = None) -> int:
     for epoch in range(1, tc["epochs"] + 1):
         model.train()
         t0, loss_sum, steps = time.time(), 0.0, 0
-        for d in batches(train, tc["batch_size"], rng):
+        for d in batches(train, tc["batch_size"], tc["max_cells"], rng):
             logits, episode, sel = forward(model, d)
             if len(episode) == 0:
                 continue
@@ -270,7 +287,8 @@ def main(argv: list[str] | None = None) -> int:
         res = {"epoch": epoch, "train_loss": round(loss_sum / max(steps, 1), 4),
                "seconds": round(time.time() - t0, 1)}  # fmt: skip
         for k, v in val.items():
-            res[k] = evaluate(model, v, tc["batch_size"], cfg["inference"]["min_prob"])
+            res[k] = evaluate(model, v, tc["batch_size"], tc["max_cells"],
+                              cfg["inference"]["min_prob"])  # fmt: skip
         score = float(np.mean([res[k]["accuracy"] for k in val]))
         res["val_score"] = round(score, 4)
         run["epochs"].append(res)

@@ -24,7 +24,8 @@ data:
 train:
   seed: 0
   epochs: 15
-  batch_size: 16 # episodes per step
+  batch_size: 16 # episodes per step, at most
+  max_cells: 100000 # and at most this many padded frames x people per batch (bounds memory)
   lr: 0.002
   weight_decay: 0.0001
   grad_clip: 1.0
