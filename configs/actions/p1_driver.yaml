@@ -14,6 +14,9 @@ sequences:
     - notebooks/team2/hz-thinning-checks.ipynb
   thinning: # temporal-thinning study, 3 seeds, val only (GPU; 4-7 h); only after thinning-checks
     - notebooks/team2/hz-thinning-study.ipynb
+  data-v2: # P1 audit recovery: split v2, manifest v2, selective pose migration + extraction and the
+    # real-data gate (no training; CPU ok; ~3-5 h). The visual crop check needs an interactive run.
+    - notebooks/team2/hz-data-v2.ipynb
 out_dir: results/p1-driver # one subfolder per launch: executed notebooks, status.json
 cell_timeout_s: null # no per-cell limit (annotation download and extraction are long)
 save_every_s: 300 # executed copy and status.json rewritten this often while a long cell runs

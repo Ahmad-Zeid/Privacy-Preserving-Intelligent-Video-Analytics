@@ -1,0 +1,36 @@
+# Dataset v2 and its real-data validation gate (P1 audit, docs/results/p1-audit-2026-12-08.md §3).
+# Logic: behavior/actions/{split_v2,pose_migrate,data_gate}.py. Driver: notebooks/team2/hz-data-v2.ipynb.
+# Paths are relative to $DATA_ROOT unless they start with data/ or configs/. Test is never read
+# here for poses or scores; split v2 corrects the test CSV's actor column only.
+dataset:
+  version: v2
+  splits_v1: data/splits # P2's frozen v1 (read-only)
+  splits_v2: data/splits/v2 # proposed to P2 (mms161): v1 with the person actor (split_v2.py)
+  ann_dir: meva-data-repo/annotation
+  ann_commit: 421841a75577b697c314e952e585aecbb1b99e17 # same pin as configs/actions/meva_exploration.yaml
+  # P1's manifest from data/scripts/build_manifest.py (with the case fix) on split v2; kept apart
+  # from P2's manifests/ until P2 adopts v2
+  manifest_v2_dir: results/data-v2/manifest
+  manifest_v2_version: v2-p1
+  pose_dir_v1: poses/rtmpose-m-v1 # read-only; superseded windows stay there
+  pose_dir_v2: poses/rtmpose-m-v2 # reused v1 files (identical inputs) + re-extracted windows
+  splits: [train, val]
+  pose_cache_dir: /content/pose-cache # verified local copies (pose_cache.py)
+
+thresholds:
+  min_keypoint_conf: 0.3 # configs/perception.yaml privacy.keypoint_threshold
+  in_box_margin: 0.1 # joints within the person box widened by 10% of its size count as inside
+  # Measured on v1 (2026-12-08): windows posed on a person box have mean keypoint score 0.43-0.67
+  # per class, windows posed on an object box 0.11-0.17. The gate asks every class to sit clearly
+  # in the person range.
+  min_class_median_conf: 0.35
+  low_conf: 0.2 # a window whose mean keypoint score is below this is "probably not a person"
+  max_low_conf_share: 0.05
+  min_class_median_confident_joints: 10 # of 17, per posed frame
+  min_class_median_in_box: 0.95
+
+shortcuts:
+  base_config: configs/actions/stgcn_pose.yaml
+  window_frames: [8, 16, 32]
+  seed: 0
+out_dir: results/data-v2 # one subfolder per run (gate.json)
