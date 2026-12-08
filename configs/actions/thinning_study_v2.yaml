@@ -1,0 +1,33 @@
+# Window-length + temporal-thinning study on dataset v2 (val only). Replaces thinning_study.yaml,
+# whose runs (runs/window-study-r2, trained on split v1) are superseded and kept untouched.
+# Logic: behavior/actions/{thinning,thinning_checks,window_study}.py; notebooks
+# hz-thinning-checks.ipynb then hz-thinning-study.ipynb (both read this file by default).
+# Design and decision rule: docs/results/p1-design-keypoint-action-model.md (D-W4, D-W5);
+# why v2 and why staged seeds: docs/results/p1-audit-2026-12-08.md §5. Test is never scored.
+base_config: configs/actions/stgcn_pose.yaml # unchanged model, training and evaluation
+pose_dir: poses/rtmpose-m-v2 # the gate's folder (hz-data-v2.ipynb); its gate must have passed
+gate_dir: results/data-v2 # latest run's gate.json must say approved_for_training
+baselines: fresh # no v2 baseline exists: base runs are trained here, nothing to reproduce
+probe_points: 8
+out_dir: runs/study-v2 # new folder; one subfolder per pose folder, as before
+pose_cache_dir: /content/pose-cache
+
+plan: # same configurations as the v1 study, minus stride (rejected by the v1 pre-flight: gaps)
+  base:
+    sizes: [8, 16, 32]
+    thinning: null
+  crop: # trained only if the v2 pre-flight screen passes at every size
+    sizes: [16, 32]
+    thinning: {mode: crop, p: 0.5, min_points: 8}
+
+# Staged seeds. Screening seeds are EXPLORATORY: their results are reported as such and never
+# select a configuration. Configurations within `contender_k_se` standard errors of the best after
+# screening get the final seed(s) (window_study.contenders); D-W5 selection (select_config) only
+# considers configurations with all `seeds_final`.
+seeds_screen: [0, 1]
+seeds_final: [0, 1, 2]
+contender_k_se: 2.0
+
+screen:
+  tolerance: 0.01
+  seed: 0

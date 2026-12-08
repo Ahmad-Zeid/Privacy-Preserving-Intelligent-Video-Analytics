@@ -11,6 +11,11 @@ plan `approved_plan` derives from it (same code commit). Checks:
    `central_k` and `freeze` must reproduce the stored window_study.json exactly (macro-F1 and
    confusion matrix), and `original` its metrics.json val macro-F1. The re-scoring is the run's
    study_v2.json, reused by the study.
+With `baselines: fresh` in the study config (a new dataset version, e.g. v2: no trained baseline
+exists to reproduce), checks 1-2 are recorded as not applicable and the base runs are trained by the
+study itself; the pose copy's fingerprint is stored on the first call and must match on every later
+call, so the whole study runs on one dataset.
+
 3. Per thinning variant and window length: the fill-pattern artifact screen
    (`thinning.pattern_screen`) and the class-wise distortion report
    (`thinning.distortion_report`) on the training windows. A variant is approved only if both
@@ -62,7 +67,13 @@ def run_checks(
     base_sizes = S["plan"]["base"]["sizes"]
     res: dict = {"commit": git_state().get("commit"), "dirty": git_state().get("dirty")}
 
-    stored = json.loads((out / "pose_cache.json").read_text())  # written by the window study
+    fresh = S.get("baselines") == "fresh"
+    res["baselines_mode"] = "fresh" if fresh else "reproduce"
+    ref = out / "pose_cache.json"  # written by the window study, or below for a fresh study
+    if fresh and not ref.exists():
+        out.mkdir(parents=True, exist_ok=True)
+        write_atomic(ref, json.dumps(pose_cache, indent=1))
+    stored = json.loads(ref.read_text())
     res["pose_cache"] = {
         "stored": stored["content_fingerprint"],
         "now": pose_cache["content_fingerprint"],
@@ -77,6 +88,14 @@ def run_checks(
         tr, va = _study_data(cache, frames, classes, dc)
         te = PoseClips(cache, "test", classes, dc)  # as in training: no test poses exist
         rec = dataset_record({"train": tr, "val": va, "test": te})
+        if fresh:
+            res["baselines"][f"W{frames}"] = {
+                "data": {"fingerprint": rec["fingerprint"], "n": rec["n"]},
+                "rescored": "not applicable: new dataset version, base runs trained fresh",
+                "ok": True,
+            }
+            _screen_variants(S, res, frames, tr, va, classes)
+            continue
         metrics = json.loads((run / "metrics.json").read_text())
         data_ok = (
             rec["fingerprint"] == metrics["data"]["fingerprint"]
@@ -105,35 +124,40 @@ def run_checks(
             "env_then": metrics.get("env"),
             "ok": bool(data_ok and cmp["ok"]),
         }
-        for variant, spec in S["plan"].items():
-            if not spec.get("thinning") or frames not in spec["sizes"]:
-                continue
-            rng = np.random.default_rng(S["screen"]["seed"])
-            train_w = [tr.train_window(i, rng) for i in range(len(tr))]
-            scr = pattern_screen(
-                train_w,
-                tr.labels,
-                [w for _, w in va.eval_windows],
-                va.labels,
-                classes,
-                spec["thinning"],
-                seed=S["screen"]["seed"],
-                tolerance=S["screen"]["tolerance"],
-            )
-            dist = distortion_report(
-                train_w, tr.labels, classes, spec["thinning"], seed=S["screen"]["seed"]
-            )
-            res["variants"].setdefault(variant, {})[f"W{frames}"] = {
-                "screen": scr,
-                "distortion": dist,
-                "passes": bool(scr["passes"] and dist["no_new_gaps"]),
-            }
+        _screen_variants(S, res, frames, tr, va, classes)
     for by in res["variants"].values():
         by["passes"] = all(x["passes"] for k, x in by.items() if k.startswith("W"))
     res["baselines_ok"] = all(b["ok"] for b in res["baselines"].values())
     res["ok"] = bool(res["pose_cache"]["ok"] and res["baselines_ok"])
     write_atomic(out / CHECKS_FILE, json.dumps(res, indent=1, default=float))
     return res
+
+
+def _screen_variants(S: dict, res: dict, frames: int, tr, va, classes) -> None:
+    """Check 3 for every thinning variant planned at this window length (writes into res)."""
+    for variant, spec in S["plan"].items():
+        if not spec.get("thinning") or frames not in spec["sizes"]:
+            continue
+        rng = np.random.default_rng(S["screen"]["seed"])
+        train_w = [tr.train_window(i, rng) for i in range(len(tr))]
+        scr = pattern_screen(
+            train_w,
+            tr.labels,
+            [w for _, w in va.eval_windows],
+            va.labels,
+            classes,
+            spec["thinning"],
+            seed=S["screen"]["seed"],
+            tolerance=S["screen"]["tolerance"],
+        )
+        dist = distortion_report(
+            train_w, tr.labels, classes, spec["thinning"], seed=S["screen"]["seed"]
+        )
+        res["variants"].setdefault(variant, {})[f"W{frames}"] = {
+            "screen": scr,
+            "distortion": dist,
+            "passes": bool(scr["passes"] and dist["no_new_gaps"]),
+        }
 
 
 def approved_plan(S: dict, checks: dict, commit: str | None) -> dict:

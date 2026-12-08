@@ -1,17 +1,23 @@
 # Dataset v2 and its real-data validation gate (P1 audit, docs/results/p1-audit-2026-12-08.md §3).
 # Logic: behavior/actions/{split_v2,pose_migrate,data_gate}.py. Driver: notebooks/team2/hz-data-v2.ipynb.
 # Paths are relative to $DATA_ROOT unless they start with data/ or configs/. Test is never read
-# here for poses or scores; split v2 corrects the test CSV's actor column only.
+# here for poses or scores.
 dataset:
   version: v2
-  splits_v1: data/splits # P2's frozen v1 (read-only)
-  splits_v2: data/splits/v2 # proposed to P2 (mms161): v1 with the person actor (split_v2.py)
+  # The one corrected split for P1 and P2: P2's data/splits at df71769 (first person actor).
+  # v1 (actors[0]) is read from git at its freeze commit, for the invariance check only.
+  splits_v2: data/splits
+  split_v2_commit: df71769
+  splits_v1_ref: a0efef8
   ann_dir: meva-data-repo/annotation
   ann_commit: 421841a75577b697c314e952e585aecbb1b99e17 # same pin as configs/actions/meva_exploration.yaml
-  # P1's manifest from data/scripts/build_manifest.py (with the case fix) on split v2; kept apart
-  # from P2's manifests/ until P2 adopts v2
-  manifest_v2_dir: results/data-v2/manifest
-  manifest_v2_version: v2-p1
+  # The one manifest for P1 and P2, written by P2's data/scripts/build_manifest.py from split v2.
+  # If P2 already wrote it, the gate validates it (G3) and uses it; otherwise the gate writes it
+  # with the same script (the v1 manifest next to it is never touched).
+  manifest_v2: manifests/meva_windows_v2.jsonl
+  manifest_v2_version: v2
+  manifest_v1: manifests/meva_windows_v1.jsonl # P2's v1 (or P1.0's copy below), read-only
+  manifest_v1_fallback: results/p1.0/manifest/meva_windows_v1-p1copy.jsonl
   pose_dir_v1: poses/rtmpose-m-v1 # read-only; superseded windows stay there
   pose_dir_v2: poses/rtmpose-m-v2 # reused v1 files (identical inputs) + re-extracted windows
   splits: [train, val]

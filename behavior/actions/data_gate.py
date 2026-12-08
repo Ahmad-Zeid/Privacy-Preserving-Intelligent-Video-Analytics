@@ -4,11 +4,13 @@ Every check runs on the real MEVA annotations, manifest and pose files; none use
 Logic only; the driver is notebooks/team2/hz-data-v2.ipynb, thresholds are in
 configs/actions/data_gate.yaml. No check reads test poses or scores anything on test.
 
-  G1 actor_types      every v2 row's actor is a `person` track (annotation_audit on split v2)
-  G2 invariance       v2 = v1 with only actor_id changed and the no-person rows dropped (split_v2)
-  G3 manifest         the manifest has the v2 windows, labels and splits; person_boxes are the v2
-                      actor's own boxes; every object candidate is the box of a non-person track
-                      (any capitalisation) in that frame
+  G1 actor_types      every v2 row's actor is a `person` track, except rows whose activity lists
+                      no person at all (2, MEVA annotation errors; annotation_audit on split v2)
+  G2 split            split_v2.verify: P1's independent rebuild equals P2's committed v2 exactly,
+                      and only actor_id differs from v1
+  G3 manifest         the manifest has the v2 windows, labels and splits and none of the no-person
+                      rows; person_boxes are the actor's own boxes; every object candidate is the
+                      box of a non-person track (any capitalisation) in that frame
   G4 pose_identity    pose_migrate.verify: one file per row, extraction inputs equal to the row
   G5 pose_quality     keypoint confidence per class and split, against the v1 person-box levels
   G6 person_crops     automatic: confident joints per frame, joints inside the box, box shape;
@@ -33,13 +35,14 @@ JOINTS = 17
 
 
 def g1_actor_types(v2_rows: list[dict], ann_dir: str | Path) -> dict:
+    """Every actor is a person, except rows whose activity has no person actor (listed; the
+    manifest must skip them, G3)."""
     rep = audit(ann_dir, v2_rows)
     not_person = sum(v["not_person"] for v in rep["kept_actor_not_person_by_split"].values())
     return {
-        "ok": not_person == 0
+        "ok": not_person == len(rep["rows_without_person_actor"])
         and rep["rows_actor_changed"] == 0
-        and not rep["missing_annotation_files"]
-        and not rep["rows_without_person_actor"],
+        and not rep["missing_annotation_files"],
         "actor_not_person": not_person,
         "actor_differs_from_first_person": rep["rows_actor_changed"],
         "rows_without_person_actor": rep["rows_without_person_actor"],
@@ -68,8 +71,14 @@ def _read_geom_types(geom_path: Path, types_path: Path):
     return per_track, types
 
 
-def g3_manifest(manifest_rows: list[dict], v2_rows: list[dict], ann_dir: str | Path | None) -> dict:
-    """Manifest vs split v2 and vs the annotations (`ann_dir` None: annotation part skipped)."""
+def g3_manifest(
+    manifest_rows: list[dict],
+    v2_rows: list[dict],
+    ann_dir: str | Path | None,
+    excluded: list[str] | tuple = (),
+) -> dict:
+    """Manifest vs split v2 and vs the annotations (`ann_dir` None: annotation part skipped).
+    `excluded`: window ids that must not be in the manifest (no person actor, G1)."""
     split = {r["window_id"]: r for r in v2_rows}
     man = {r["sample_id"]: r for r in manifest_rows}
     wrong_meta = [
@@ -94,8 +103,9 @@ def g3_manifest(manifest_rows: list[dict], v2_rows: list[dict], ann_dir: str | P
         "rows_not_matching_split": len(wrong_meta),
         "examples_not_matching": wrong_meta[:10],
         "windows_with_own_box_among_objects": own_box_as_object,
+        "excluded_rows_in_manifest": sorted(set(excluded) & set(man)),
     }
-    ok = not wrong_meta and own_box_as_object == 0
+    ok = not wrong_meta and own_box_as_object == 0 and not out["excluded_rows_in_manifest"]
     if ann_dir is not None:
         files = {p.name: p for p in Path(ann_dir).rglob("*.yml")}
         by_clip: dict[str, list[dict]] = defaultdict(list)
@@ -339,3 +349,18 @@ def manifest_stats(
                 4,
             )
     return out
+
+
+def approved_gate(gate_root: str | Path) -> dict:
+    """The latest gate run's verdict under `gate_root` (results/data-v2/<run>/gate.json); raises
+    unless it is approved for training (automatic checks passed and the visual check signed off)."""
+    import json
+
+    runs = sorted(p for p in Path(gate_root).glob("*/gate.json"))
+    if not runs:
+        raise RuntimeError(f"no gate run under {gate_root}: run hz-data-v2.ipynb first")
+    g = json.loads(runs[-1].read_text())
+    v = g.get("verdict", {})
+    if not v.get("approved_for_training"):
+        raise RuntimeError(f"dataset v2 gate not approved ({runs[-1]}): {v}")
+    return {"gate": str(runs[-1]), "code": g.get("code"), "verdict": v}

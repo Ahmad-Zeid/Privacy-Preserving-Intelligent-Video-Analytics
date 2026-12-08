@@ -484,6 +484,43 @@ def within_one_se(items: list[dict]) -> list[dict]:
     return [a for a in items if best["mean"] - a["mean"] <= se + 1e-12]
 
 
+def contenders(rows: list[dict], k_se: float = 2.0) -> dict:
+    """After the screening seeds (exploratory; design doc D-W5 needs 3 seeds to select): the
+    configurations that get the remaining seeds. Uses the primary condition. With few seeds a
+    per-configuration SD is unreliable, so the SD is pooled over configurations (mean variance)
+    and a configuration is dropped only if the best mean exceeds its own by more than
+    k_se * pooled_sd * sqrt(2 / n_seeds), the standard error of a difference of two means. With
+    no SD estimate (one seed) nothing is dropped."""
+    agg = [a for a in aggregate(rows, "macro_f1") if a["condition"] == PRIMARY]
+    best = max(agg, key=lambda a: a["mean"])
+    var = [a["sd"] ** 2 for a in agg if np.isfinite(a["sd"])]
+    n = min(a["n_seeds"] for a in agg)
+    pooled = float(np.sqrt(np.mean(var))) if var else float("nan")
+    margin = k_se * pooled * np.sqrt(2 / n) if np.isfinite(pooled) else float("inf")
+    keep = [a for a in agg if best["mean"] - a["mean"] <= margin + 1e-12]
+    strip = ("frames", "variant", "mean", "sd", "n_seeds")
+    return {
+        "exploratory": True,
+        "n_seeds": n,
+        "pooled_sd": pooled,
+        "k_se": k_se,
+        "margin": margin,
+        "keep": [{k: a[k] for k in strip} for a in keep],
+        "dropped": [{k: a[k] for k in strip} for a in agg if a not in keep],
+    }
+
+
+def restrict_plan(plan: dict[str, dict], keep: list[dict]) -> dict[str, dict]:
+    """`plan` with only the (frames, variant) pairs listed in `keep`."""
+    pairs = {(k["frames"], k["variant"]) for k in keep}
+    out = {}
+    for v, spec in plan.items():
+        sizes = [f for f in spec["sizes"] if (f, v) in pairs]
+        if sizes:
+            out[v] = {**spec, "sizes": sizes}
+    return out
+
+
 def select_config(rows: list[dict], min_seeds: int = 3) -> dict:
     """The window choice (design doc D-W5), from study rows over seeds:
 

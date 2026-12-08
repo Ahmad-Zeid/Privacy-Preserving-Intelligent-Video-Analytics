@@ -10,9 +10,11 @@ sequences:
     - notebooks/team2/hz-pose-extraction.ipynb
   compare: # window-length study on val (GPU runtime); needs the extracted poses
     - notebooks/team2/hz-window-study.ipynb
-  thinning-checks: # pre-flight for the thinning study (no training; ~20-30 min); run first
+  thinning-checks: # pre-flight for the thinning study (no training; ~20-30 min); run first.
+    # Default config thinning_study_v2.yaml (needs an approved data-v2 gate); P1_STUDY_CONFIG overrides
     - notebooks/team2/hz-thinning-checks.ipynb
-  thinning: # temporal-thinning study, 3 seeds, val only (GPU; 4-7 h); only after thinning-checks
+  thinning: # thinning study on val (GPU; ~4.5 h): seeds 0-1 screening (exploratory), seed 2 for
+    # contenders only (final); only after thinning-checks
     - notebooks/team2/hz-thinning-study.ipynb
   data-v2: # P1 audit recovery: split v2, manifest v2, selective pose migration + extraction and the
     # real-data gate (no training; CPU ok; ~3-5 h). The visual crop check needs an interactive run.

@@ -1,3 +1,5 @@
+# SUPERSEDED (2026-12-08): split v1 study, kept as the record of runs/window-study-r2 and the
+# 2026-12-07 thinning runs. The v2 study is configs/actions/thinning_study_v2.yaml (audit C1).
 # Temporal-thinning study (val only): behavior/actions/{thinning,window_study}.py via
 # notebooks/team2/hz-thinning-study.ipynb. Design, literature and the pre-registered decision rule:
 # docs/results/p1-design-keypoint-action-model.md (D-W4, D-W5). Test is never scored.

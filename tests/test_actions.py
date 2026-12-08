@@ -788,3 +788,33 @@ def test_preflight_checks_reproduce_seed0_baselines_and_gate_the_study(tmp_path)
     assert not bad["ok"]
     with pytest.raises(RuntimeError, match="failed"):
         approved_plan(S, {**bad, "dirty": False}, bad["commit"])
+
+
+def test_preflight_on_a_new_dataset_version_trains_fresh_baselines(tmp_path):
+    pytest.importorskip("torch")
+    import json
+
+    from behavior.actions.thinning_checks import approved_plan, run_checks
+
+    poses = tmp_path / "poses"
+    write_synthetic_poses(poses, n_train=6)
+    base = yaml.safe_load(tiny_cfg(tmp_path, POSE).read_text())
+    out = tmp_path / "runs-v2"  # no study has run here: nothing to reproduce
+    S = {
+        "baselines": "fresh",
+        "probe_points": 8,
+        "screen": {"seed": 0, "tolerance": 0.01},
+        "plan": {
+            "base": {"sizes": [16], "thinning": None},
+            "crop": {"sizes": [16], "thinning": {"mode": "crop", "p": 0.5, "min_points": 8}},
+        },
+    }
+    r = run_checks(S, base, poses, out, {"content_fingerprint": "v2"}, "cpu")
+    assert r["ok"] and r["baselines_mode"] == "fresh"
+    assert r["baselines"]["W16"]["rescored"].startswith("not applicable")
+    assert "screen" in r["variants"]["crop"]["W16"]
+    assert json.loads((out / "pose_cache.json").read_text())["content_fingerprint"] == "v2"
+    assert not list(out.glob("W16-s0"))  # no training in the pre-flight
+    assert "base" in approved_plan(S, {**r, "dirty": False}, r["commit"])
+    moved = run_checks(S, base, poses, out, {"content_fingerprint": "other"}, "cpu")
+    assert not moved["ok"]  # the whole study must run on one pose copy

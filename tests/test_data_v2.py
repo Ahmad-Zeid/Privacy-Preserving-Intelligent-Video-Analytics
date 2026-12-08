@@ -2,7 +2,6 @@
 
 These only check the logic; the gate itself runs on the real MEVA data (hz-data-v2.ipynb)."""
 
-import importlib.util
 import json
 from pathlib import Path
 
@@ -11,7 +10,7 @@ import pytest
 
 from behavior.actions.data_gate import g3_manifest, window_pose_stats
 from behavior.actions.pose_migrate import identity_diff, migrate, verify
-from behavior.actions.split_v2 import check_invariance, derive
+from behavior.actions.split_v2 import check_invariance, compare, derive
 
 ROOT = Path(__file__).resolve().parents[1]
 PM = "rtmpose-m"
@@ -30,24 +29,71 @@ def _row(w, actor, split="train", label="pick_up"):
     }
 
 
-def test_split_v2_changes_only_the_actor_and_drops_no_person_rows():
+def test_split_v2_rebuild_changes_only_the_actor_and_keeps_no_person_rows():
     v1 = [_row("w0", 5), _row("w1", 7, "val"), _row("w2", 9)]
     v2, ch = derive(v1, {"w0": 13, "w1": 7, "w2": None})
-    assert [r["actor_id"] for r in v2] == ["13", "7"]
-    assert ch == {"changed_actor": ["w0"], "dropped_no_person_actor": ["w2"]}
-    assert check_invariance(v1, v2, ch["dropped_no_person_actor"])["ok"]
-    moved = [dict(v2[0], label="carry"), v2[1]]
-    bad = check_invariance(v1, moved, ["w2"])
-    assert not bad["ok"] and "fixed column" in bad["problems"][0]
-    assert not check_invariance(v1, v2[:1], ["w2"])["ok"]  # lost w1
+    assert [r["actor_id"] for r in v2] == ["13", "7", "9"]  # no person: v1's actor kept (as P2)
+    assert ch == {"changed_actor": ["w0"], "no_person_actor": ["w2"]}
+    inv = check_invariance(v1, v2)
+    assert inv["ok"] and inv["actor_changed_by_split"] == {"train": 1, "val": 0, "test": 0}
+    assert not check_invariance(v1, [dict(v2[0], label="carry"), *v2[1:]])["ok"]
+    assert not check_invariance(v1, v2[:2])["ok"]  # lost w2
+    assert not check_invariance(v1, [v2[1], v2[0], v2[2]])["ok"]  # order changed
+    assert compare(v2, v2)["ok"]
+    c = compare(v2, [dict(v2[0], actor_id="5"), *v2[1:]])
+    assert not c["ok"] and c["examples"] == [("w0", "actor_id")]
 
 
-def test_build_manifest_person_type_is_case_insensitive():
-    spec = importlib.util.spec_from_file_location("bm", ROOT / "data/scripts/build_manifest.py")
-    bm = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(bm)
-    assert bm.is_person("person") and bm.is_person("Person") and not bm.is_person("bag")
-    assert not bm.is_person(None)
+def test_build_manifest_skips_no_person_rows_and_never_lists_people_as_objects(tmp_path):
+    import csv
+    import subprocess
+    import sys
+
+    root = tmp_path / "data"
+    _kpf(root / "meva-data-repo/annotation", "c")
+    (root / "meva-data-repo/annotation/c.types.yml").write_text(
+        "- { types: { id1: 1, cset3: { person: 1.0 } } }\n"
+        "- { types: { id1: 2, cset3: { bag: 1.0 } } }\n"
+        "- { types: { id1: 3, cset3: { Person: 1.0 } } }\n"  # any capitalisation
+        "- { types: { id1: 4, cset3: { vehicle: 1.0 } } }\n"
+    )
+    splits = tmp_path / "splits"
+    splits.mkdir()
+    fields = ["window_id", "clip_id", "act_id", "actor_id", "start_frame", "end_frame", "label"]
+    for s, rs in {
+        "train": [
+            ["w0", "c", "1", "1", "30", "36", "pick_up"],
+            ["w1", "c", "2", "4", "30", "36", "stand_up"],
+        ],
+        "val": [],
+        "test": [],
+    }.items():
+        with open(splits / f"{s}.csv", "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(fields)
+            w.writerows(rs)
+    subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "data/scripts/build_manifest.py"),
+            "--data-root",
+            str(root),
+            "--splits",
+            str(splits),
+            "--version",
+            "t",
+        ],
+        check=True,
+        capture_output=True,
+    )
+    out = (root / "manifests/meva_windows_t.jsonl").read_text()
+    rows = [json.loads(x) for x in out.splitlines()]
+    assert [r["sample_id"] for r in rows] == ["w0"]  # w1's actor is a vehicle: skipped
+    person_boxes = ([10, 20, 50, 120], [200, 20, 240, 120])
+    assert all(b not in person_boxes for c in rows[0]["object_candidates"] for b in c)
+    i = rows[0]["frames"].index(30)  # the window is padded to 3.2 s around the activity
+    assert rows[0]["object_candidates"][i] == [[60, 100, 70, 110]]  # the bag only
+    assert rows[0]["person_boxes"][i] == [10, 20, 50, 120]
 
 
 # ------------------------------------------------------------------ pose migration

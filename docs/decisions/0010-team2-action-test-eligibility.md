@@ -6,8 +6,8 @@
 - **Affects:** joint
 
 ## Context
-P2's action split (`data/splits/`, v2 proposed in `data/splits/v2/`) splits MEVA clips by date and
-start hour. Its test part is 5,464 windows from 200 clips; 4,245 of them (77.7 %) come from the 101
+P2's action split (`data/splits/`, v2 at df71769) splits MEVA clips by date and
+start hour. Its test part is 5,464 windows from 200 clips; 4,245 of them (77.7 % of all test windows; 94.8 % of the 6 original classes' 3,206; denominators in the P1 audit, H2) come from the 101
 golden clips of decision 0008 (detection frames, tracking windows, and 2 event clips chosen by
 hand: 303 windows). Train and val contain no golden clip. Without the golden clips 1,219 test
 windows remain, 86 % of them enter/exit, with 14 carry and 14 transfer, too few to score six of the

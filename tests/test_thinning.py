@@ -170,3 +170,27 @@ def test_paired_deltas_and_selection_rule():
     assert sel["selected"] == {"frames": 32, "variant": "base"}
     with pytest.raises(ValueError):
         select_config(rs, min_seeds=4)
+
+
+def test_screening_keeps_only_contenders_and_is_marked_exploratory():
+    from behavior.actions.window_study import contenders, restrict_plan
+
+    vals = {}
+    for s in range(2):  # two screening seeds, seed effect +-0.005 shared by all
+        e = 0.01 * s - 0.005
+        for (f, v), m in {(8, "base"): 0.56, (32, "base"): 0.68, (32, "crop"): 0.675}.items():
+            vals[(f, v, s, "original")] = m + e + (0.002 if (v == "crop" and s) else 0.0)
+    c = contenders(rows(vals), k_se=2.0)
+    assert c["exploratory"] and c["n_seeds"] == 2
+    assert {(k["frames"], k["variant"]) for k in c["keep"]} == {(32, "base"), (32, "crop")}
+    assert [(k["frames"], k["variant"]) for k in c["dropped"]] == [(8, "base")]
+    plan = {
+        "base": {"sizes": [8, 16, 32], "thinning": None},
+        "crop": {"sizes": [16, 32], "thinning": {"mode": "crop"}},
+    }
+    assert restrict_plan(plan, c["keep"]) == {
+        "base": {"sizes": [32], "thinning": None},
+        "crop": {"sizes": [32], "thinning": {"mode": "crop"}},
+    }
+    one_seed = {k: v for k, v in vals.items() if k[2] == 0}
+    assert len(contenders(rows(one_seed))["keep"]) == 3  # no SD estimate: nothing dropped
