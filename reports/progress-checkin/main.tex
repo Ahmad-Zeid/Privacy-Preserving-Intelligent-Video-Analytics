@@ -119,14 +119,14 @@ for every person and bag, and events such as an abandoned bag. Team~1 builds the
     \toprule
     \textbf{Part} & \textbf{Baseline} & \textbf{Our approach} & \textbf{Data, commit} \\
     \midrule
-    Detection (G1, G2) & COCO RF-DETR: \todo{Ward/Nour: mAP} & \todo{Ward/Nour: fine-tuned mAP, or status} & Golden A \\
+    Detection (G1, G2) & COCO RF-DETR-M: person AP 0.44 & 13 controlled fine-tunes: \textbf{person 0.50 (+14\%)}; objects below COCO; golden A next & SAM~3, 20 clips \\
     Re-ID, heads blurred (G3) & Frozen DINOv2: 2.7 mAP; untrained OSNet: 4.0 & \textbf{DINOv2: 20.6 mAP, 47.5\% rank-1, 29.9 same-outfit mAP}; OSNet: 15.8 mAP, 36.7\% rank-1 & MEVID, \texttt{3e4c352}, \texttt{ac423c9} \\
     Cost of head blur (G3) & OSNet, heads visible: 23.1 mAP & OSNet, heads blurred: 15.8 mAP (same 9 epochs) & MEVID, \texttt{ac423c9} \\
     Tracking people (G4) & ByteTrack: IDF1 86.5, HOTA 73.3 & \textbf{Same} (IDF1 86.5, HOTA 73.3, MOTA 76.9, 3 ID switches) & Golden B, \texttt{3bb557c} \\
     Tracking bags (G4) & ByteTrack, one 0.5 bar: IDF1 4.0, recall 2\%, precision 42\% & \textbf{Bag settings: IDF1 37.5, HOTA 33.2, precision 90\%, 1 ID switch} & Golden B, \texttt{3bb557c} \\
     Head blur (G5) & -- & Heads missed: 11.6\% of detected people; 28.9\% of all people & Golden A, \texttt{6dfcd63} \\
     Demo (G7) & ByteTrack: owner gets 3 IDs; bag stays ``abandoned'' after she returns & \textbf{Stitching: one owner ID, alert raised; no wrong join in a crowded clip (G423)} & G331, G423 \\
-    System (G6) & -- & Upload API, dashboard, AWS; $\approx$3 frames/s on a laptop CPU \todo{Ward: AWS frames/s} & -- \\
+    System (G6) & -- & Upload API, dashboard, AWS GPU: \textbf{4.8 frames/s} (5.5$\times$ CPU), \$0.04/video-min & -- \\
     \bottomrule
   \end{tabularx}
 \end{table*}
@@ -144,7 +144,7 @@ All data is public (CC BY 4.0); videos, labels and weights stay on a private dri
   \item \textbf{MEVA}~\cite{corona2021meva}: 584 five-minute clips of a school, a bus stop and a hospital.
   Split by date and hour, so cameras filming the same moment stay together: 324 train, 149 validation,
   111 test clips. \textbf{SAM~3 pseudo-labels}~\cite{carion2025sam3} for detector training:
-  \todo{Ward: clips/frames labeled and status}.
+  180 clips (5.6k frames) done; the rest on an AWS L40S, 2.8$\times$ faster than Colab.
   \item \textbf{MEVID}~\cite{davila2023mevid}: re-ID on MEVA people. Train: 104 people, 6,338 tracklets;
   test: 54 people, 316 query tracklets.
   \item \textbf{Golden set A} (detection): 100 frames, one per test clip, drawn at random and
@@ -229,7 +229,7 @@ buffer; report due Dec 16; Airbus demo in late December.
   \toprule
   \textbf{Member} & \textbf{Responsibilities until Dec 16} \\
   \midrule
-  Ward (P1) & \todo{Ward: confirm} Golden A mAP of the SAM 3-trained detector vs.\ COCO with its 95\% range; AWS frames/s and cost per video-minute \\
+  Ward (P1) & Label all clips; train the best class set; golden A mAP vs.\ COCO with 95\% range; deploy \\
   Nour (P2) & \todo{Nour: confirm} Active-learning rounds and the mAP-vs-labels curve; labeling time; golden B merged \\
   Rozan (P3) & \todo{Rozan: confirm} OSNet heads-blurred run to 12 epochs (to match DINOv2); missed-head rate with the new detector \\
   Ahmad (P4) & Two more DINOv2 seeds; re-score the tracker with the new detector; fine-tuned re-ID on AWS \\

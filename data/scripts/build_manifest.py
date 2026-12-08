@@ -19,7 +19,7 @@ Rules followed (from P1's README / audit):
   * person_boxes: the actor's box per frame, or null if not annotated in that frame.
 
 Usage (from the repo root):
-  python data/scripts/build_manifest.py --data-root C:/Users/PC/Documents
+python data/scripts/build_manifest.py --data-root C:/Users/PC/Documents
 Writes: <data-root>/manifests/meva_windows_<version>.jsonl  (boxes only, no media)
 """
 
@@ -49,18 +49,13 @@ def find_one(ann_dir, clip, kind):
 
 
 def read_types(path):
-    """track id -> object type as written in the file (MEVA: person, vehicle, bag, ...)."""
+    """track id -> object type (e.g. Person, Vehicle, Bag)."""
     types = {}
     for line in open(path):
         a, t = RE_ID1.search(line), RE_TYPE.search(line)
         if a and t:
             types[int(a.group(1))] = t.group(1)
     return types
-
-
-def is_person(t):
-    """True for MEVA's person type whatever its capitalisation (KPF files say `person`)."""
-    return (t or "").lower() == "person"
 
 
 def read_geom(path):
@@ -136,8 +131,11 @@ def main():
                     stats["skipped_too_few_person_boxes"] += 1
                     continue
                 objects = [
-                    # MEVA writes types in lower case (`person`); compare case-insensitively
-                    [box for tid, box in per_frame.get(f, []) if not is_person(types.get(tid))]
+                    [
+                        box
+                        for tid, box in per_frame.get(f, [])
+                        if types.get(tid, "").lower() != "person"
+                    ]
                     for f in frames
                 ]
                 sample = {
