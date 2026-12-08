@@ -67,8 +67,21 @@ def clip_name(path):
     return os.path.basename(path).replace(".activities.yml", "")
 
 
+def read_person_ids(activities_path):
+    """Track IDs whose type is person, from the clip's types.yml (same folder)."""
+    with open(activities_path.replace(".activities.yml", ".types.yml")) as f:
+        docs = yaml.safe_load(f) or []
+    people = set()
+    for entry in docs:
+        t = entry.get("types") if isinstance(entry, dict) else None
+        if t and any(str(k).lower() == "person" for k in (t.get("cset3") or {})):
+            people.add(t["id1"])
+    return people
+
+
 def read_activities(path):
     """Yield one dict per kept activity in a KPF activities.yml file."""
+    people = read_person_ids(path)
     with open(path) as f:
         docs = yaml.safe_load(f) or []
     for entry in docs:
@@ -83,7 +96,7 @@ def read_activities(path):
         actors = [a["id1"] for a in act.get("actors", [])]
         yield {
             "act_id": act.get("id2"),
-            "actor_id": actors[0] if actors else "",
+            "actor_id": next((x for x in actors if x in people), actors[0] if actors else ""),
             "label": CLASSES[name],
             "start_frame": int(start),
             "end_frame": int(end),

@@ -19,7 +19,7 @@ Rules followed (from P1's README / audit):
   * person_boxes: the actor's box per frame, or null if not annotated in that frame.
 
 Usage (from the repo root):
-  python data/scripts/build_manifest.py --data-root C:/Users/PC/Documents
+python data/scripts/build_manifest.py --data-root C:/Users/PC/Documents
 Writes: <data-root>/manifests/meva_windows_<version>.jsonl  (boxes only, no media)
 """
 
@@ -131,7 +131,11 @@ def main():
                     stats["skipped_too_few_person_boxes"] += 1
                     continue
                 objects = [
-                    [box for tid, box in per_frame.get(f, []) if types.get(tid, "") != "Person"]
+                    [
+                        box
+                        for tid, box in per_frame.get(f, [])
+                        if types.get(tid, "").lower() != "person"
+                    ]
                     for f in frames
                 ]
                 sample = {
