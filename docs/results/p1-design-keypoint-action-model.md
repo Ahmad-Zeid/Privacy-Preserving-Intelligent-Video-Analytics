@@ -111,6 +111,8 @@ Data evidence: `p1.0-meva-action-data.md` §5–6 (train/val only).
   frames, and uses trimmed clips.
 
 **Window study, preliminary result (approved 2026-12-07; val, seed 0, `runs/window-study-r2`).**
+**Superseded (audit 2026-12-08, C1):** trained on split v1, where 20 % of the actor boxes are
+objects; kept for the record, not reported. The design below stays; the numbers are recomputed on v2.
 Val macro-F1 `original` / `central_k` / `freeze`, count-only baseline: W8 0.566 / 0.566 / 0.155,
 0.144; W16 0.658 / 0.342 / 0.178, 0.199; W32 0.684 / 0.336 / 0.199, 0.277. Under `central_k` the
 W16/W32 models lose carry (0.012 / 0.002) and transfer (0.0) while pick_up, put_down, sit_down
