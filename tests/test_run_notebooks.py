@@ -45,20 +45,29 @@ def test_runs_in_order_stops_at_failure_and_redacts(tmp_path):
 
 
 def test_long_cell_progress_is_saved_while_it_runs(tmp_path):
+    started, done = tmp_path / "started", tmp_path / "done"
     _nb(
-        tmp_path / "slow.ipynb", ("import time\nprint('progress 1', flush=True)\ntime.sleep(4)", [])
+        tmp_path / "slow.ipynb",
+        (
+            "import time\nprint('progress 1', flush=True)\n"
+            f"open(r'{started}', 'w').close()\ntime.sleep(6)\nopen(r'{done}', 'w').close()",
+            [],
+        ),
     )
     seen = []
     import threading
 
     out = tmp_path / "out"
 
-    def peek():  # what is on "Drive" while the cell still runs
+    def peek():  # what is on "Drive" while the cell still runs (kernel start-up time varies)
         import time
 
-        time.sleep(2.5)
+        t0 = time.time()
+        while not started.exists() and time.time() - t0 < 120:
+            time.sleep(0.1)
+        time.sleep(2.5)  # > save_every_s: at least one save since the print
         p = out / "01-slow.ipynb"
-        seen.append(p.exists() and "progress 1" in p.read_text())
+        seen.append(not done.exists() and p.exists() and "progress 1" in p.read_text())
 
     th = threading.Thread(target=peek)
     th.start()

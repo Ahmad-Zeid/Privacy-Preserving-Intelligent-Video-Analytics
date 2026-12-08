@@ -243,3 +243,23 @@ def test_real_rclone_against_a_local_folder(tmp_path):
     (tmp_path / "data/results/r/gate.json").unlink()
     m.push("results")
     assert (drive / "results/r/gate.json").exists()  # copy never deletes on Drive
+
+
+def test_smoke_reports_each_failing_test_from_the_junit_xml(tmp_path):
+    xml = tmp_path / "r.xml"
+    xml.write_text(
+        '<testsuites><testsuite name="pytest">'
+        '<testcase classname="tests.test_a" name="test_ok"/>'
+        '<testcase classname="tests.test_a" name="test_bad">'
+        '<failure message="assert 1 == 2">long traceback ... E assert 1 == 2</failure></testcase>'
+        '<testcase classname="tests.test_b" name="test_setup">'
+        '<error message="fixture failed">boom</error></testcase>'
+        "</testsuite></testsuites>"
+    )
+    f = dm.pytest_failures(xml)
+    assert [(x["test"], x["kind"]) for x in f] == [
+        ("tests.test_a::test_bad", "failure"),
+        ("tests.test_b::test_setup", "error"),
+    ]
+    assert f[0]["message"] == "assert 1 == 2" and f[0]["detail"].endswith("E assert 1 == 2")
+    assert dm.SMOKE_TESTS[-1] == "tests/test_drive_mirror.py"

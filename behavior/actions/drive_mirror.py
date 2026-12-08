@@ -434,12 +434,38 @@ def set_visual_ok(signoff_src: str, value: bool) -> str:
 # ------------------------------------------------------------------ smoke test
 
 
+SMOKE_TESTS = (
+    "tests/test_data_v2.py",
+    "tests/test_thinning.py",
+    "tests/test_run_notebooks.py",
+    "tests/test_drive_mirror.py",
+)
+
+
+def pytest_failures(junit_xml: str | Path, detail_chars: int = 1500) -> list[dict]:
+    """Failed and erroring tests from pytest's JUnit XML: id, message and the traceback's end."""
+    import xml.etree.ElementTree as ET
+
+    out = []
+    for case in ET.parse(junit_xml).getroot().iter("testcase"):
+        for bad in list(case.findall("failure")) + list(case.findall("error")):
+            out.append(
+                {
+                    "test": f"{case.get('classname')}::{case.get('name')}",
+                    "kind": bad.tag,
+                    "message": (bad.get("message") or "").strip()[:500],
+                    "detail": (bad.text or "").strip()[-detail_chars:],
+                }
+            )
+    return out
+
+
 def _check(out: dict, name: str, fn) -> None:
     t0 = time.time()
     try:
         out[name] = {"ok": True, **(fn() or {})}
     except Exception as e:  # report every check, then fail once
-        out[name] = {"ok": False, "error": f"{type(e).__name__}: {e}"[:800]}
+        out[name] = {"ok": False, "error": f"{type(e).__name__}: {e}"[:12000]}
     out[name]["s"] = round(time.time() - t0, 1)
 
 
@@ -539,25 +565,24 @@ def smoke(mirror: DriveMirror, data_root: str | Path, repo: str | Path, gate_cfg
         return {"head": head.stdout.strip()}
 
     def tests():
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        rep = data_root / "results/kaggle-smoke"
+        rep.mkdir(parents=True, exist_ok=True)
+        xml, log = rep / f"{stamp}-pytest.xml", rep / f"{stamp}-pytest.log"
         p = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "-q",
-                "-x",
-                "tests/test_data_v2.py",
-                "tests/test_thinning.py",
-                "tests/test_run_notebooks.py",
-                "tests/test_drive_mirror.py",
-            ],
-            cwd=repo,
-            capture_output=True,
-            text=True,
-        )
-        if p.returncode:
-            raise RuntimeError(p.stdout[-1500:])
-        return {"summary": p.stdout.strip().splitlines()[-1]}
+            [sys.executable, "-m", "pytest", "-q", "-rfE", "--tb=short", f"--junitxml={xml}",
+             *SMOKE_TESTS],
+            cwd=repo, capture_output=True, text=True,
+        )  # fmt: skip
+        log.write_text(p.stdout + "\n--- stderr ---\n" + p.stderr)
+        fails = pytest_failures(xml) if xml.exists() else []
+        if p.returncode or fails:
+            lines = [f"{f['test']}: {f['message']}\n{f['detail']}" for f in fails]
+            raise RuntimeError(
+                f"pytest exit {p.returncode}; {len(fails)} failing (full log: {log}):\n"
+                + ("\n\n".join(lines) if lines else p.stdout[-3000:] + p.stderr[-2000:])
+            )
+        return {"summary": p.stdout.strip().splitlines()[-1], "log": str(log)}
 
     for name, fn in [
         ("drive_layout", layout),
