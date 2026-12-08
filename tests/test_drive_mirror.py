@@ -37,19 +37,57 @@ def test_kaggle_config_is_valid_and_covers_the_driver_sequences():
         dm.check_config(bad)
 
 
-def test_rclone_install_checks_the_release_hash(tmp_path):
-    name = "rclone-v9-linux-amd64"
+def _release(version="v9"):
+    name = f"rclone-{version}-linux-amd64"
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:
         z.writestr(f"{name}/rclone", b"#!/bin/sh\n")
     blob = buf.getvalue()
-    sums = f"{hashlib.sha256(blob).hexdigest()}  {name}.zip\n".encode()
-    files = {"SHA256SUMS": sums, f"{name}.zip": blob}
-    fetch = lambda url: files[url.rsplit("/", 1)[1]]  # noqa: E731
-    assert dm.install_rclone("v9", tmp_path / "ok", fetch).read_bytes() == b"#!/bin/sh\n"
-    files[f"{name}.zip"] = blob + b"tampered"
+    return {
+        "SHA256SUMS": f"{hashlib.sha256(blob).hexdigest()}  {name}.zip\n".encode(),
+        f"{name}.zip": blob,
+    }
+
+
+def test_rclone_install_falls_back_from_the_official_site_to_github(tmp_path, monkeypatch):
+    monkeypatch.setattr(dm.shutil, "which", lambda name: None)
+    files, seen = _release(), []
+
+    def fetch(url):  # downloads.rclone.org refuses (as seen on Kaggle), GitHub serves the release
+        seen.append(url)
+        if url.startswith("https://downloads.rclone.org"):
+            raise OSError("HTTP Error 403: Forbidden")
+        return files[url.rsplit("/", 1)[1]]
+
+    assert dm.install_rclone("v9", tmp_path / "ok", fetch, apt=False).read_bytes() == b"#!/bin/sh\n"
+    assert seen[-1].startswith("https://github.com/rclone/rclone/releases/download/v9/")
+    files["rclone-v9-linux-amd64.zip"] += b"tampered"
     with pytest.raises(RuntimeError, match="does not match"):
-        dm.install_rclone("v9", tmp_path / "bad", fetch)
+        dm.install_rclone("v9", tmp_path / "bad", lambda u: files[u.rsplit("/", 1)[1]], apt=False)
+
+
+def test_rclone_install_uses_apt_when_no_download_works(tmp_path, monkeypatch):
+    calls, installed = [], {"rclone": False}
+    which = lambda name: "/usr/bin/rclone" if installed["rclone"] else None  # noqa: E731
+    monkeypatch.setattr(dm.shutil, "which", which)
+
+    def run(cmd, **kw):
+        calls.append(cmd)
+        if "install" in cmd:
+            installed["rclone"] = True
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    def refuse(url):
+        raise OSError("HTTP Error 403: Forbidden")
+
+    assert dm.install_rclone("v9", tmp_path, refuse, run=run) == Path("/usr/bin/rclone")
+    assert [c[c.index("apt-get") + 1] for c in calls] == ["update", "install"]
+    installed["rclone"] = True  # an rclone already on PATH is used as is, nothing downloaded
+    assert dm.install_rclone("v9", tmp_path / "x", refuse, apt=False) == Path("/usr/bin/rclone")
+    installed["rclone"] = False
+    fail = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 100, "", "E: no network")  # noqa: E731
+    with pytest.raises(RuntimeError, match="apt-get"):
+        dm.install_rclone("v9", tmp_path / "y", refuse, run=fail)
 
 
 def test_rclone_conf_needs_a_refresh_token_and_is_private(tmp_path):
@@ -64,16 +102,26 @@ def test_rclone_conf_needs_a_refresh_token_and_is_private(tmp_path):
 
 
 class FakeRclone:
-    """Records commands; lsjson --stat answers from `kinds`."""
+    """Records commands; lsjson answers from `kinds` (old=True: an rclone without --stat)."""
 
-    def __init__(self, kinds=None, fail=()):
-        self.cmds, self.kinds, self.fail = [], kinds or {}, set(fail)
+    def __init__(self, kinds=None, fail=(), old=False):
+        self.cmds, self.kinds, self.fail, self.old = [], kinds or {}, set(fail), old
 
     def __call__(self, cmd, **kw):
         self.cmds.append(cmd)
         verb = cmd[3]
         if verb in self.fail:
             return subprocess.CompletedProcess(cmd, 1, "", "boom")
+        if verb == "lsjson" and cmd[4] != "--stat":  # list a folder (old rclone path)
+            parent = cmd[4].split(":", 1)[1]
+            kids = [
+                {"Name": r.rsplit("/", 1)[-1], "IsDir": k == "dir"}
+                for r, k in self.kinds.items()
+                if (r.rsplit("/", 1)[0] if "/" in r else "") == parent
+            ]
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(kids), "")
+        if verb == "lsjson" and self.old:
+            return subprocess.CompletedProcess(cmd, 1, "", "Error: unknown flag: --stat")
         if verb == "lsjson":
             k = self.kinds.get(cmd[5].split(":", 1)[1])
             if k is None:
@@ -106,6 +154,13 @@ def test_mirror_only_copies_and_refuses_read_only_folders(tmp_path):
     assert "--files-from" in copy_in and "--fast-list" in copy_in
     push = next(c for c in fake.cmds if c[3] == "copy" and c[5].startswith("g:"))
     assert push[5] == "g:poses/rtmpose-m-v2" and "*.part" in push
+
+
+def test_kind_works_with_an_old_rclone_without_lsjson_stat(tmp_path):
+    fake = FakeRclone({"poses": "dir", "poses/rtmpose-m-v2": "dir", "pin.txt": "file"}, old=True)
+    m = _mirror(tmp_path, fake)
+    assert m.kind("poses/rtmpose-m-v2") == "dir" and m.kind("pin.txt") == "file"
+    assert m.kind("results/data-v2") is None
 
 
 def test_autosync_pushes_during_the_run_and_once_more_on_failure(tmp_path):
@@ -165,9 +220,14 @@ def test_real_rclone_against_a_local_folder(tmp_path):
     (drive / "poses/v2/b.npz").write_bytes(b"b")
     (drive / "pin.txt").write_text("421841a")
     conf = tmp_path / "rclone.conf"
-    conf.write_text(f"[g]\ntype = alias\nremote = {drive}\n")
-    m = dm.DriveMirror(shutil.which("rclone"), conf, "g", tmp_path / "data", ["--retries=1"],
-                       ["poses/v1"])  # fmt: skip
+    # paths relative to the runner's cwd (the stand-in Drive); not "g:", a drive letter on Windows
+    conf.write_text("[drv]\ntype = local\n")
+
+    def run_in_drive(cmd, **kw):
+        return subprocess.run(cmd, cwd=drive, **kw)
+
+    m = dm.DriveMirror(shutil.which("rclone"), conf, "drv", tmp_path / "data", ["--retries=1"],
+                       ["poses/v1"], runner=run_in_drive)  # fmt: skip
     assert m.kind("poses/v2") == "dir" and m.kind("pin.txt") == "file" and m.kind("nope") is None
     assert m.pull("nope")["state"] == "absent on Drive"
     assert m.pull("poses/v2", files=["b.npz"])["local_files"] == 1

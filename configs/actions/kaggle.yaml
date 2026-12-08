@@ -7,7 +7,7 @@
 local_root: /tmp/p1 # repo, data mirror, pose cache, rclone; outside /kaggle/working (not saved)
 remote: gdrive # rclone remote whose root is the Drive folder faceblind-va/data
 rclone:
-  version: v1.68.2 # official linux-amd64 build, checked against the release's SHA256SUMS
+  version: v1.68.2 # linux-amd64 zip from rclone.org, else GitHub, checked against SHA256SUMS; else apt-get
   flags:
     - --transfers=8
     - --checkers=16

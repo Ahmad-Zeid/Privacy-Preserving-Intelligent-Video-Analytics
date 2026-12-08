@@ -35,7 +35,10 @@ from pathlib import Path
 
 import yaml
 
-RCLONE_BASE = "https://downloads.rclone.org/{v}"
+RCLONE_SOURCES = (  # same release files; the second is GitHub's copy of the release
+    "https://downloads.rclone.org/{v}",
+    "https://github.com/rclone/rclone/releases/download/{v}",
+)
 MISSING_CODES = (3, 4)  # rclone: directory not found, file not found
 
 
@@ -106,29 +109,83 @@ def secret(name: str, required: bool = True) -> str | None:
 
 
 def _download(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=120) as r:
-        return r.read()
+    """urllib with a curl-like User-Agent (downloads.rclone.org answers 403 to Python's default),
+    then the curl binary if present."""
+    req = urllib.request.Request(url, headers={"User-Agent": "curl/8.5.0", "Accept": "*/*"})
+    try:
+        with urllib.request.urlopen(req, timeout=120) as r:
+            return r.read()
+    except Exception as first:
+        if not shutil.which("curl"):
+            raise
+        p = subprocess.run(["curl", "-fsSL", "--retry", "3", url], capture_output=True)
+        if p.returncode:
+            raise RuntimeError(f"{url}: urllib {first}; curl exit {p.returncode}") from first
+        return p.stdout
 
 
-def install_rclone(version: str, dest_dir: str | Path, fetch=_download) -> Path:
-    """The official linux-amd64 rclone `version`, verified against the release's SHA256SUMS."""
-    dest = Path(dest_dir) / "rclone"
-    if dest.exists():
-        return dest
+def _install_zip(base: str, version: str, dest: Path, fetch) -> None:
+    """One release zip from `base`, checked against the SHA256SUMS published with it."""
     name = f"rclone-{version}-linux-amd64"
-    base = RCLONE_BASE.format(v=version)
     sums = fetch(f"{base}/SHA256SUMS").decode()
     want = next((ln.split()[0] for ln in sums.splitlines() if ln.endswith(f"{name}.zip")), None)
     if want is None:
         raise RuntimeError(f"{name}.zip not listed in {base}/SHA256SUMS")
     blob = fetch(f"{base}/{name}.zip")
     if hashlib.sha256(blob).hexdigest() != want:
-        raise RuntimeError(f"{name}.zip does not match its SHA256SUMS entry")
+        raise RuntimeError(f"{name}.zip from {base} does not match its SHA256SUMS entry")
     dest.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
         dest.write_bytes(z.read(f"{name}/rclone"))
     dest.chmod(0o755)
-    return dest
+
+
+def _install_apt(run=subprocess.run) -> Path:
+    """Ubuntu's rclone package (signed by the distribution; older than the pinned release)."""
+    sudo = [] if not hasattr(os, "geteuid") or os.geteuid() == 0 else ["sudo", "-n"]
+    env = dict(os.environ, DEBIAN_FRONTEND="noninteractive")
+    for cmd in (["apt-get", "update", "-qq"], ["apt-get", "install", "-y", "-qq", "rclone"]):
+        p = run(sudo + cmd, capture_output=True, text=True, env=env)
+        if p.returncode:
+            raise RuntimeError(f"{' '.join(cmd)}: {p.stderr.strip()[-300:]}")
+    found = shutil.which("rclone")
+    if not found:
+        raise RuntimeError("apt-get installed rclone but it is not on PATH")
+    return Path(found)
+
+
+def install_rclone(
+    version: str, dest_dir: str | Path, fetch=_download, apt: bool = True, run=subprocess.run
+) -> Path:
+    """rclone, from the first source that works:
+    1. already installed in `dest_dir` or on PATH;
+    2. the official `version` zip from downloads.rclone.org, then the same zip from the GitHub
+       release; each checked against the SHA256SUMS published with that release;
+    3. apt-get (Ubuntu package). Raises with every source's error if none works."""
+    dest = Path(dest_dir) / "rclone"
+    if dest.exists():
+        return dest
+    found = shutil.which("rclone")
+    if found:
+        return Path(found)
+    errors = []
+    for base in RCLONE_SOURCES:
+        try:
+            _install_zip(base.format(v=version), version, dest, fetch)
+            return dest
+        except Exception as e:
+            errors.append(f"{base.format(v=version)}: {e}"[:300])
+    if apt:
+        try:
+            return _install_apt(run)
+        except Exception as e:
+            errors.append(f"apt-get: {e}"[:300])
+    raise RuntimeError("could not install rclone; " + " | ".join(errors))
+
+
+def rclone_version(rclone: str | Path) -> str:
+    p = subprocess.run([str(rclone), "version"], capture_output=True, text=True)
+    return p.stdout.splitlines()[0] if p.stdout else p.stderr.strip()[-200:]
 
 
 def write_rclone_conf(
@@ -183,11 +240,23 @@ class DriveMirror:
     def kind(self, rel: str) -> str | None:
         """'dir', 'file' or None (absent on Drive)."""
         p = self._rc("lsjson", "--stat", self._r(rel), extra=False)
+        if p.returncode and "unknown flag" in p.stderr:  # rclone < 1.55 (e.g. Ubuntu's package)
+            return self._kind_from_parent(rel)
         if p.returncode in MISSING_CODES or (p.returncode and "not found" in p.stderr.lower()):
             return None
         if p.returncode:
             raise RuntimeError(f"rclone lsjson {rel}: {p.stderr.strip()[-500:]}")
         return "dir" if json.loads(p.stdout)["IsDir"] else "file"
+
+    def _kind_from_parent(self, rel: str) -> str | None:
+        parent, name = rel.rsplit("/", 1) if "/" in rel else ("", rel)
+        p = self._rc("lsjson", self._r(parent), extra=False)
+        if p.returncode in MISSING_CODES or (p.returncode and "not found" in p.stderr.lower()):
+            return None
+        if p.returncode:
+            raise RuntimeError(f"rclone lsjson {parent or '/'}: {p.stderr.strip()[-500:]}")
+        hit = next((e for e in json.loads(p.stdout) if e["Name"] == name), None)
+        return None if hit is None else ("dir" if hit["IsDir"] else "file")
 
     def size(self, rel: str) -> dict:
         p = self._rc("size", "--json", self._r(rel), extra=False)
