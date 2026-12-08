@@ -2,6 +2,8 @@
 # (behavior/actions/run_notebooks.py). The first failure, including any validation assert inside a
 # notebook, stops the sequence. Paths: notebooks relative to the repo, out_dir relative to $DATA_ROOT.
 # Pick the sequence with SEQUENCE in the driver notebook.
+# On Kaggle: notebooks/team2/hz-p1-kaggle.ipynb runs the same sequences (configs/actions/kaggle.yaml
+# says what each one pulls from and pushes to Drive; a new sequence needs an entry there too).
 sequences:
   validate: # P1.0 + P1.1 (done 2026-12-06, run 20261206-121914)
     - notebooks/team2/hz-meva-exploration.ipynb # annotations at ann_commit, split check, manifest, stats

@@ -1,0 +1,67 @@
+# P1 on Kaggle (Colab unavailable from 2026-12-08). Driver: notebooks/team2/hz-p1-kaggle.ipynb.
+# Logic: behavior/actions/drive_mirror.py. The notebooks and configs are the same as on Colab; only
+# DATA_ROOT changes. On Colab it is the mounted Drive folder; on Kaggle it is a local mirror of that
+# folder (`local_root`/data). Each sequence pulls only what it reads and pushes its outputs back to
+# Drive every `sync_every_s` while it runs, and once more at the end.
+# rclone `copy` only: nothing on Drive is ever deleted, and `never_push` folders are never written.
+local_root: /tmp/p1 # repo, data mirror, pose cache, rclone; outside /kaggle/working (not saved)
+remote: gdrive # rclone remote whose root is the Drive folder faceblind-va/data
+rclone:
+  version: v1.68.2 # official linux-amd64 build, checked against the release's SHA256SUMS
+  flags:
+    - --transfers=8
+    - --checkers=16
+    - --fast-list
+    - --drive-pacer-min-sleep=10ms
+    - --drive-pacer-burst=200
+    - --retries=5
+    - --low-level-retries=20
+sync_every_s: 300
+# Kaggle Secrets (Add-ons > Secrets, attached to the notebook). Never printed or written to output.
+secrets:
+  drive_token: RCLONE_DRIVE_TOKEN # JSON printed by `rclone authorize drive`
+  drive_folder: DRIVE_DATA_FOLDER_ID # id of the Drive folder faceblind-va/data
+  github: GH_TOKEN # read access to the repository (not needed with a bundle dataset)
+  client_id: RCLONE_DRIVE_CLIENT_ID # optional: own Google OAuth client (faster than rclone's shared one)
+  client_secret: RCLONE_DRIVE_CLIENT_SECRET # optional
+min_ram_gb: 12
+never_push: # read-only inputs and superseded results
+  - meva-data-repo
+  - poses/rtmpose-m-v1
+  - poses/rtmpose-m-pilot
+  - results/p1.0
+  - results/p1.1-pilot
+  - runs/window-study
+  - runs/window-study-r2
+sequences: # pull: Drive -> local before the run; push: local -> Drive during and after it
+  smoke:
+    pull: [meva-data-repo/ANNOTATION_COMMIT.txt]
+    push: [results/kaggle-smoke]
+    min_free_gb: 3
+    gpu: false
+  data-v2: # hz-data-v2.ipynb: no GPU needed (pose_extraction.yaml pose_device: cpu)
+    pull:
+      - meva-data-repo
+      - manifests # P2's manifest v2 if she already wrote it (absent is fine)
+      - results/p1.0/manifest # v1 manifest (P1.0's copy)
+      - poses/rtmpose-m-v1
+      - poses/rtmpose-m-v2 # resume
+      - results/data-v2 # earlier gate runs
+    push: [manifests, poses/rtmpose-m-v2, results/data-v2, results/p1-driver, wandb]
+    min_free_gb: 15
+    gpu: false
+  visual: # interactive G6 sign-off on the latest gate run (only changed-actor windows are pulled)
+    pull: [meva-data-repo/ANNOTATION_COMMIT.txt, results/data-v2]
+    push: [results/data-v2]
+    min_free_gb: 3
+    gpu: false
+  thinning-checks:
+    pull: [poses/rtmpose-m-v2, results/data-v2, runs/study-v2]
+    push: [runs/study-v2, results/p1-driver, wandb]
+    min_free_gb: 10
+    gpu: true
+  thinning:
+    pull: [poses/rtmpose-m-v2, results/data-v2, runs/study-v2]
+    push: [runs/study-v2, results/p1-driver, wandb]
+    min_free_gb: 10
+    gpu: true
