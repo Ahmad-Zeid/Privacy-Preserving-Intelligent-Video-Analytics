@@ -30,7 +30,7 @@ def _presence_runs(
     by_name = {z.name: z for z in zones}
     out = []
     for (pid, zname), s in samples.items():
-        for a, b in long_runs(s, min_s, scene.max_gap_s):
+        for a, b in long_runs(s, min_s, scene.max_gap_s, scene.min_off_s):
             sc = [v for t, v in scores[(pid, zname)] if a <= t <= b]
             out.append((pid, by_name[zname], a, b, float(np.mean(sc)) if sc else 0.0))
     return out
