@@ -49,13 +49,18 @@ def find_one(ann_dir, clip, kind):
 
 
 def read_types(path):
-    """track id -> object type (e.g. Person, Vehicle, Bag)."""
+    """track id -> object type as written in the file (MEVA: person, vehicle, bag, ...)."""
     types = {}
     for line in open(path):
         a, t = RE_ID1.search(line), RE_TYPE.search(line)
         if a and t:
             types[int(a.group(1))] = t.group(1)
     return types
+
+
+def is_person(t):
+    """True for MEVA's person type whatever its capitalisation (KPF files say `person`)."""
+    return (t or "").lower() == "person"
 
 
 def read_geom(path):
@@ -131,7 +136,8 @@ def main():
                     stats["skipped_too_few_person_boxes"] += 1
                     continue
                 objects = [
-                    [box for tid, box in per_frame.get(f, []) if types.get(tid, "") != "Person"]
+                    # MEVA writes types in lower case (`person`); compare case-insensitively
+                    [box for tid, box in per_frame.get(f, []) if not is_person(types.get(tid))]
                     for f in frames
                 ]
                 sample = {
