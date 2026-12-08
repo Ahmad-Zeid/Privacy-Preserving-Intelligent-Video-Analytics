@@ -300,7 +300,9 @@ class DriveMirror:
         if not local.exists():
             return {"path": rel, "state": "nothing local"}
         verb = "copy" if local.is_dir() else "copyto"
-        p = self._rc(verb, str(local), self._r(rel), "--exclude", "*.part")
+        # rclone refuses filters on a single file; a folder push skips partly written files
+        filt = ["--exclude", "*.part"] if local.is_dir() else []
+        p = self._rc(verb, str(local), self._r(rel), *filt)
         if p.returncode:
             raise RuntimeError(f"push {rel} failed: {p.stderr.strip()[-1500:]}")
         return {"path": rel, "state": "pushed"}

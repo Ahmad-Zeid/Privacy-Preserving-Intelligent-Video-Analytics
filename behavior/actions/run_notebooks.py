@@ -34,6 +34,16 @@ def _redacted(nb, tags: set[str]):
     return nb
 
 
+def _version(v: str) -> tuple[int, ...]:
+    out = []
+    for part in v.split(".")[:3]:
+        digits = "".join(ch for ch in part if ch.isdigit())
+        if not digits:
+            break
+        out.append(int(digits))
+    return tuple(out)
+
+
 def _shutdown_kernel(client) -> None:
     """Stop the notebook's kernel and its process tree if still alive (idempotent, never raises).
 
@@ -82,8 +92,16 @@ def run_sequence(
 ) -> dict:
     """Execute `notebooks` in order. Returns (and writes to out_dir/status.json) one entry per
     notebook: ok / failed / not_run, duration, cells run, and the failing cell and error."""
+    import nbclient
     import nbformat
     from nbclient import NotebookClient
+
+    if _version(nbclient.__version__) < (0, 6):  # on_cell_executed is 0.6+
+        raise RuntimeError(
+            f"nbclient {nbclient.__version__} is too old: it ignores the cell hook, so the failing "
+            "cell and progress would not be recorded. pip install -U 'nbclient>=0.10' and restart "
+            "the kernel"
+        )
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)

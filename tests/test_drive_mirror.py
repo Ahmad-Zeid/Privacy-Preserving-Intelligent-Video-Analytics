@@ -152,6 +152,10 @@ def test_mirror_only_copies_and_refuses_read_only_folders(tmp_path):
     assert set(verbs) <= {"lsjson", "copy", "copyto"}  # never sync, move, delete or purge
     copy_in = next(c for c in fake.cmds if c[3] == "copy" and c[4].startswith("g:"))
     assert "--files-from" in copy_in and "--fast-list" in copy_in
+    (tmp_path / "data/a.txt").write_text("a")
+    m.push("a.txt")  # a single file is pushed without the *.part filter (rclone refuses it)
+    file_push = next(c for c in fake.cmds if c[3] == "copyto" and c[5] == "g:a.txt")
+    assert "--exclude" not in file_push
     push = next(c for c in fake.cmds if c[3] == "copy" and c[5].startswith("g:"))
     assert push[5] == "g:poses/rtmpose-m-v2" and "*.part" in push
 
@@ -240,6 +244,9 @@ def test_real_rclone_against_a_local_folder(tmp_path):
     m.push("results")
     assert (drive / "results/r/gate.json").exists() and not (drive / "results/r/x.part").exists()
     assert m.md5("results/r/gate.json") == hashlib.md5(b"{}").hexdigest()
+    (tmp_path / "data/results/one.json").write_text("1")
+    assert m.push("results/one.json")["state"] == "pushed"  # a single file: no filter allowed
+    assert (drive / "results/one.json").read_text() == "1"
     (tmp_path / "data/results/r/gate.json").unlink()
     m.push("results")
     assert (drive / "results/r/gate.json").exists()  # copy never deletes on Drive

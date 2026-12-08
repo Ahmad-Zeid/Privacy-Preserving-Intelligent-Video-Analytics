@@ -104,3 +104,14 @@ def test_interrupted_driver_stops_the_notebook_kernel(tmp_path):
             break
         time.sleep(0.1)
     assert not psutil.pid_exists(pid), "the notebook kernel survived the interrupted driver"
+
+
+def test_runner_refuses_an_nbclient_without_cell_hooks(tmp_path, monkeypatch):
+    import nbclient
+
+    from behavior.actions import run_notebooks as rn
+
+    assert rn._version("0.10.2") == (0, 10, 2) and rn._version("0.5.13") < (0, 6)
+    monkeypatch.setattr(nbclient, "__version__", "0.5.13")
+    with pytest.raises(RuntimeError, match="too old"):
+        run_sequence(["x.ipynb"], tmp_path, tmp_path / "out")
