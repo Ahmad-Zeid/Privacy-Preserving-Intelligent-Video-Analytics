@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import importlib.metadata
 import json
 import random
 import subprocess
@@ -69,9 +70,11 @@ def _place(source: Path, target: Path, name: str, hurt: float) -> None:
     cv2.imwrite(str(target), damage(cv2.imread(str(source)), name))
 
 
-def only_classes(coco: dict[str, Any], keep: list[str]) -> dict[str, Any]:
+def only_classes(
+    coco: dict[str, Any], keep: list[str], rename: dict[str, str] | None = None
+) -> dict[str, Any]:
     """The same COCO labels with only `keep` classes, renumbered 1..n in that order."""
-    name = {c["id"]: c["name"] for c in coco["categories"]}
+    name = {c["id"]: (rename or {}).get(c["name"], c["name"]) for c in coco["categories"]}
     if missing := sorted(set(keep) - set(name.values())):
         raise ValueError(f"classes not in the labels: {missing}")
     new = {n: i + 1 for i, n in enumerate(keep)}
@@ -96,7 +99,7 @@ def dataset_view(dataset_dir: Path, view: Path, options: dict[str, Any]) -> Path
     for split in ("train", "valid"):
         coco = json.loads((dataset_dir / split / "_annotations.coco.json").read_text())
         if keep := options.get("classes"):
-            coco = only_classes(coco, keep)
+            coco = only_classes(coco, keep, options.get("rename"))
         limit = options.get(f"{split}_images") or len(coco["images"])
         if limit < len(coco["images"]):
             coco["images"] = random.Random(0).sample(coco["images"], limit)
@@ -187,6 +190,7 @@ def _train(cfg: dict[str, Any], dataset_dir: Path, seed: int, out: Path) -> dict
     run_name = f"{cfg['name']}-s{seed}"
     run = {"config": cfg, "seed": seed, "dataset": describe_dataset(dataset_dir)}
 
+    prior_scores, history = {}, []
     run_file, last = out / "run.json", out / "last.ckpt"
     if last.exists():
         old = json.loads(run_file.read_text())
@@ -195,9 +199,30 @@ def _train(cfg: dict[str, Any], dataset_dir: Path, seed: int, out: Path) -> dict
         if "best_val" in old:
             print(f"{out} is already finished")
             return old
+        if (out / "metrics.csv").exists():
+            prior_scores = best_scores(out / "metrics.csv")
+        history = old.get("resume_history", []) + [
+            {
+                "git_commit": old.get("git_commit"),
+                "checkpoint": str(last),
+                "best_val_before_resume": prior_scores,
+            }
+        ]
         print(f"continuing from {last}")
     out.mkdir(parents=True, exist_ok=True)
-    run = {"run_name": run_name, "git_commit": git_commit(), **run}
+    versions = {}
+    for package in ("rfdetr", "torch", "torchvision", "transformers", "wandb"):
+        try:
+            versions[package] = importlib.metadata.version(package)
+        except importlib.metadata.PackageNotFoundError:
+            pass
+    run = {
+        "run_name": run_name,
+        "git_commit": git_commit(),
+        "versions": versions,
+        "resume_history": history,
+        **run,
+    }
     run_file.write_text(json.dumps(run, indent=2) + "\n")
 
     import rfdetr
@@ -212,6 +237,9 @@ def _train(cfg: dict[str, Any], dataset_dir: Path, seed: int, out: Path) -> dict
         )
     model = size(**options)
     steps = fit_batch(cfg, gpu_memory_gb())
+    steps["notes"] = {"git_commit": run["git_commit"], "dataset": run["dataset"], "seed": seed}
+    run["resolved_train"] = steps
+    run_file.write_text(json.dumps(run, indent=2) + "\n")
     print(f"{steps['batch_size']} pictures per step x {steps['grad_accum_steps']} steps per update")
     model.train(
         dataset_dir=str(dataset_dir),
@@ -220,7 +248,11 @@ def _train(cfg: dict[str, Any], dataset_dir: Path, seed: int, out: Path) -> dict
         resume=str(last) if last.exists() else None,
         **steps,
     )
-    run["best_val"] = best_scores(out / "metrics.csv")
+    current_scores = best_scores(out / "metrics.csv")
+    run["best_val"] = {
+        key: max(prior_scores.get(key, float("-inf")), current_scores.get(key, float("-inf")))
+        for key in prior_scores.keys() | current_scores.keys()
+    }
     run_file.write_text(json.dumps(run, indent=2) + "\n")
     print(json.dumps(run["best_val"], indent=2))
     return run

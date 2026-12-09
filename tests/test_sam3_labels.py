@@ -70,6 +70,9 @@ def test_label_writes_dataset_and_continues_on_a_new_machine(tmp_path, monkeypat
     monkeypatch.setattr(sl, "label_clip", fake_label_clip)
     run = {"config": config, "backup": tmp_path / "drive", "labeler": object()}
 
+    sl.label(data_root=tmp_path / "pc1", max_clips=1, splits=("train",), **run)
+    assert len(calls) == 1
+    assert not (tmp_path / "pc1" / cfg["output"] / "valid/_annotations.coco.json").exists()
     sl.label(data_root=tmp_path / "pc1", max_clips=1, **run)  # trial
     assert len(calls) == 2
     sl.label(data_root=tmp_path / "pc1", **run)

@@ -44,7 +44,6 @@ pipeline = video path + config → `tracks.jsonl`.
 - MEVA types many bags as `other`, not `bag`, and writes types in lowercase (`person`, `bag`, `other`).
 - No test clip has a MEVA abandon activity; the only `person_abandons_package` clip is in `detector_valid.txt`.
 - Golden set A lives on the shared Drive; see data/README.md → Shared Drive layout.
-- P1 detector fine-tuning: every run, number and lesson so far is in docs/results/p1-detector-finetuning.md.
 - RF-DETR fine-tuned on fewer classes keeps COCO's *first* class rows, so no class starts from its own.
   Set `coco_start` in the detector config so each class starts from its own COCO row.
 - RF-DETR remaps a Roboflow COCO folder's category ids to 0-based labels (`remap_category_ids=True`):

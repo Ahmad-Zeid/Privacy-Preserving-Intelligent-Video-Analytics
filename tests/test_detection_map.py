@@ -68,3 +68,45 @@ def test_ignored_boxes_count_as_neither_right_nor_wrong():
     m = ClassMatches([0.9, 0.8, 0.7, 0.6], right, [0, 0, 0, 0], [2.0], ignored)
     # Without the ignored box: right, wrong, right -> precision 1 up to recall 0.5, then 2/3.
     assert abs(m.ap(np.ones(1)) - (51 * 1 + 50 * (2 / 3)) / 101) < 1e-9
+
+
+def test_compare_gives_baseline_and_checkpoint_the_same_model_options(tmp_path, monkeypatch):
+    import json
+    import sys
+    from types import SimpleNamespace
+
+    import evaluation.team1.detection_map as scoring
+
+    calls = []
+
+    class Model:
+        def __init__(self, **options):
+            calls.append(("baseline", options))
+
+        @classmethod
+        def from_checkpoint(cls, path, **options):
+            calls.append((path, options))
+            return object()
+
+    monkeypatch.setitem(sys.modules, "rfdetr", SimpleNamespace(RFDETRMedium=Model))
+    monkeypatch.setitem(
+        sys.modules, "rfdetr.assets.coco_classes", SimpleNamespace(COCO_CLASSES={1: "person"})
+    )
+    ev = SimpleNamespace(
+        cocoGt=SimpleNamespace(cats={1: {"name": "person"}}),
+        params=SimpleNamespace(catIds=[1]),
+        eval={"precision": np.full((10, 101, 1, 4, 3), 0.5)},
+    )
+    monkeypatch.setattr(scoring, "evaluate", lambda *args, **kwargs: ev)
+    monkeypatch.setattr(scoring, "class_matches", lambda ev: [_matches(np.ones(40, bool))])
+    (tmp_path / "valid").mkdir()
+    (tmp_path / "valid/_annotations.coco.json").write_text(json.dumps({"categories": []}))
+    result = scoring.compare(
+        "medium",
+        tmp_path,
+        tmp_path / "scores.json",
+        "trained.pth",
+        model_options={"resolution": 704},
+    )
+    assert calls == [("baseline", {"resolution": 704}), ("trained.pth", {"resolution": 704})]
+    assert result["model_options"] == {"resolution": 704}

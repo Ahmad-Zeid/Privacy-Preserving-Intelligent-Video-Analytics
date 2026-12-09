@@ -151,3 +151,16 @@ def test_only_classes_drops_and_renumbers():
     assert out["annotations"] == [{"id": 2, "category_id": 1}]
     with pytest.raises(ValueError, match="not in the labels"):
         only_classes(coco, ["laptop"])
+
+
+def test_aliases_merge_before_filtering_without_mutating_source():
+    from perception.detector.train import only_classes
+
+    coco = {
+        "categories": [{"id": 1, "name": "briefcase"}, {"id": 2, "name": "handbag"}],
+        "annotations": [{"id": 1, "category_id": 1}, {"id": 2, "category_id": 2}],
+    }
+    result = only_classes(coco, ["handbag"], {"briefcase": "handbag"})
+    assert [a["category_id"] for a in result["annotations"]] == [1, 1]
+    assert coco["annotations"][1]["category_id"] == 2
+    assert coco["categories"][0]["name"] == "briefcase"

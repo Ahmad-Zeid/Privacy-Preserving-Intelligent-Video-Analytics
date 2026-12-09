@@ -16,6 +16,7 @@ because it learned from the same teacher. Only the human-labeled golden set is a
 
 from __future__ import annotations
 
+import gc
 import hashlib
 import json
 from pathlib import Path
@@ -186,6 +187,7 @@ def compare(
     checkpoint: str | Path | None = None,
     split: str = "valid",
     rename: dict[str, str] | None = None,
+    model_options: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Score the ready-made model, and the fine-tuned one if given. Prints a table, saves JSON."""
     import rfdetr
@@ -196,11 +198,12 @@ def compare(
     ann = Path(dataset_dir) / split / "_annotations.coco.json"
     run: dict[str, Any] = {"git_commit": git_commit(), "model": size, "split": split}
     run |= {"dataset": str(dataset_dir), "checkpoint": str(checkpoint) if checkpoint else None}
+    run["model_options"] = model_options or {}
     run["rename"] = rename or {}
     run["labels_sha256"] = hashlib.sha256(ann.read_bytes()).hexdigest()[:12]
-    models = {"ready_made": cls}
+    models = {"ready_made": lambda: cls(**(model_options or {}))}
     if checkpoint:
-        models["fine_tuned"] = lambda: cls.from_checkpoint(str(checkpoint))
+        models["fine_tuned"] = lambda: cls.from_checkpoint(str(checkpoint), **(model_options or {}))
     matches: dict[str, dict[str, list[ClassMatches]]] = {"clean": {}, "damaged": {}}
     for name, load in models.items():
         model, run[name] = load(), {}
@@ -212,6 +215,8 @@ def compare(
             # The gain only counts objects the original model knows: it can't find the others.
             pairs = zip(class_matches(ev), classes, strict=True)
             matches[pictures][name] = [m for m, c in pairs if c in known]
+        del model
+        gc.collect()
     if checkpoint:
         run["gain"] = {p: gain_range(m["ready_made"], m["fine_tuned"]) for p, m in matches.items()}
     Path(out).parent.mkdir(parents=True, exist_ok=True)
