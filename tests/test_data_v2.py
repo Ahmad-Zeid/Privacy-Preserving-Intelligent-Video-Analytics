@@ -217,6 +217,7 @@ def test_g3_flags_person_boxes_among_objects_and_wrong_actor_boxes(tmp_path):
     own = dict(good, object_candidates=[[BOX]] * 3)
     assert g3_manifest([own], split, None)["windows_with_own_box_among_objects"] == 1
     wrong_actor = dict(good, person_boxes=[[200, 20, 240, 120]] * 3)
+    assert not g3_manifest([wrong_actor], split, tmp_path / "ann")["pose_inputs_ok"]
     assert (
         g3_manifest([wrong_actor], split, tmp_path / "ann")["rows_person_boxes_not_the_actor"] == 1
     )
@@ -231,6 +232,7 @@ def test_g3_separates_actor_box_errors_from_object_tracks_with_the_same_box(tmp_
     bad = dict(good, object_candidates=[bag + [BOX], bag, bag])
     r = g3_manifest([bad], split, tmp_path / "ann")
     assert not r["ok"] and r["actor_box_as_object_errors"] == ["w0"]
+    assert r["pose_inputs_ok"]  # pose extraction may go on; training stays blocked (ok False)
     assert r["actor_box_coincides_with_object_track"] == []
     # MEVA annotated an object (track 4) with exactly the actor's box at frame 30 -> reported only
     geom = tmp_path / "ann" / "c.geom.yml"

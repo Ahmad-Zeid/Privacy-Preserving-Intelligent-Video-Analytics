@@ -132,7 +132,8 @@ def g3_manifest(
     }
     ok = not wrong_meta and not out["excluded_rows_in_manifest"]
     if ann_dir is None:
-        out["ok"] = ok and not own_box
+        out["pose_inputs_ok"] = False  # person boxes cannot be checked without annotations
+        out["ok"] = False
         return out
     window_frames = _manifest_window_frames()
     files = {p.name: p for p in Path(ann_dir).rglob("*.yml")}
@@ -229,14 +230,11 @@ def g3_manifest(
             "split_rows_missing_unexplained": unexplained_missing,
         }
     )
-    out["ok"] = (
-        ok
-        and actor_box_wrong == 0
-        and person_cands == 0
-        and not no_files
-        and not own_errors
-        and not unexplained_missing
-    )
+    # What pose extraction reads (video, frames, the actor's boxes, label, split, span): checked
+    # before any pose is migrated or extracted. Object candidates are only carried into the pose
+    # files; their checks are part of `ok`, which the training gate requires.
+    out["pose_inputs_ok"] = ok and actor_box_wrong == 0 and not no_files and not unexplained_missing
+    out["ok"] = out["pose_inputs_ok"] and person_cands == 0 and not own_errors
     return out
 
 
