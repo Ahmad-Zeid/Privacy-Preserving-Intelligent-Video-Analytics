@@ -60,3 +60,26 @@ golden set: never pick on the golden set itself.
 - `valid/` is labeled by SAM 3 too. Its mAP says how well RF-DETR copies SAM 3, not how correct it is.
 - One bag found under two names (backpack and handbag) keeps only the surer box.
 - Every label keeps its SAM 3 `score`, for trying stricter thresholds later.
+
+
+## Final Colab candidate (Dec 7, 2026)
+
+`wh-rfdetr-pseudolabel.ipynb` now runs one four-class candidate using
+`configs/detector/rfdetr_m_pipeline_final.yaml`, driven by `final_run.py`.
+It targets the current pipeline's person/backpack/handbag/suitcase classes. Briefcase and shopping bag
+are mapped to handbag, consistently with golden A; cached source labels stay unchanged.
+
+The candidate uses all training/validation clips, clean 704px inputs, horizontal flips, no synthetic
+damage, no multi-scale or crop jitter, explicit learning rates, one warmup epoch, cosine decay,
+EMA and up to 40 epochs with patience 10. These are a predeclared experiment, not a guarantee of a gain.
+The notebook pins RF-DETR 1.12.1 and Transformers 5.24.0 and records runtime versions and the code commit.
+Data guards check complete/disjoint splits, image dimensions, valid boxes and per-class coverage;
+a validation-only initialization check compares the original and remapped model before training.
+Coverage thresholds are basic sanity checks, not proof of sufficient diversity or label correctness.
+
+Training runs in a separate process, stops on errors, resumes from Drive, logs per-class validation
+metrics to W&B (offline on Drive if no key), and records a checkpoint artifact. Checkpoints are selected
+on validation only. Test clips are labeled only during final scoring. The original and trained model
+are scored at the same 704px resolution on clean/damaged images, then on golden A if available.
+The notebook does not train the other pipeline models or deploy the detector. Human-label and
+end-to-end checks remain necessary before replacing the original deployment.

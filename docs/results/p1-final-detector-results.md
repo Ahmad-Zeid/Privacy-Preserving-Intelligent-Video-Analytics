@@ -1,0 +1,62 @@
+# P1: four-class RF-DETR Medium results
+
+Recorded from the completed notebook saved on December 8, 2026. Run directory:
+`faceblind-va/runs/rfdetr-m-pipeline-final-v1-s0/` on the private Drive.
+The notebook records initial code snapshot `4da9f7e` and preparation repair `fb3164b`.
+These runtime snapshots preceded the publication commit containing this summary.
+
+## Setup and completion
+
+- Four detector classes: person, backpack, handbag and suitcase.
+- Selected MEVA split: 324 training, 149 validation and 111 test videos (584 total).
+- Training view: 19,662 images; validation view: 2,316 images.
+- Cached SAM 3 pseudo-labels are reused; briefcase and shopping bag map to handbag.
+- RF-DETR Medium at 704px; configuration: `configs/detector/rfdetr_m_pipeline_final.yaml`.
+- Training stopped after 16 epochs through early stopping. The checkpoint log reports
+  best EMA validation AP of 0.5406. The wrapper printed 0.5513 from its merged metric
+  history; use the checkpoint value when describing the selected training checkpoint.
+- Both the original COCO detector and fine-tuned detector were evaluated at 704px.
+- A focused learning-rate search is implemented, but the saved search cells contain
+  no completed search results. The results below belong to the baseline fine-tune.
+
+## Test AP (IoU 0.50:0.95)
+
+Numbers below are rounded saved notebook outputs. Each pair is original → fine-tuned.
+SAM 3 test labels measure agreement with the teacher. Golden A is the separate
+human-labeled evaluation; do not conflate the two.
+
+| Class | SAM 3 test, clean | SAM 3 test, damaged | Golden A, clean | Golden A, damaged |
+|---|---|---|---|---|
+| Person | 0.561 → 0.686 | 0.519 → 0.631 | 0.532 → 0.642 | 0.481 → 0.588 |
+| Backpack | 0.316 → 0.543 | 0.226 → 0.423 | 0.329 → 0.504 | 0.272 → 0.428 |
+| Handbag | 0.324 → 0.408 | 0.240 → 0.327 | 0.343 → 0.387 | 0.272 → 0.301 |
+| Suitcase | 0.481 → 0.693 | 0.419 → 0.610 | 0.542 → 0.551 | 0.441 → 0.536 |
+
+| Evaluation | Mean AP gain | Reported 95% interval |
+|---|---|---|
+| SAM 3 test, clean | +0.162 | +0.111 to +0.221 |
+| SAM 3 test, damaged | +0.146 | +0.099 to +0.194 |
+| Golden A, clean | +0.085 | +0.034 to +0.131 |
+| Golden A, damaged | +0.097 | +0.043 to +0.154 |
+
+The Golden A improvement is 8.5 AP percentage points on clean images and 9.7 points
+on damaged images. All four class point estimates improve, though the clean suitcase
+AP change is small. Overall intervals do not establish per-class significance.
+
+## Golden A AP50
+
+| Class | Clean, original → fine-tuned | Damaged, original → fine-tuned |
+|---|---|---|
+| Person | 0.83 → 0.92 | 0.78 → 0.88 |
+| Backpack | 0.48 → 0.68 | 0.40 → 0.64 |
+| Handbag | 0.51 → 0.57 | 0.43 → 0.49 |
+| Suitcase | 0.68 → 0.75 | 0.61 → 0.73 |
+
+## Artifacts and limits
+
+The saved notebook reads `scores_test.json` and `scores_golden_A.json` from the run
+folder. Keep those files, `run.json`, audit/initialization records, W&B logs and model
+checkpoints on Drive. This summary transcribes existing results; publishing it did
+not rerun training or evaluation. Model weights, footage, labels and raw notebook
+outputs are excluded from Git under the repository rules. Detection results alone
+do not establish tracking, event-detection or end-to-end deployment performance.

@@ -1,0 +1,12 @@
+# Predeclared 2x2 learning-rate search; golden A and test videos never select candidates.
+base: configs/detector/rfdetr_m_pipeline_final.yaml
+seed: 0
+screen:
+  epochs: 5
+  train_images: 6000
+promote: 2
+candidates:
+  - {id: baseline, lr: 0.0001, lr_encoder: 0.00015}
+  - {id: gentle_encoder, lr: 0.0001, lr_encoder: 0.000015}
+  - {id: gentle_main, lr: 0.00005, lr_encoder: 0.00015}
+  - {id: gentle_both, lr: 0.00005, lr_encoder: 0.000015}

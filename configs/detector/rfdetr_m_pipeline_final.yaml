@@ -1,0 +1,49 @@
+# One P1 candidate for all classes currently consumed by the pipeline. No human training labels.
+name: rfdetr-m-pipeline-final-v1
+model: medium
+model_options:
+  resolution: 704
+coco_start: {}
+dataset: labels/sam3_pseudo_v4
+labels:
+  classes: [person, backpack, handbag, suitcase]
+  # Match golden A's class definitions; original SAM 3 labels are kept unchanged.
+  rename: {briefcase: handbag, shopping bag: handbag}
+  damaged_train: 0.0
+  damaged_valid: 0.0
+train:
+  epochs: 40
+  resolution: 704
+  batch_size: auto
+  images_per_update: 16
+  lr: 0.0001
+  lr_encoder: 0.00015
+  warmup_epochs: 1
+  lr_scheduler: cosine
+  multi_scale: false
+  expanded_scales: false
+  scale_jitter: false
+  use_ema: true
+  early_stopping: true
+  early_stopping_patience: 10
+  early_stopping_min_delta: 0.001
+  num_workers: 4
+  num_sanity_val_steps: 2
+  log_per_class_metrics: true
+  checkpoint_interval: 100
+  tensorboard: false
+  wandb: true
+  project: faceblind-va
+  run: rfdetr-m-pipeline-final-v1-s0
+final_run:
+  labeling_config: configs/labeling/sam3_pseudo_v1.yaml
+  golden_config: configs/detector/golden_A_scoring.yaml
+  rfdetr_version: 1.12.1
+  seed: 0
+  # Basic coverage guards, not claims that these counts guarantee sufficient data.
+  min_train_boxes: 100
+  min_train_videos: 5
+  min_valid_boxes: 20
+  min_valid_videos: 3
+  sanity_images_per_class: 32
+  sanity_max_ap_drop: 0.03

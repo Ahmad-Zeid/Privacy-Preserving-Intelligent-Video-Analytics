@@ -116,7 +116,7 @@ def test_classes_start_from_their_coco_rows(data_root, calls):
     coco = {1: "person", 2: "bicycle", 27: "backpack", 33: "suitcase"}
     ours = [{"id": 1, "name": "person"}, {"id": 2, "name": "backpack"}]
     ours.append({"id": 3, "name": "briefcase"})
-    assert coco_rows(ours, {"briefcase": "suitcase"}, coco) == [0, 1, 27, 33]
+    assert coco_rows(ours, {"briefcase": "suitcase"}, coco) == [1, 27, 33, 0]
     with pytest.raises(ValueError, match="not a COCO class"):
         coco_rows(ours, {}, coco)
     with pytest.raises(ValueError, match="ids must be"):
@@ -150,3 +150,16 @@ def test_only_classes_drops_and_renumbers():
     assert out["annotations"] == [{"id": 2, "category_id": 1}]
     with pytest.raises(ValueError, match="not in the labels"):
         only_classes(coco, ["laptop"])
+
+
+def test_aliases_merge_before_filtering_without_mutating_source():
+    from perception.detector.train import only_classes
+
+    coco = {
+        "categories": [{"id": 1, "name": "briefcase"}, {"id": 2, "name": "handbag"}],
+        "annotations": [{"id": 1, "category_id": 1}, {"id": 2, "category_id": 2}],
+    }
+    result = only_classes(coco, ["handbag"], {"briefcase": "handbag"})
+    assert [a["category_id"] for a in result["annotations"]] == [1, 1]
+    assert coco["annotations"][1]["category_id"] == 2
+    assert coco["categories"][0]["name"] == "briefcase"
