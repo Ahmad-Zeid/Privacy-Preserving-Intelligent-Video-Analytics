@@ -1,6 +1,8 @@
 """Read Ward's SAM 3 labels from their Drive backup, without running SAM 3 (P2).
 
     from perception.active_learning.archive import extract, unpack
+    # Ward's labels on the shared Drive: faceblind-va/data/labels/sam3_pseudo_v4 (584 <clip>.tar
+    # for the train, valid and test clips, plus config.json). Only train and valid are read here.
     unpack(f"{DRIVE}/data/labels/sam3_pseudo_v4", "/content/data/labels/sam3_pseudo_v4", "train",
            clips, images=False)                       # labels of every clip, no pictures
     extract(backup, out, "train", picked_frames)      # then only the pictures needed
@@ -13,6 +15,7 @@ reads what is there and reports what is missing.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -24,6 +27,14 @@ from typing import Any
 
 from perception.active_learning.pool import clip_of
 from perception.labeling.sam3_labels import to_coco
+
+
+def config_sha256(backup: str | Path) -> str:
+    """SHA-256 of the labels' config.json: which SAM 3 settings (and classes) made them."""
+    path = Path(backup) / "config.json"
+    if not path.exists():
+        raise FileNotFoundError(f"no config.json in {backup}: are Ward's SAM 3 labels there?")
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def unpack(

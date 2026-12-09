@@ -25,7 +25,7 @@ from typing import Any
 
 import yaml
 
-from perception.active_learning.archive import extract, unpack
+from perception.active_learning.archive import config_sha256, extract, unpack
 from perception.active_learning.labels import merge_classes
 from perception.active_learning.pool import load_pool
 from perception.active_learning.select import combine, pick, write_round
@@ -52,6 +52,12 @@ def write_split(coco: dict[str, Any], frames: list[str], source: Path, target: P
     (target / "_annotations.coco.json").write_text(
         json.dumps(coco | {"images": keep, "annotations": anns})
     )
+
+
+def valid_sample(valid: dict[str, Any], count: int, seed: int) -> list[str]:
+    """The SAM 3 valid frames used for monitoring: the same seeded ones dataset_view would keep."""
+    names = sorted(i["file_name"] for i in valid["images"])
+    return sorted(random.Random(seed).sample(names, min(len(names), count)))
 
 
 def read_curve(metrics_csv: str | Path) -> list[dict[str, float]]:
@@ -126,10 +132,7 @@ def trial(
         cfg["classes"],
         cfg["merge"],
     )
-    names = sorted(i["file_name"] for i in valid["images"])
-    # The same seeded frames as dataset_view's valid_images would keep; only these are copied.
-    count = min(len(names), recipe["labels"]["valid_images"])
-    valid_frames = sorted(random.Random(seed).sample(names, count))
+    valid_frames = valid_sample(valid, recipe["labels"]["valid_images"], seed)
     extract(backup, labels, "train", frames)
     extract(backup, labels, "valid", valid_frames)
 
@@ -172,7 +175,7 @@ def trial(
 
     run = json.loads((out / "run.json").read_text())
     run |= {"recipe": recipe, "frames": frames, "valid_frames": len(valid_frames)}
-    run |= {"sam3_archives": found, "runs": runs}
+    run |= {"sam3_archives": found, "sam3_config_sha256": config_sha256(backup), "runs": runs}
     (out / "run.json").write_text(json.dumps(run, indent=2) + "\n")
     for name, r in runs.items():
         print(f"{name}: levels off at epoch {r['levels_off_epoch']}, last {r['last']}")

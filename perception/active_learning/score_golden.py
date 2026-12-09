@@ -21,6 +21,7 @@ from typing import Any
 
 import yaml
 
+from perception.active_learning.archive import config_sha256
 from perception.detector.train import git_commit
 from perception.labeling.golden_prelabels import check_out_dir
 from perception.labeling.sam3_labels import REPO
@@ -38,10 +39,12 @@ def score_golden(
     checkpoint: str | Path | None = None,
     frames_labeled: int = 0,
     run_compare: Callable[..., dict[str, Any]] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Score a checkpoint (default: the config's; None = plain COCO) on golden A; returns run.json.
 
     `frames_labeled`: how many corrected frames the model was trained on (the learning curve's x).
+    `extra`: more fields for run.json (strategy, round, training seed...); they win over the rest.
     """
     if run_compare is None:
         from evaluation.team1.detection_map import compare as run_compare
@@ -62,6 +65,9 @@ def score_golden(
     run = {"git_commit": git_commit(), "created": datetime.now(UTC).isoformat(timespec="seconds")}
     run |= {"config": cfg, "golden": golden, "seed": cfg["seed"]}
     run |= {"checkpoint": None if ckpt is None else str(ckpt), "frames_labeled": frames_labeled}
+    sam3_config = Path(data_root) / cfg["pseudo_labels"] / "config.json"
+    run["sam3_config_sha256"] = config_sha256(sam3_config.parent) if sam3_config.exists() else None
+    run |= extra or {}
     run["scores"] = scores
     (out / "run.json").write_text(json.dumps(run, indent=2) + "\n")
     return run

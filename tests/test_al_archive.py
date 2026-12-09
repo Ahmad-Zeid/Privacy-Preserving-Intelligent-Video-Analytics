@@ -44,3 +44,19 @@ def test_extract_reports_a_frame_that_is_not_in_its_archive(backup, tmp_path):
 def test_unpack_stops_with_a_clear_message_when_nothing_is_there(tmp_path):
     with pytest.raises(FileNotFoundError, match="no SAM 3 archives"):
         unpack(tmp_path / "empty", tmp_path / "out", "train", ["clipA"])
+
+
+def test_config_hash_is_the_sha256_of_config_json(backup):
+    import hashlib
+
+    from perception.active_learning.archive import config_sha256
+
+    want = hashlib.sha256((backup / "config.json").read_bytes()).hexdigest()
+    assert config_sha256(backup) == want and len(want) == 64
+
+
+def test_config_hash_says_where_config_json_is_missing(tmp_path):
+    from perception.active_learning.archive import config_sha256
+
+    with pytest.raises(FileNotFoundError, match="config.json"):
+        config_sha256(tmp_path)

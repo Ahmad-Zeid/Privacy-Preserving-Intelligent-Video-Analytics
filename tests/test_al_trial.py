@@ -1,6 +1,7 @@
 """Recipe trial: random pool frames, raw SAM 3 labels, frozen and unfrozen (fake trainer)."""
 
 import csv
+import hashlib
 import json
 
 import pytest
@@ -105,6 +106,10 @@ def test_trial_trains_both_settings_on_the_same_frames_and_saves_curves(
     out = tmp_path / "runs/trial"
     saved = json.loads((out / "run.json").read_text())
     assert saved["git_commit"] and saved["seed"] == cfg["seed"]
+    assert (
+        saved["sam3_config_sha256"]
+        == hashlib.sha256((backup / "config.json").read_bytes()).hexdigest()
+    )
     assert saved["frames"] == [i["file_name"] for i in train["images"]]
     assert set(saved["runs"]) == {"al-v1-trial-unfrozen", "al-v1-trial-frozen"}
     assert saved["runs"]["al-v1-trial-frozen"]["levels_off_epoch"] == 2

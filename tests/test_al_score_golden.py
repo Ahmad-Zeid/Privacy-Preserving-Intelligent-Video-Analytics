@@ -58,3 +58,22 @@ def test_a_relative_checkpoint_is_under_data_root(tmp_path):
 def test_scores_never_go_inside_the_repo(tmp_path):
     with pytest.raises(ValueError, match="inside the repo"):
         score_golden(CONFIG, tmp_path, REPO / "perception", run_compare=FakeCompare())
+
+
+def test_extra_fields_are_recorded_and_the_training_seed_wins(tmp_path):
+    extra = {"strategy": "random", "round": 2, "seed": 1, "selector": False}
+    score_golden(CONFIG, tmp_path / "data", tmp_path / "r", run_compare=FakeCompare(), extra=extra)
+    run = json.loads((tmp_path / "r/run.json").read_text())
+    assert run["strategy"] == "random" and run["round"] == 2 and run["selector"] is False
+    assert run["seed"] == 1  # the training seed, not the selection seed
+
+
+def test_sam3_config_hash_is_recorded_when_the_labels_are_there(tmp_path):
+    score_golden(CONFIG, tmp_path / "data", tmp_path / "a", run_compare=FakeCompare())
+    assert json.loads((tmp_path / "a/run.json").read_text())["sam3_config_sha256"] is None
+    labels = tmp_path / "data" / yaml.safe_load(CONFIG.read_text())["pseudo_labels"]
+    labels.mkdir(parents=True)
+    (labels / "config.json").write_text("{}")
+    score_golden(CONFIG, tmp_path / "data", tmp_path / "b", run_compare=FakeCompare())
+    sha = json.loads((tmp_path / "b/run.json").read_text())["sam3_config_sha256"]
+    assert sha == "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"  # sha256("{}")
