@@ -1,4 +1,4 @@
-"""Train the GRU-per-pair or pair-transformer ownership model.
+"""Train a learned ownership model: MLP, GRU or LSTM per pair, or the pair transformer.
 
     python -m behavior.ownership.train --kind gru \\
         --meva-train outputs/meva_pairs/train --meva-val outputs/meva_pairs/val [--wandb]
@@ -28,7 +28,7 @@ import torch
 import yaml
 
 from behavior.ownership import episodes as ep
-from behavior.ownership.learned import OwnershipNet, save_checkpoint
+from behavior.ownership.learned import KINDS, OwnershipNet, save_checkpoint
 from contracts.schemas import TracksFrame
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -134,7 +134,7 @@ def forward(model: OwnershipNet, d: dict) -> tuple[torch.Tensor, torch.Tensor, d
     """Logits at the labeled frames: (logits [N, P(+1)], seen [N, P], index of each frame's
     episode [N])."""
     b, n_t, n_p, f = d["x"].shape
-    h = torch.zeros(b * n_p, model.hidden)
+    h = torch.zeros(b * n_p, model.state_size)
     hs = []
     for t in range(n_t):
         h = model.step(d["x"][:, t].reshape(-1, f), d["vis"][:, t].reshape(-1), h)
@@ -148,9 +148,10 @@ def forward(model: OwnershipNet, d: dict) -> tuple[torch.Tensor, torch.Tensor, d
 
 def loss_fn(model, logits, episode, sel, w) -> torch.Tensor:
     """Mean loss per episode (so a long synthetic episode and a one-frame MEVA episode count the
-    same), weighted by w. GRU: BCE per seen pair. Transformer: -log P(one of the right answers)."""
+    same), weighted by w. Per-pair models (mlp, gru, lstm): BCE per seen pair. Transformer:
+    -log P(one of the right answers)."""
     seen, y = sel["seen"], sel["y"]
-    if model.kind == "gru":
+    if model.kind != "transformer":
         per = torch.nn.functional.binary_cross_entropy_with_logits(logits, y, reduction="none")
         per = (per * seen).sum(1) / seen.sum(1).clamp(min=1)
     else:
@@ -222,7 +223,7 @@ def evaluate(model, data, size: int, max_cells: int, min_prob: float) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--kind", choices=("gru", "transformer"), required=True)
+    ap.add_argument("--kind", choices=KINDS, required=True)
     ap.add_argument("--meva-train", type=Path, help="meva_pairs output of the train split")
     ap.add_argument("--meva-val", type=Path, help="meva_pairs output of the val split")
     ap.add_argument("--name", help="run folder name (default: <kind>-s<seed>)")
