@@ -118,7 +118,7 @@ def test_threshold_is_picked_on_the_criterion_and_ties_go_low():
 
 
 def test_one_run_at_several_thresholds_matches_separate_runs():
-    import torch
+    torch = pytest.importorskip("torch")
     import yaml
 
     from behavior.ownership import learned
