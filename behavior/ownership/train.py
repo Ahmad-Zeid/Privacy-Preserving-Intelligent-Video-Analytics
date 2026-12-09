@@ -163,6 +163,8 @@ def forward(
     hs = torch.stack(hs, 1)  # [B, T, P, H]
     lab = d["labeled"]
     sel = {k: d[k][lab] for k in ("vis", "gap", "seen", "y")}
+    if not lab.any():  # nothing to score (the transformer's attention can't take 0 rows)
+        return torch.zeros(0, n_p + (model.kind == "transformer")), lab.nonzero()[:, 0], sel
     args = (hs[lab], sel["vis"], sel["gap"], sel["seen"])
     rows = len(args[0]) if max_attn is None else max(1, max_attn // (n_p + 1) ** 2)
     if rows >= len(args[0]):

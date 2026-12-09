@@ -314,3 +314,16 @@ def test_chunked_transformer_scores_match_and_give_the_same_gradients():
         else:
             torch.testing.assert_close(logits.detach(), full, rtol=1e-4, atol=1e-5)
     torch.testing.assert_close(grads[0], grads[1], rtol=1e-3, atol=1e-6)
+
+
+@pytest.mark.parametrize("kind", ["gru", "transformer"])
+def test_a_batch_without_labeled_frames_scores_nothing(kind):
+    pytest.importorskip("torch")
+    from behavior.ownership import learned, train
+
+    model = learned.OwnershipNet(kind, CFG["model"], NF)
+    s = scene()
+    e = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CFG)[0]
+    e.labeled[:] = False
+    logits, episode, _ = train.forward(model, train.collate([e], [1.0]), max_attn=10**6)
+    assert len(logits) == 0 and len(episode) == 0
