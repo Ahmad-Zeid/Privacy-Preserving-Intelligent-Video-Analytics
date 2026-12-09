@@ -116,7 +116,8 @@ def test_classes_start_from_their_coco_rows(data_root, calls):
     coco = {1: "person", 2: "bicycle", 27: "backpack", 33: "suitcase"}
     ours = [{"id": 1, "name": "person"}, {"id": 2, "name": "backpack"}]
     ours.append({"id": 3, "name": "briefcase"})
-    assert coco_rows(ours, {"briefcase": "suitcase"}, coco) == [0, 1, 27, 33]
+    # RF-DETR trains category id k on class-layer row k - 1; the last row is the spare one
+    assert coco_rows(ours, {"briefcase": "suitcase"}, coco) == [1, 27, 33, 0]
     with pytest.raises(ValueError, match="not a COCO class"):
         coco_rows(ours, {}, coco)
     with pytest.raises(ValueError, match="ids must be"):
