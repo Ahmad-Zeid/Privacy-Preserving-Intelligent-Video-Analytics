@@ -281,6 +281,7 @@ def test_transformer_batches_cap_the_attention_cost_of_labeled_frames():
 
 
 def test_episode_cache_is_reused_when_the_settings_match(tmp_path):
+    pytest.importorskip("torch")
     from behavior.ownership import train
 
     built = []
