@@ -259,3 +259,21 @@ def test_meva_share_sets_the_source_balance_and_weights_count_across_batches():
     full = train.loss_fn(model, logits, episode, sel, d["w"], norm=4)
     half = train.loss_fn(model, logits, episode, sel, d["w"] / 2, norm=4)
     assert half.item() == pytest.approx(full.item() / 2)  # a weighted mean would not change
+
+
+def test_transformer_batches_cap_the_attention_cost_of_labeled_frames():
+    pytest.importorskip("torch")
+    from behavior.ownership import train
+
+    def fake(n_t, n_p, n_lab):
+        z = np.zeros((n_t, n_p), bool)
+        lab = np.zeros(n_t, bool)
+        lab[:n_lab] = True
+        return ep.Episode("meva-clip", 1, list(range(n_p)), np.arange(n_t, dtype=float),
+                          np.zeros((n_t, n_p, NF), np.float32), z, z.astype(np.float32), z,
+                          z.astype(np.float32), lab)  # fmt: skip
+
+    data = [(fake(20, 9, 10), 1.0) for _ in range(6)]  # 10 labeled frames x 100 each
+    plain = [d["vis"].shape[0] for d in train.batches(data, 16, 10**6, None)]
+    capped = [d["vis"].shape[0] for d in train.batches(data, 16, 10**6, None, max_attn=2000)]
+    assert plain == [6] and capped == [2, 2, 2]
