@@ -147,9 +147,13 @@ def collate(batch: list[ep.Episode], weights: list[float]) -> dict[str, torch.Te
     return out
 
 
-def forward(model: OwnershipNet, d: dict) -> tuple[torch.Tensor, torch.Tensor, dict]:
+def forward(
+    model: OwnershipNet, d: dict, max_attn: int | None = None
+) -> tuple[torch.Tensor, torch.Tensor, dict]:
     """Logits at the labeled frames: (logits [N, P(+1)], seen [N, P], index of each frame's
-    episode [N])."""
+    episode [N]). With `max_attn`, the scores are computed for at most max_attn / (P + 1)^2
+    labeled frames at a time, recomputed in the backward pass instead of kept (the same numbers,
+    bounded memory: one crowded MEVA episode can have ~1000 labeled frames x 200 people)."""
     b, n_t, n_p, f = d["x"].shape
     h = torch.zeros(b * n_p, model.state_size)
     hs = []
@@ -159,7 +163,21 @@ def forward(model: OwnershipNet, d: dict) -> tuple[torch.Tensor, torch.Tensor, d
     hs = torch.stack(hs, 1)  # [B, T, P, H]
     lab = d["labeled"]
     sel = {k: d[k][lab] for k in ("vis", "gap", "seen", "y")}
-    logits = model.scores(hs[lab], sel["vis"], sel["gap"], sel["seen"])
+    args = (hs[lab], sel["vis"], sel["gap"], sel["seen"])
+    rows = len(args[0]) if max_attn is None else max(1, max_attn // (n_p + 1) ** 2)
+    if rows >= len(args[0]):
+        logits = model.scores(*args)
+    else:
+        from torch.utils.checkpoint import checkpoint
+
+        parts = []
+        for i in range(0, len(args[0]), rows):
+            chunk = [a[i : i + rows] for a in args]
+            if torch.is_grad_enabled():
+                parts.append(checkpoint(model.scores, *chunk, use_reentrant=False))
+            else:
+                parts.append(model.scores(*chunk))
+        logits = torch.cat(parts)
     return logits, lab.nonzero()[:, 0], sel
 
 
@@ -251,7 +269,7 @@ def evaluate(
     right = n = 0
     loss_sum = loss_n = 0.0
     for d in batches([(e, 1.0) for e in data], size, max_cells, None, max_attn):
-        logits, episode, sel = forward(model, d)
+        logits, episode, sel = forward(model, d, max_attn)
         if len(episode) == 0:
             continue
         loss_sum += loss_fn(model, logits, episode, sel, d["w"]).item() * len(d["w"])
@@ -341,7 +359,7 @@ def main(argv: list[str] | None = None) -> int:
         model.train()
         t0, loss_sum, steps = time.time(), 0.0, 0
         for d in batches(train, tc["batch_size"], tc["max_cells"], rng, max_attn):
-            logits, episode, sel = forward(model, d)
+            logits, episode, sel = forward(model, d, max_attn)
             if len(episode) == 0:
                 continue
             loss = loss_fn(model, logits, episode, sel, d["w"], norm=tc["batch_size"])

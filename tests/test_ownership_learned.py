@@ -292,3 +292,25 @@ def test_episode_cache_is_reused_when_the_settings_match(tmp_path):
     train._cached(tmp_path / "x.npz", meta, build)
     train._cached(tmp_path / "x.npz", meta, build)
     assert len(built) == 1
+
+
+def test_chunked_transformer_scores_match_and_give_the_same_gradients():
+    torch = pytest.importorskip("torch")
+    from behavior.ownership import learned, train
+
+    torch.manual_seed(0)
+    model = learned.OwnershipNet("transformer", CFG["model"], NF).eval()  # no dropout
+    s = scene()
+    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CFG)
+    d = train.collate(eps, [1.0] * len(eps))
+    grads = []
+    for max_attn in (None, 50):  # 50 -> a few labeled frames per chunk
+        model.zero_grad()
+        logits, episode, sel = train.forward(model, d, max_attn)
+        train.loss_fn(model, logits, episode, sel, d["w"]).backward()
+        grads.append(torch.cat([p.grad.flatten() for p in model.parameters()]))
+        if max_attn is None:
+            full = logits.detach()
+        else:
+            torch.testing.assert_close(logits.detach(), full, rtol=1e-4, atol=1e-5)
+    torch.testing.assert_close(grads[0], grads[1], rtol=1e-3, atol=1e-6)
