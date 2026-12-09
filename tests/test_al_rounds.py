@@ -231,6 +231,9 @@ def test_round_1_trains_every_strategy_and_the_control_with_every_seed(setup):
     for c in fake.calls:
         assert c["cfg"]["model_options"] == {"freeze_encoder": False}  # always from COCO
         assert c["cfg"]["coco_start"] == {} and c["cfg"]["train"]["epochs"] == 2
+        assert (
+            c["cfg"]["train"]["eval_interval"] == 2
+        )  # eval_every null: SAM 3 valid at the end only
         assert c["cfg"]["model"] == "medium"
         assert [x["name"] for x in c["train"]["categories"]] == AL["classes"]
         assert len(c["train"]["images"]) == 2
@@ -289,3 +292,67 @@ def test_round_2_selects_with_each_strategy_own_model_and_trains_on_both_rounds(
         assert c["cfg"]["model_options"] == {"freeze_encoder": False}  # from COCO, not round 1
     run = json.loads((run_dir(setup["runs"], 2, "random", 0) / "run.json").read_text())
     assert run["frames_labeled"] == 4 and run["round"] == 2
+
+
+def test_eval_every_sets_how_often_sam3_valid_is_scored(setup):
+    cfg = setup["cfg"] | {"training": setup["cfg"]["training"] | {"epochs": 4, "eval_every": 2}}
+    setup["config"].write_text(yaml.safe_dump(cfg))
+    select(setup, 1)
+    label(setup, 1)
+    fake = FakeTrain()
+    train(setup, 1, fake)
+    assert {c["cfg"]["train"]["eval_interval"] for c in fake.calls} == {2}
+
+
+@pytest.mark.parametrize("every", [0, 3])
+def test_eval_every_must_divide_into_the_run(setup, every):
+    cfg = setup["cfg"] | {"training": setup["cfg"]["training"] | {"eval_every": every}}
+    setup["config"].write_text(yaml.safe_dump(cfg))
+    select(setup, 1)
+    label(setup, 1)
+    with pytest.raises(ValueError, match="eval_every"):
+        train(setup, 1)
+
+
+class ReusePredict(FakePredict):
+    """least_confident's most uncertain frames (score 0.5) are `target`; all others are sure."""
+
+    def __init__(self, target):
+        super().__init__()
+        self.target = set(target)
+
+    def __call__(self, checkpoint, image_dir, frames, cfg, cache):
+        self.calls.append(checkpoint)
+        score = {f: 0.5 if f in self.target else 0.99 for f in frames}
+        return {
+            f: {"boxes": [[1, 2, 11, 22]], "scores": [score[f]], "labels": ["person"]}
+            for f in frames
+        }
+
+
+def test_a_frame_reused_in_a_later_round_costs_its_original_minutes(setup):
+    select(setup, 1)
+    label(setup, 1, minutes="10")  # 2 frames per job in round 1: 5 minutes each
+    train(setup, 1)
+    r1 = picks(setup, 1)
+    lc_before = {r["frame"] for r in r1 if r["strategy"] == "least_confident"}
+    target = [r["frame"] for r in r1 if r["strategy"] == "random" and r["frame"] not in lc_before]
+    assert target  # the toy data has random frames least_confident did not pick
+    select(setup, 2, ReusePredict(target))
+    reused = [r for r in picks(setup, 2) if r["job"] == "reused"]
+    assert set(target) <= {r["frame"] for r in reused if r["strategy"] == "least_confident"}
+    label(setup, 2, minutes="6")
+    train(setup, 2)
+
+    out = round_dir(setup["runs"], 2)
+    with open(out / "labeling_time.csv", newline="") as f:
+        log = {r["frame"]: r for r in csv.DictReader(f)}
+    for frame in target:
+        assert log[frame]["job"] == "reused" and log[frame]["reused_from_round"] == "1"
+        assert float(log[frame]["minutes"]) == 5.0
+    times = json.loads((out / "labeling_time.json").read_text())
+    lc = [r for r in picks(setup, 2) if r["strategy"] == "least_confident"]
+    assert times["strategy_minutes"]["least_confident"] == sum(
+        float(log[r["frame"]]["minutes"]) for r in lc
+    )
+    assert set(target) <= set(times["reused_frames"]["least_confident"])

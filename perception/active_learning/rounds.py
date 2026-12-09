@@ -23,7 +23,8 @@ Drive layout under `runs` (one folder per experiment name):
     round_k/cvat/<job>/images.zip, prelabels_coco.json  to import into CVAT
     round_k/cvat/<job>/corrected_coco.json              YOUR CVAT export (instances_default.json)
     round_k/cvat/timing_log.csv                         YOUR active minutes per job
-    round_k/corrections.json, labeling_time.*           written by train_round
+    round_k/corrections.json, labeling_time.csv/.json   written by train_round; a reused frame
+                                                        keeps its original minutes
     round_k/<strategy or control>/seed_s/   run.json, scores.json, metrics.csv (+ last_ema.pth)
 Training runs on the local disk (fast); a finished run (run.json with scores) is never redone.
 """
@@ -52,6 +53,7 @@ from perception.active_learning.select import REUSED, combine, jobs, pick, write
 from perception.active_learning.strategies import disagreement, least_confident, random_scores
 from perception.active_learning.timelog import (
     frame_minutes,
+    read_frame_log,
     read_log,
     strategy_minutes,
     write_frame_log,
@@ -336,10 +338,27 @@ def import_corrections(cfg: dict[str, Any], k: int, runs: Path, rows: list[dict[
             )
     path.write_text(text)
     log = read_log(cvat / "timing_log.csv", rows)
-    write_frame_log(out / "labeling_time.csv", frame_minutes(log, rows))
-    minutes = {"strategy_minutes": strategy_minutes(log, rows)}
+    earlier = earlier_minutes(runs, k)
+    write_frame_log(out / "labeling_time.csv", frame_minutes(log, rows, earlier, round_no=k))
+    minutes = {"strategy_minutes": strategy_minutes(log, rows, earlier)}
+    minutes["human_minutes"] = round(sum(r["minutes"] for r in log.values()), 4)
+    minutes["reused_frames"] = {
+        s: sorted(r["frame"] for r in rows if r["strategy"] == s and r["job"] == REUSED)
+        for s in cfg["strategies"]
+    }
     (out / "labeling_time.json").write_text(json.dumps(minutes, indent=2) + "\n")
     return path
+
+
+def earlier_minutes(runs: Path, k: int) -> dict[str, dict[str, Any]]:
+    """{frame: {round, minutes}} of every frame labeled in rounds 1..k-1 (their frame logs)."""
+    out: dict[str, dict[str, Any]] = {}
+    for j in range(1, k):
+        path = round_dir(runs, j) / "labeling_time.csv"
+        if not path.exists():
+            raise FileNotFoundError(f"{path} is missing: run section (e) for round {j} first")
+        out |= read_frame_log(path)
+    return out
 
 
 def all_corrections(runs: Path, k: int, classes: list[str]) -> dict[str, Any]:
@@ -393,7 +412,15 @@ def run_config(
             "the recipe must start from plain COCO: model_options {} and coco_start {}"
         )
     run["model_options"] = {"freeze_encoder": bool(t["freeze_encoder"])}
-    run["train"] = dict(run["train"]) | {"epochs": int(t["epochs"])}
+    epochs = int(t["epochs"])
+    # SAM 3 valid is only for monitoring: scored every `eval_every` epochs (null: at the end only).
+    # RF-DETR always scores the last epoch too. The recipe trial keeps every epoch.
+    every = epochs if t.get("eval_every") is None else int(t["eval_every"])
+    if not 1 <= every <= epochs or epochs % every:
+        raise ValueError(
+            f"training.eval_every must divide training.epochs ({epochs}); got {t['eval_every']}"
+        )
+    run["train"] = dict(run["train"]) | {"epochs": epochs, "eval_interval": every}
     return run
 
 

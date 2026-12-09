@@ -4,9 +4,10 @@ import csv
 
 import pytest
 
-from perception.active_learning.select import combine, pick
+from perception.active_learning.select import REUSED, combine, pick
 from perception.active_learning.timelog import (
     frame_minutes,
+    read_frame_log,
     read_log,
     strategy_minutes,
     write_frame_log,
@@ -77,12 +78,50 @@ def test_a_job_with_the_wrong_frame_count_is_refused(tmp_path, rows):
         read_log(path, rows)
 
 
-def test_a_frame_reused_from_an_earlier_round_costs_nothing_this_round(tmp_path):
+@pytest.fixture
+def reused_rows():
+    """Round 2: a/0 was labeled in round 1 and is picked again by both strategies."""
     picks = {
         "random": pick({"a/0.jpg": 0.9, "b/0.jpg": 0.5}, n=2),
         "least_confident": pick({"a/0.jpg": 0.9, "c/0.jpg": 0.5}, n=2),
     }
-    rows = combine(picks, ["random", "least_confident"], labeled={"a/0.jpg"})
-    log = read_log(filled(tmp_path, rows, ["2", "3"]), rows)
-    assert strategy_minutes(log, rows) == {"random": 2.0, "least_confident": 3.0}
-    assert [r["frame"] for r in frame_minutes(log, rows)] == ["b/0.jpg", "c/0.jpg"]
+    return combine(picks, ["random", "least_confident"], labeled={"a/0.jpg"})
+
+
+EARLIER = {"a/0.jpg": {"round": 1, "minutes": 4.0}}
+
+
+def test_a_reused_frame_counts_its_original_minutes_for_each_strategy(tmp_path, reused_rows):
+    log = read_log(filled(tmp_path, reused_rows, ["2", "3"]), reused_rows)  # jobs: b/0, c/0
+    assert strategy_minutes(log, reused_rows, EARLIER) == {
+        "random": 2.0 + 4.0,
+        "least_confident": 3.0 + 4.0,
+    }
+
+
+def test_the_frame_log_marks_reused_frames_and_their_round(tmp_path, reused_rows):
+    log = read_log(filled(tmp_path, reused_rows, ["2", "3"]), reused_rows)
+    per_frame = frame_minutes(log, reused_rows, EARLIER, round_no=2)
+    assert [(r["frame"], r["job"], r["reused_from_round"]) for r in per_frame] == [
+        ("b/0.jpg", "random", ""),
+        ("c/0.jpg", "least_confident", ""),
+        ("a/0.jpg", REUSED, 1),
+    ]
+    reused = per_frame[-1]
+    assert reused["round"] == 2 and reused["minutes"] == 4.0
+    assert reused["strategies"] == "random;least_confident"
+
+
+def test_reading_a_frame_log_back_gives_only_the_frames_labeled_in_it(tmp_path, reused_rows):
+    log = read_log(filled(tmp_path, reused_rows, ["2", "3"]), reused_rows)
+    write_frame_log(tmp_path / "f.csv", frame_minutes(log, reused_rows, EARLIER, round_no=2))
+    assert read_frame_log(tmp_path / "f.csv") == {  # `filled` writes a round-1 log
+        "b/0.jpg": {"round": 1, "minutes": 2.0},
+        "c/0.jpg": {"round": 1, "minutes": 3.0},
+    }
+
+
+def test_a_reused_frame_without_its_original_minutes_is_refused(tmp_path, reused_rows):
+    log = read_log(filled(tmp_path, reused_rows, ["2", "3"]), reused_rows)
+    with pytest.raises(ValueError, match="a/0.jpg"):
+        strategy_minutes(log, reused_rows, {})
