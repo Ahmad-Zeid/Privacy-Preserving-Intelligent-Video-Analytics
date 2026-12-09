@@ -99,6 +99,16 @@ def test_a_missed_detection_does_not_restart_time_to_correct_owner():
     assert m["time_to_correct_owner"]["mean_s"] == pytest.approx(0.6)  # 0.5 s is missed
 
 
+def test_detected_accuracy_leaves_out_frames_where_the_object_was_missed():
+    true = frames([7] * 10)
+    pred = frames([7] * 6 + [9] * 2) + [
+        OwnershipFrame(video_id="v", t=f.t, objects=[]) for f in true[8:]
+    ]  # 2 frames wrong, 2 frames missed by the detector
+    m = owner_metrics(pred, true, OFFSET)
+    assert m["owner_accuracy"] == 0.6 and m["owner_accuracy_detected"] == 0.75
+    assert m["detected_share"] == 0.8 and m["state_accuracy_detected"] == 1.0
+
+
 def test_wrong_state_lowers_state_accuracy_only():
     m = owner_metrics(frames([7] * 10, state="carried"), frames([7] * 10), OFFSET)
     assert m["owner_accuracy"] == 1.0 and m["state_accuracy"] == 0.0

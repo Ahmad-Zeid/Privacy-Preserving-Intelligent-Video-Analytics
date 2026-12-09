@@ -260,3 +260,72 @@ def test_meva_share_sets_the_source_balance_and_weights_count_across_batches():
     full = train.loss_fn(model, logits, episode, sel, d["w"], norm=4)
     half = train.loss_fn(model, logits, episode, sel, d["w"] / 2, norm=4)
     assert half.item() == pytest.approx(full.item() / 2)  # a weighted mean would not change
+
+
+def test_transformer_batches_cap_the_attention_cost_of_labeled_frames():
+    pytest.importorskip("torch")
+    from behavior.ownership import train
+
+    def fake(n_t, n_p, n_lab):
+        z = np.zeros((n_t, n_p), bool)
+        lab = np.zeros(n_t, bool)
+        lab[:n_lab] = True
+        return ep.Episode("meva-clip", 1, list(range(n_p)), np.arange(n_t, dtype=float),
+                          np.zeros((n_t, n_p, NF), np.float32), z, z.astype(np.float32), z,
+                          z.astype(np.float32), lab)  # fmt: skip
+
+    data = [(fake(20, 9, 10), 1.0) for _ in range(6)]  # 10 labeled frames x 100 each
+    plain = [d["vis"].shape[0] for d in train.batches(data, 16, 10**6, None)]
+    capped = [d["vis"].shape[0] for d in train.batches(data, 16, 10**6, None, max_attn=2000)]
+    assert plain == [6] and capped == [2, 2, 2]
+
+
+def test_episode_cache_is_reused_when_the_settings_match(tmp_path):
+    pytest.importorskip("torch")
+    from behavior.ownership import train
+
+    built = []
+
+    def build():
+        built.append(1)
+        return ep.synthetic_episodes(scene().tracks, scene().ownership, RULES, CFG)
+
+    meta = {"inputs": ("a", "b"), "n": 1}  # a tuple comes back from the file as a list
+    train._cached(tmp_path / "x.npz", meta, build)
+    train._cached(tmp_path / "x.npz", meta, build)
+    assert len(built) == 1
+
+
+def test_chunked_transformer_scores_match_and_give_the_same_gradients():
+    torch = pytest.importorskip("torch")
+    from behavior.ownership import learned, train
+
+    torch.manual_seed(0)
+    model = learned.OwnershipNet("transformer", CFG["model"], NF).eval()  # no dropout
+    s = scene()
+    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CFG)
+    d = train.collate(eps, [1.0] * len(eps))
+    grads = []
+    for max_attn in (None, 50):  # 50 -> a few labeled frames per chunk
+        model.zero_grad()
+        logits, episode, sel = train.forward(model, d, max_attn)
+        train.loss_fn(model, logits, episode, sel, d["w"]).backward()
+        grads.append(torch.cat([p.grad.flatten() for p in model.parameters()]))
+        if max_attn is None:
+            full = logits.detach()
+        else:
+            torch.testing.assert_close(logits.detach(), full, rtol=1e-4, atol=1e-5)
+    torch.testing.assert_close(grads[0], grads[1], rtol=1e-3, atol=1e-6)
+
+
+@pytest.mark.parametrize("kind", ["gru", "transformer"])
+def test_a_batch_without_labeled_frames_scores_nothing(kind):
+    pytest.importorskip("torch")
+    from behavior.ownership import learned, train
+
+    model = learned.OwnershipNet(kind, CFG["model"], NF)
+    s = scene()
+    e = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CFG)[0]
+    e.labeled[:] = False
+    logits, episode, _ = train.forward(model, train.collate([e], [1.0]), max_attn=10**6)
+    assert len(logits) == 0 and len(episode) == 0
