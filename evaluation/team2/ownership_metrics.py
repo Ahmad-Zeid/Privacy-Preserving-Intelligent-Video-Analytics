@@ -13,6 +13,10 @@ first.
 - **Owner accuracy:** over (frame, object) pairs whose true owner is known (not None), the share
   where the predicted owner is the true owner.
 - **State accuracy:** over every true (frame, object), the share with the right `state`.
+- **..._detected:** the same, over the pairs where the object is in the predictions, i.e. the
+  detector found it. With a detector that misses most bags (synthetic_realistic.yaml), the two
+  above are capped by its recall; these measure the ownership model alone. `detected_share` is the
+  share of true (frame, object) pairs that were predicted.
 - **Time to correct owner:** each object's true history is cut into stretches with one owner (a
   handoff starts a new stretch). For each stretch: seconds from its first frame until the prediction
   becomes the true owner *and stays correct to the end of the stretch*. A guess that is right at
@@ -56,6 +60,7 @@ def owner_metrics(
     pred: list[OwnershipFrame], true: list[OwnershipFrame], max_offset_s: float
 ) -> dict:
     owner_ok = owner_n = state_ok = state_n = 0
+    det_owner_ok = det_owner_n = det_state_ok = det_n = 0
     # (video, object) -> [(t, true owner, predicted owner is correct, object was predicted)]
     history: dict[tuple[str, int], list[tuple[float, int | None, bool, bool]]] = defaultdict(list)
 
@@ -71,6 +76,12 @@ def owner_metrics(
             if o.owner_track_id is not None:
                 owner_n += 1
                 owner_ok += correct
+            if p is not None:
+                det_n += 1
+                det_state_ok += p.state == o.state
+                if o.owner_track_id is not None:
+                    det_owner_n += 1
+                    det_owner_ok += correct
             history[(tf.video_id, o.object_track_id)].append(
                 (tf.t, o.owner_track_id, correct, p is not None)
             )
@@ -91,6 +102,9 @@ def owner_metrics(
         "n_owner_samples": owner_n,
         "state_accuracy": round(state_ok / state_n, 4) if state_n else None,
         "n_state_samples": state_n,
+        "owner_accuracy_detected": round(det_owner_ok / det_owner_n, 4) if det_owner_n else None,
+        "state_accuracy_detected": round(det_state_ok / det_n, 4) if det_n else None,
+        "detected_share": round(det_n / state_n, 4) if state_n else None,
         "time_to_correct_owner": {
             "n_stretches": len(stretches),
             "found_rate": round(len(found) / len(stretches), 4) if stretches else None,

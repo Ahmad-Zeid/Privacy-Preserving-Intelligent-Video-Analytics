@@ -13,7 +13,8 @@ rules vs GRU vs transformer table.
   MEVA boxes an object only while an activity happens to it (median track about 1 s), so this tests
   who interacts with the object, not ownership kept over minutes (synthetic scenes test that).
 - Synthetic val scenes (exact labels): owner accuracy, state accuracy and time to correct owner
-  (evaluation/team2/ownership_metrics.py).
+  (evaluation/team2/ownership_metrics.py), over all frames and over the frames where the detector
+  found the object (the threshold is picked on the latter).
 - Learned models: the owner threshold (`inference.min_prob`) is swept over `tune.thresholds`, with
   the model run once per video. Every threshold is reported; the best one on these validation sets
   (`tune.criterion`) is named and its scores are the model's headline scores. Rules and nearest
@@ -196,13 +197,20 @@ def tune_score(res: dict, criterion: str) -> float | None:
     meva = res.get("meva", {})
     parts = {"meva": meva.get("agreement"),
              "meva_bag": meva.get("per_object_type", {}).get("bag", {}).get("agreement"),
-             "synthetic": res.get("synthetic", {}).get("owner_accuracy")}  # fmt: skip
+             "synthetic": _syn_owner(res.get("synthetic", {}))}  # fmt: skip
     if criterion == "mean":
         vals = [parts[k] for k in ("meva", "synthetic") if parts[k] is not None]
         return sum(vals) / len(vals) if vals else None
     if criterion not in parts:
         raise ValueError(f"tune.criterion must be mean, meva, meva_bag or synthetic: {criterion!r}")
     return parts[criterion]
+
+
+def _syn_owner(syn: dict) -> float | None:
+    """Synthetic owner accuracy on the frames where the object was detected (the ownership model
+    alone), falling back to the plain one."""
+    v = syn.get("owner_accuracy_detected")
+    return v if v is not None else syn.get("owner_accuracy")
 
 
 def pick_threshold(sweep: dict, criterion: str) -> float | None:
