@@ -56,6 +56,7 @@ def git_commit() -> str:
 
 def _cached(path: Path, meta: dict, build) -> list[ep.Episode]:
     """Episodes from the cache file for these settings (the name carries a hash of them)."""
+    meta = json.loads(json.dumps(meta))  # as it comes back from the file (tuples -> lists)
     key = hashlib.sha1(json.dumps(meta, sort_keys=True).encode()).hexdigest()[:8]
     path = path.with_name(f"{path.stem}-{key}{path.suffix}")
     if path.exists():

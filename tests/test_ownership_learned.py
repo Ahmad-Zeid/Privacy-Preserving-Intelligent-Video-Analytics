@@ -277,3 +277,18 @@ def test_transformer_batches_cap_the_attention_cost_of_labeled_frames():
     plain = [d["vis"].shape[0] for d in train.batches(data, 16, 10**6, None)]
     capped = [d["vis"].shape[0] for d in train.batches(data, 16, 10**6, None, max_attn=2000)]
     assert plain == [6] and capped == [2, 2, 2]
+
+
+def test_episode_cache_is_reused_when_the_settings_match(tmp_path):
+    from behavior.ownership import train
+
+    built = []
+
+    def build():
+        built.append(1)
+        return ep.synthetic_episodes(scene().tracks, scene().ownership, RULES, CFG)
+
+    meta = {"inputs": ("a", "b"), "n": 1}  # a tuple comes back from the file as a list
+    train._cached(tmp_path / "x.npz", meta, build)
+    train._cached(tmp_path / "x.npz", meta, build)
+    assert len(built) == 1
