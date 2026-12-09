@@ -152,29 +152,32 @@ def compute_ownership(
     cfg: dict[str, Any],
     rules_cfg: dict[str, Any],
     indicators: dict[str, Any],
-) -> list[OwnershipFrame]:
+    thresholds: list[float] | None = None,
+) -> list[OwnershipFrame] | dict[float, list[OwnershipFrame]]:
     """One OwnershipFrame per tracks frame of one video, frame by frame (online).
     `scorer` = an OwnershipNet or any object with new / update / probs (see NetScorer).
     `cfg` = learned.yaml, `rules_cfg` = rules.yaml (features, state settings),
-    `indicators` = the `indicators` section of configs/indicators.yaml."""
+    `indicators` = the `indicators` section of configs/indicators.yaml.
+    With `thresholds`, the model runs once and each threshold (in place of `inference.min_prob`)
+    gets its own owners and states: returns {threshold: frames}. Used to tune the threshold."""
     if isinstance(scorer, OwnershipNet):
         scorer = NetScorer(scorer)
     r, h_m = rules_cfg["rules"], rules_cfg["person_height_m"]
     near_m = indicators["unattended_object"]["owner_distance_m"]
     far_m = indicators["abandoned_object"]["owner_distance_m"]
     min_s = indicators["abandoned_object"]["min_duration_s"]
-    clip, min_prob = cfg["features_clip"], cfg["inference"]["min_prob"]
+    clip = cfg["features_clip"]
+    ths = [cfg["inference"]["min_prob"]] if thresholds is None else list(thresholds)
     extract = PairFeatureExtractor(rules_cfg)
     pairs: dict[int, dict] = {}  # object -> {"ids", "last_t", "last_box", "scorer": state}
-    objs: dict[int, _Object] = {}
-    out = []
+    objs: list[dict[int, _Object]] = [{} for _ in ths]  # per threshold
+    out: list[list[OwnershipFrame]] = [[] for _ in ths]
     for fr in frames:
         persons, objects, feats = extract(fr)
-        records = []
+        records: list[list[ObjectOwnership]] = [[] for _ in ths]
         for oid, obj in objects.items():
             pp = pairs.setdefault(oid, {"ids": [], "last_t": [], "last_box": [],
                                         "scorer": scorer.new()})  # fmt: skip
-            st = objs.setdefault(oid, _Object())
             cols = []
             for pid in persons:
                 if pid not in pp["ids"]:
@@ -187,27 +190,30 @@ def compute_ownership(
             x = np.array([clip_features(feats[(oid, pid)].vector(), clip) for pid in persons],
                          dtype=np.float32).reshape(len(cols), N_FEATURES)  # fmt: skip
             scorer.update(pp["scorer"], cols, x, fr.t)
-            owner, prob = None, 0.0
+            best, p_best = None, 0.0
             if pp["ids"]:
                 p = scorer.probs(pp["scorer"], cols, fr.t)
                 best = int(np.argmax(p))
-                if float(p[best]) >= min_prob:
-                    owner, prob = pp["ids"][best], float(p[best])
-            if owner is None:
-                st.owner = None
-                records.append(ObjectOwnership(object_track_id=oid, owner_track_id=None,
-                                               owner_score=0.0, state="unknown"))  # fmt: skip
-                continue
-            c = pp["ids"].index(owner)
-            if owner != st.owner:
-                st.owner, st.away_since, st.state = owner, None, "unknown"
-            st.owner_box, st.owner_last_t = pp["last_box"][c], pp["last_t"][c]
-            if owner in persons or fr.t - st.owner_last_t > r["owner_grace_s"]:
-                st.state = _state(
-                    st, obj.bbox, feats.get((oid, owner)), fr.t, r, h_m, near_m, far_m, min_s
-                )
-            records.append(ObjectOwnership(object_track_id=oid, owner_track_id=owner,
-                                           owner_score=round(min(max(prob, 0.0), 1.0), 3),
-                                           state=st.state))  # fmt: skip
-        out.append(OwnershipFrame(video_id=fr.video_id, t=fr.t, objects=records))
-    return out
+                p_best = float(p[best])
+            for k, th in enumerate(ths):
+                st = objs[k].setdefault(oid, _Object())
+                if best is None or p_best < th:
+                    st.owner = None
+                    rec = ObjectOwnership(object_track_id=oid, owner_track_id=None,
+                                          owner_score=0.0, state="unknown")  # fmt: skip
+                    records[k].append(rec)
+                    continue
+                owner = pp["ids"][best]
+                if owner != st.owner:
+                    st.owner, st.away_since, st.state = owner, None, "unknown"
+                st.owner_box, st.owner_last_t = pp["last_box"][best], pp["last_t"][best]
+                if owner in persons or fr.t - st.owner_last_t > r["owner_grace_s"]:
+                    st.state = _state(
+                        st, obj.bbox, feats.get((oid, owner)), fr.t, r, h_m, near_m, far_m, min_s
+                    )
+                records[k].append(ObjectOwnership(object_track_id=oid, owner_track_id=owner,
+                                                  owner_score=round(min(max(p_best, 0.0), 1.0), 3),
+                                                  state=st.state))  # fmt: skip
+        for k in range(len(ths)):
+            out[k].append(OwnershipFrame(video_id=fr.video_id, t=fr.t, objects=records[k]))
+    return out[0] if thresholds is None else dict(zip(ths, out, strict=True))

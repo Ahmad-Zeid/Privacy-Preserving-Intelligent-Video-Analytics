@@ -30,6 +30,7 @@ train:
   weight_decay: 0.0001
   grad_clip: 1.0
   meva_weight: 1.0 # loss weight of MEVA episodes vs synthetic ones (0 = synthetic only)
+  select: loss # keep the epoch with the lowest mean validation loss (loss) or best accuracy
   out_dir: outputs/ownership_models
 
 classic: # logistic regression / gradient boosting baselines (behavior/ownership/classic.py)
@@ -41,3 +42,5 @@ classic: # logistic regression / gradient boosting baselines (behavior/ownership
 
 inference:
   min_prob: 0.5 # an object gets an owner only when the best person's probability reaches this
+  # (the default; evaluation/team2/ownership_eval.py sweeps configs/ownership/eval.yaml
+  # thresholds on validation and reports the best one per model)

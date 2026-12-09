@@ -180,3 +180,14 @@ def test_an_object_alone_in_the_frame_gets_no_owner_and_no_crash(kind):
         scorer = learned.OwnershipNet(kind, CFG["model"]).eval()
     pred = learned.compute_ownership(frames, scorer, CFG, RULES, IND["indicators"])
     assert len(pred) == 6 and all(len(f.objects) == 1 for f in pred)
+
+
+def test_epoch_is_selected_on_validation_loss_by_default():
+    pytest.importorskip("torch")
+    from behavior.ownership.train import epoch_score
+
+    epochs = [{"val_loss": 0.50, "val_accuracy": 0.90}, {"val_loss": 0.40, "val_accuracy": 0.88}]
+    assert min(range(2), key=lambda i: epoch_score(epochs[i], "loss")) == 1
+    assert min(range(2), key=lambda i: epoch_score(epochs[i], "accuracy")) == 0
+    with pytest.raises(SystemExit):
+        epoch_score(epochs[0], "f1")

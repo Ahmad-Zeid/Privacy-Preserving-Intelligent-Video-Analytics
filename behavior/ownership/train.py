@@ -6,7 +6,8 @@
 Training data: synthetic scenes (seed `data.synthetic_train_seed`) with exact owners on every frame,
 plus MEVA train pairs (who interacted with the object, at the end of each activity) weighted by
 `train.meva_weight`. Validation: synthetic scenes of configs/ownership/eval.yaml's val seed and MEVA
-val pairs. The epoch with the best mean validation accuracy is kept. Never test or golden data.
+val pairs. The epoch with the lowest mean validation loss is kept (`train.select: loss`; accuracy
+at one threshold moves in steps and is noisier). Never test or golden data.
 
 Writes <out_dir>/<name>/model.pt and run.json (git commit, config, data, seed, metrics per epoch).
 Episodes are cached in `data.cache_dir` and rebuilt when their settings change.
@@ -221,6 +222,15 @@ def evaluate(model, data, size: int, max_cells: int, min_prob: float) -> dict:
             "n_frames": n}  # fmt: skip
 
 
+def epoch_score(res: dict, select: str) -> float:
+    """Lower is better: the mean validation loss (select "loss") or 1 - mean accuracy."""
+    if select == "loss":
+        return res["val_loss"]
+    if select == "accuracy":
+        return 1 - res["val_accuracy"]
+    raise SystemExit(f"train.select must be loss or accuracy, not {select!r}")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kind", choices=KINDS, required=True)
@@ -270,7 +280,8 @@ def main(argv: list[str] | None = None) -> int:
 
         wb = wandb.init(project="faceblind-va", job_type="ownership-train", name=name, config=run)
     print(f"{a.kind}: {run['n_params']} parameters, {len(train)} training episodes")
-    rng, best = random.Random(tc["seed"]), -1.0
+    select = tc["select"]
+    rng, best = random.Random(tc["seed"]), float("inf")
     for epoch in range(1, tc["epochs"] + 1):
         model.train()
         t0, loss_sum, steps = time.time(), 0.0, 0
@@ -290,21 +301,33 @@ def main(argv: list[str] | None = None) -> int:
         for k, v in val.items():
             res[k] = evaluate(model, v, tc["batch_size"], tc["max_cells"],
                               cfg["inference"]["min_prob"])  # fmt: skip
-        score = float(np.mean([res[k]["accuracy"] for k in val]))
-        res["val_score"] = round(score, 4)
+        res["val_loss"] = round(float(np.mean([res[k]["loss"] for k in val])), 4)
+        res["val_accuracy"] = round(float(np.mean([res[k]["accuracy"] for k in val])), 4)
+        score = epoch_score(res, select)
         run["epochs"].append(res)
         print(json.dumps(res))
         if wb:
             per_set = {f"{k}/{m}": res[k][m] for k in val for m in ("loss", "accuracy")}
-            wb.log({"train_loss": res["train_loss"], "val_score": score, **per_set})
-        if score > best:
-            best, run["best_epoch"] = score, epoch
+            wb.log({"train_loss": res["train_loss"], "val_loss": res["val_loss"],
+                    "val_accuracy": res["val_accuracy"], **per_set})  # fmt: skip
+        if score < best:
+            best, run["best_epoch"], run["selected_by"] = score, epoch, select
             save_checkpoint(out_dir / "model.pt", model, cfg, {"epoch": epoch, "name": name})
         (out_dir / "run.json").parent.mkdir(parents=True, exist_ok=True)
         (out_dir / "run.json").write_text(json.dumps(run, indent=2))
-    print(f"best epoch {run['best_epoch']} (val score {best:.4f}) -> {out_dir / 'model.pt'}")
+    b = run["epochs"][run["best_epoch"] - 1]
+    print(
+        f"best epoch {run['best_epoch']} by val {select} (loss {b['val_loss']:.4f}, "
+        f"accuracy {b['val_accuracy']:.4f}) -> {out_dir / 'model.pt'}"
+    )
     if wb:
-        wb.summary.update({"best_epoch": run["best_epoch"], "best_val_score": best})
+        wb.summary.update(
+            {
+                "best_epoch": run["best_epoch"],
+                "best_val_loss": b["val_loss"],
+                "best_val_accuracy": b["val_accuracy"],
+            }
+        )
         wb.finish()
     return 0
 
