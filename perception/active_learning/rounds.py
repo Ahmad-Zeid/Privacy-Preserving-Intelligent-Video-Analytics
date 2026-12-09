@@ -26,7 +26,8 @@ Drive layout under `runs` (one folder per experiment name):
     round_k/corrections.json, labeling_time.csv/.json   written by train_round; a reused frame
                                                         keeps its original minutes
     round_k/<strategy or control>/seed_s/   run.json, scores.json, metrics.csv (+ last_ema.pth)
-Training runs on the local disk (fast); a finished run (run.json with scores) is never redone.
+SAM 3's train and valid archives are copied from Drive to <local>/archives/ once per Colab session
+and only read there. Training runs on the local disk too; a finished run is never redone.
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ from typing import Any
 
 import yaml
 
-from perception.active_learning.archive import config_sha256, extract, unpack
+from perception.active_learning.archive import config_sha256, extract, local_archives, unpack
 from perception.active_learning.cvat import export_round, import_round
 from perception.active_learning.labels import as_frames, merge_classes
 from perception.active_learning.pool import clip_of, load_pool
@@ -215,17 +216,17 @@ def select_round(
     cfg = load_cfg(config)
     check_round(cfg, k)
     local, runs = Path(local), Path(runs)
-    backup = Path(data_root) / cfg["pseudo_labels"]
     out = round_dir(runs, k)
     if (out / "picks.csv").exists():
         print(f"Round {k} was already selected ({out / 'picks.csv'}): not picked again.")
+        backup = local_archives(cfg, data_root, local)
         labels = ensure_labels(cfg, local, backup, "train")
         rows = read_picks(out)
     else:
-        # Inputs first (earlier rounds, selector models, config.json): stop before the slow part.
+        # Inputs first (earlier rounds, selector models): stop before the slow part.
         before = earlier_picks(runs, k)
         models = {s: selector(cfg, runs, k, s) for s in cfg["strategies"] if s in MODEL_STRATEGIES}
-        config_sha256(backup)
+        backup = local_archives(cfg, data_root, local)  # Drive -> local disk; read only there
         labels = ensure_labels(cfg, local, backup, "train")
         rows = _pick_round(cfg, k, local, labels, backup, runs, before, models, predict_fn)
     cvat = out / "cvat"
@@ -439,7 +440,6 @@ def train_round(
     cfg = load_cfg(config)
     check_round(cfg, k)
     local, runs = Path(local), Path(runs)
-    backup = Path(data_root) / cfg["pseudo_labels"]
     out = round_dir(runs, k)
     if not (out / "picks.csv").exists():
         raise FileNotFoundError(f"round {k} was never selected: run section (d) for round {k}")
@@ -451,6 +451,7 @@ def train_round(
     frames = points(cfg, all_rows)
     pool = json.loads((runs / "pool/pool.json").read_text())
 
+    backup = local_archives(cfg, data_root, local)  # Drive -> local disk; read only there
     labels = ensure_labels(cfg, local, backup, "train")
     ensure_labels(cfg, local, backup, "valid")
     valid = merged(cfg, labels, "valid")

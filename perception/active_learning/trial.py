@@ -7,9 +7,10 @@
 20 random pool frames (1 per clip) with their raw SAM 3 labels in the 4 classes are trained twice
 with configs/active_learning/recipe_v1.yaml: freeze_encoder false and true. RF-DETR scores SAM 3
 valid (300 frames, 4 classes) after every epoch; both curves go in curves.csv and curves.png.
-Golden A is never used. The SAM 3 labels are read from their Drive archives (archive.py): only the
-labels, the 20 pictures and the 300 validation pictures are copied to data_root (local disk).
-Rerun after a disconnect: unpacking is skipped where done, and train() continues each run.
+Golden A is never used. The train and valid SAM 3 archives are first copied from Drive to
+data_root/archives/ (archive.local_archives) and only read there; from them, the labels, the 20
+pictures and the 300 validation pictures are unpacked to data_root (local disk). Rerun after a
+disconnect: archives already copied are skipped, and train() continues each run.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from typing import Any
 
 import yaml
 
-from perception.active_learning.archive import config_sha256, extract, unpack
+from perception.active_learning.archive import config_sha256, extract, local_archives, unpack
 from perception.active_learning.labels import merge_classes
 from perception.active_learning.pool import load_pool
 from perception.active_learning.select import combine, pick, write_round
@@ -116,7 +117,7 @@ def trial(
     data_root, out = Path(data_root), Path(out_dir)
     check_out_dir(out)
     labels = data_root / cfg["pseudo_labels"]
-    backup = Path(backup_root) / cfg["pseudo_labels"]
+    backup = local_archives(cfg, backup_root, data_root)  # Drive -> local disk; read only there
     clips = {s: (REPO / cfg[f"{s}_clips"]).read_text().split() for s in ("train", "valid")}
     found = {s: unpack(backup, labels, s, clips[s], images=False) for s in clips}
     for s, f in found.items():

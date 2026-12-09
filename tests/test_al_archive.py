@@ -1,10 +1,12 @@
 """Reading SAM 3's per-clip archives (Ward's Drive backup) without running SAM 3."""
 
 import json
+import shutil
+from pathlib import Path
 
 import pytest
 
-from perception.active_learning.archive import extract, unpack
+from perception.active_learning.archive import DriveError, extract, mirror, unpack
 
 
 @pytest.fixture
@@ -60,3 +62,86 @@ def test_config_hash_says_where_config_json_is_missing(tmp_path):
 
     with pytest.raises(FileNotFoundError, match="config.json"):
         config_sha256(tmp_path)
+
+
+# --- plain tar only ---------------------------------------------------------------------------
+
+
+def test_a_compressed_archive_is_refused(tmp_path, make_sam3_archive):
+    import tarfile
+
+    plain = tmp_path / "plain"
+    make_sam3_archive(plain, "train", "clipA")
+    folder = tmp_path / "gz"
+    folder.mkdir()
+    (folder / "config.json").write_bytes((plain / "config.json").read_bytes())
+    with tarfile.open(folder / "clipA.tar", "w:gz") as tar:
+        tar.add(plain / "clipA.tar", arcname="inside.tar")
+    with pytest.raises(ValueError, match="plain"):
+        unpack(folder, tmp_path / "out", "train", ["clipA"], images=False)
+
+
+# --- mirror: Drive archives -> Colab's local disk ---------------------------------------------
+
+
+class Copier:
+    """shutil.copyfile that can fail like a dropped Drive mount: `fail[name]` times, then works."""
+
+    def __init__(self, fail=None):
+        self.fail, self.copied = dict(fail or {}), []
+
+    def __call__(self, src, dst):
+        name = Path(src).name
+        if self.fail.get(name, 0):
+            self.fail[name] -= 1
+            raise ConnectionAbortedError(103, "Software caused connection abort", str(src))
+        self.copied.append(name)
+        shutil.copyfile(src, dst)
+
+
+@pytest.fixture
+def drive(tmp_path, make_sam3_archive):
+    folder = tmp_path / "drive/labels/sam3"
+    for clip in ("clipA", "clipB", "clipC"):
+        make_sam3_archive(folder, "train", clip)
+    return folder
+
+
+def test_mirror_copies_config_and_only_the_clips_asked_for(drive, tmp_path):
+    dest = tmp_path / "local/archives/sam3"
+    got = mirror(drive, dest, ["clipA", "clipB", "clipX"], copy=Copier(), sleep=lambda s: None)
+    assert sorted(p.name for p in dest.iterdir()) == ["clipA.tar", "clipB.tar", "config.json"]
+    assert (dest / "clipA.tar").read_bytes() == (drive / "clipA.tar").read_bytes()
+    assert got == {"copied": 2, "skipped": 0, "missing": ["clipX"]}
+
+
+def test_mirror_skips_finished_copies(drive, tmp_path):
+    dest = tmp_path / "local"
+    mirror(drive, dest, ["clipA", "clipB"], copy=Copier(), sleep=lambda s: None)
+    again = Copier()
+    got = mirror(drive, dest, ["clipA", "clipB", "clipC"], copy=again, sleep=lambda s: None)
+    assert again.copied == ["config.json", "clipC.tar"]  # config.json always, it is tiny
+    assert got["skipped"] == 2 and got["copied"] == 1
+
+
+def test_mirror_retries_when_drive_drops(drive, tmp_path):
+    waits = []
+    copier = Copier(fail={"clipA.tar": 2})
+    mirror(drive, tmp_path / "local", ["clipA"], copy=copier, sleep=waits.append, wait=10)
+    assert (tmp_path / "local/clipA.tar").exists()
+    assert waits == [10, 20]
+    assert not list((tmp_path / "local").glob("*.part"))  # no half copies left
+
+
+def test_mirror_stops_with_remount_instructions_and_keeps_finished_copies(drive, tmp_path):
+    copier = Copier(fail={"clipB.tar": 99})
+    with pytest.raises(DriveError, match="remount"):
+        mirror(drive, tmp_path / "local", ["clipA", "clipB"], copy=copier, sleep=lambda s: None)
+    assert (tmp_path / "local/clipA.tar").exists()
+    assert not (tmp_path / "local/clipB.tar").exists()
+
+
+def test_mirror_without_config_json_says_so(tmp_path):
+    (tmp_path / "drive").mkdir()
+    with pytest.raises(FileNotFoundError, match="config.json"):
+        mirror(tmp_path / "drive", tmp_path / "local", ["clipA"], sleep=lambda s: None)

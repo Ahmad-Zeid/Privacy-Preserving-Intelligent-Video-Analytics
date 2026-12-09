@@ -356,3 +356,16 @@ def test_a_frame_reused_in_a_later_round_costs_its_original_minutes(setup):
         float(log[r["frame"]]["minutes"]) for r in lc
     )
     assert set(target) <= set(times["reused_frames"]["least_confident"])
+
+
+def test_archives_are_copied_once_and_then_read_only_from_the_local_disk(setup, make_sam3_archive):
+    make_sam3_archive(setup["backup"], "test", "2018-03-10.14-00-00.14-05-00.bus.G7")
+    select(setup, 1)
+    archives = setup["local"] / "archives/labels/sam3_v"
+    names = sorted(p.name for p in archives.iterdir())
+    assert names == sorted([f"{c}.tar" for c in CLIPS + VALID] + ["config.json"])  # no test clip
+    for tar in setup["backup"].glob("*.tar"):  # Drive's archives gone: training must not need them
+        tar.unlink()
+    label(setup, 1)
+    train(setup, 1)
+    assert (run_dir(setup["runs"], 1, "random", 0) / "run.json").exists()

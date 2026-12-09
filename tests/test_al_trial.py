@@ -75,6 +75,7 @@ def test_trial_trains_both_settings_on_the_same_frames_and_saves_curves(
     for split, clips in (("train", ["clipA", "clipB", "clipC"]), ("valid", ["clipV"])):
         for clip in clips:
             make_sam3_archive(backup, split, clip, n_frames=3)
+    make_sam3_archive(backup, "test", "clipT", n_frames=3)  # on Drive, never copied or read
     (tmp_path / "train.txt").write_text("clipA\nclipB\nclipC\n")
     (tmp_path / "valid.txt").write_text("clipV\n")
     cfg = yaml.safe_load((REPO / "configs/active_learning/al_v1.yaml").read_text())
@@ -119,6 +120,9 @@ def test_trial_trains_both_settings_on_the_same_frames_and_saves_curves(
     with open(out / "picks.csv", newline="") as f:
         assert len(list(csv.DictReader(f))) == 2
     assert run == saved
+    archives = local / "archives/labels/sam3_v"  # everything was read from this local copy
+    names = sorted(p.name for p in archives.iterdir())
+    assert names == ["clipA.tar", "clipB.tar", "clipC.tar", "clipV.tar", "config.json"]
 
 
 def test_plot_saves_a_picture(tmp_path):
