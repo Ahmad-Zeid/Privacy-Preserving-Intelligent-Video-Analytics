@@ -41,6 +41,17 @@ golden: configs/detector/golden_A_scoring.yaml # in the repo: golden A's folder,
 recipe: configs/active_learning/recipe_v1.yaml # in the repo: how every model is trained
 checkpoint_file: last_ema.pth # the final (averaged) weights of a run; never best-on-validation
 
+# Rounds (perception/active_learning/rounds.py). Every model, every round, starts from plain COCO
+# RF-DETR (student.model, recipe's coco_start: {}), never from the previous round's model.
+training:
+  freeze_encoder: null # true / false: the recipe trial's winner. Set before round 1 (section e stops if null)
+  epochs: null # where the trial's validation levels off. Set before round 1 (section e stops if null)
+  seeds: [0, 1, 2] # every point is trained once per seed on the same frames. Only the FIRST seed's
+  # model selects the next round's frames; the others only measure training variance
+  keep_weights: [0] # seeds whose last_ema.pth is copied to Drive (the selectors need seed 0)
+control_frames: random # the control: this strategy's frames with their raw SAM 3 labels, same recipe and seeds
+predict_batch: 8 # pool pictures per RF-DETR call when scoring least_confident / disagreement
+
 # Recipe trial: fixes freezing and the number of epochs once, before round 1. 20 random pool frames
 # with their raw SAM 3 labels, trained with and without a frozen backbone; validation (SAM 3 valid,
 # 4 classes) after every epoch. Golden A is never used here.
