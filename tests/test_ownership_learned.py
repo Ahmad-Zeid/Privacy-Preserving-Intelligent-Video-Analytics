@@ -161,3 +161,22 @@ def test_classic_models_score_the_same_online_as_on_their_training_rows(kind):
             rows = (eid == i) & (fid == k)
             o = online[(e.object_id, round(float(e.t[k]), 3))]
             assert o.owner_score == pytest.approx(p[rows].max(), abs=1e-3)
+
+
+@pytest.mark.parametrize("kind", ["gru", "transformer", "logreg"])
+def test_an_object_alone_in_the_frame_gets_no_owner_and_no_crash(kind):
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("sklearn")
+    from behavior.ownership import classic, learned
+
+    frames = [frame(i, [(1, 400)] if i < 3 else [], [(3, 410)]) for i in range(6)]
+    if kind == "logreg":
+        scorer = classic.PairStats(CFG["classic"])
+        x = np.vstack([np.zeros(classic.N_CLASSIC), np.ones(classic.N_CLASSIC)])
+        scorer.clf = classic.fit(classic.make_model("logreg", CFG["classic"], 0), x,
+                                 np.array([0, 1]), np.ones(2))  # fmt: skip
+    else:
+        torch.manual_seed(0)
+        scorer = learned.OwnershipNet(kind, CFG["model"]).eval()
+    pred = learned.compute_ownership(frames, scorer, CFG, RULES, IND["indicators"])
+    assert len(pred) == 6 and all(len(f.objects) == 1 for f in pred)

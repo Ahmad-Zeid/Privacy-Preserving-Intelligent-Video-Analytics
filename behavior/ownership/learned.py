@@ -185,7 +185,7 @@ def compute_ownership(
                 pp["last_t"][c], pp["last_box"][c] = fr.t, persons[pid].bbox
                 cols.append(c)
             x = np.array([clip_features(feats[(oid, pid)].vector(), clip) for pid in persons],
-                         dtype=np.float32).reshape(len(cols), -1)  # fmt: skip
+                         dtype=np.float32).reshape(len(cols), N_FEATURES)  # fmt: skip
             scorer.update(pp["scorer"], cols, x, fr.t)
             owner, prob = None, 0.0
             if pp["ids"]:
