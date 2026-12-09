@@ -329,3 +329,18 @@ def test_a_batch_without_labeled_frames_scores_nothing(kind):
     e.labeled[:] = False
     logits, episode, _ = train.forward(model, train.collate([e], [1.0]), max_attn=10**6)
     assert len(logits) == 0 and len(episode) == 0
+
+
+def test_set_overrides_existing_settings_only():
+    pytest.importorskip("torch")
+    from behavior.ownership.train import apply_override
+
+    cfg = copy.deepcopy(CFG)
+    apply_override(cfg, "train.meva_share=0.3")
+    apply_override(cfg, "extra_features.enabled=false")
+    apply_override(cfg, "model.d_model=64")
+    assert cfg["train"]["meva_share"] == 0.3 and cfg["extra_features"]["enabled"] is False
+    assert cfg["model"]["d_model"] == 64
+    for bad in ("train.meva_shar=0.3", "trian.lr=1", "train.lr"):
+        with pytest.raises(SystemExit):
+            apply_override(cfg, bad)
