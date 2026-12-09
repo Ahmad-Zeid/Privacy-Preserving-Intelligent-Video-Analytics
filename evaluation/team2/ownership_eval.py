@@ -40,8 +40,9 @@ CONFIGS = ROOT / "configs"
 Model = Callable[[list[TracksFrame]], list[OwnershipFrame]]
 
 
-def load_model(name: str) -> Model:
-    """tracks of one video -> ownership.jsonl records. New models register here."""
+def load_model(name: str, ckpt: Path | None = None) -> Model:
+    """tracks of one video -> ownership.jsonl records. New models register here.
+    "learned": a GRU-per-pair or pair-transformer checkpoint from behavior/ownership/train.py."""
     indicators = yaml.safe_load((CONFIGS / "indicators.yaml").read_text())["indicators"]
     if name == "rules":
         from behavior.ownership import rules
@@ -53,6 +54,14 @@ def load_model(name: str) -> Model:
 
         cfg = yaml.safe_load((CONFIGS / "behavior_skeleton.yaml").read_text())
         return lambda frames: nearest_person.compute_ownership(frames, cfg, indicators)
+    if name == "learned":
+        if ckpt is None:
+            raise ValueError("--ckpt is required for --model learned")
+        from behavior.ownership import learned
+
+        net, cfg = learned.load_checkpoint(ckpt)
+        rules_cfg = yaml.safe_load((CONFIGS / "ownership" / "rules.yaml").read_text())
+        return lambda frames: learned.compute_ownership(frames, net, cfg, rules_cfg, indicators)
     raise ValueError(f"unknown model {name!r}")
 
 
@@ -138,15 +147,18 @@ def eval_synthetic(model: Model, cfg: dict) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--model", required=True, help="rules | nearest")
+    ap.add_argument("--model", required=True, help="rules | nearest | learned")
+    ap.add_argument("--ckpt", type=Path, help="model.pt of a learned model (--model learned)")
     ap.add_argument("--meva-dir", type=Path, help="meva_pairs output for one split (val)")
     ap.add_argument("--no-synthetic", action="store_true")
     ap.add_argument("--out", type=Path)
     ap.add_argument("--wandb", action="store_true", help="log to W&B project faceblind-va")
     a = ap.parse_args(argv)
     cfg = yaml.safe_load((CONFIGS / "ownership" / "eval.yaml").read_text())
-    model = load_model(a.model)
+    model = load_model(a.model, a.ckpt)
     result = {"model": a.model, "git_commit": git_commit(), "config": cfg}
+    if a.ckpt:
+        result["ckpt"] = str(a.ckpt)
     if a.meva_dir:
         result["meva"] = eval_meva(model, a.meva_dir, cfg)
     if not a.no_synthetic:
@@ -158,8 +170,9 @@ def main(argv: list[str] | None = None) -> int:
     if a.wandb:
         import wandb
 
-        run = wandb.init(project="faceblind-va", job_type="ownership-eval",
-                         name=f"ownership-{a.model}", config=result)  # fmt: skip
+        name = f"ownership-{a.ckpt.parent.name if a.ckpt else a.model}"
+        run = wandb.init(project="faceblind-va", job_type="ownership-eval", name=name,
+                         config=result)  # fmt: skip
         flat = {}
         for part in ("meva", "synthetic"):
             for k, v in result.get(part, {}).items():

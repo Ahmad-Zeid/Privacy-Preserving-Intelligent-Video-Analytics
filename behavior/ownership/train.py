@@ -1,0 +1,312 @@
+"""Train the GRU-per-pair or pair-transformer ownership model.
+
+    python -m behavior.ownership.train --kind gru \\
+        --meva-train outputs/meva_pairs/train --meva-val outputs/meva_pairs/val [--wandb]
+
+Training data: synthetic scenes (seed `data.synthetic_train_seed`) with exact owners on every frame,
+plus MEVA train pairs (who interacted with the object, at the end of each activity) weighted by
+`train.meva_weight`. Validation: synthetic scenes of configs/ownership/eval.yaml's val seed and MEVA
+val pairs. The epoch with the best mean validation accuracy is kept. Never test or golden data.
+
+Writes <out_dir>/<name>/model.pt and run.json (git commit, config, data, seed, metrics per epoch).
+Episodes are cached in `data.cache_dir` and rebuilt when their settings change.
+Settings: configs/ownership/learned.yaml (features: configs/ownership/rules.yaml).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import subprocess
+import time
+from collections import defaultdict
+from pathlib import Path
+
+import numpy as np
+import torch
+import yaml
+
+from behavior.ownership import episodes as ep
+from behavior.ownership.learned import OwnershipNet, save_checkpoint
+from contracts.schemas import TracksFrame
+
+ROOT = Path(__file__).resolve().parents[2]
+CONFIGS = ROOT / "configs"
+
+
+def load_configs() -> tuple[dict, dict, dict]:
+    """(learned.yaml, rules.yaml, eval.yaml)."""
+    own = CONFIGS / "ownership"
+    return tuple(yaml.safe_load((own / f).read_text())
+                 for f in ("learned.yaml", "rules.yaml", "eval.yaml"))  # fmt: skip
+
+
+def git_commit() -> str:
+    try:
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
+def _cached(path: Path, meta: dict, build) -> list[ep.Episode]:
+    if path.exists():
+        episodes, old = ep.load(path)
+        if old == meta:
+            return episodes
+    t0 = time.time()
+    episodes = build()
+    ep.save(episodes, path, meta)
+    print(f"built {path.name}: {len(episodes)} episodes in {time.time() - t0:.0f} s")
+    return episodes
+
+
+def synthetic_data(seed: int, n: int, cfg: dict, rules_cfg: dict) -> list[ep.Episode]:
+    from behavior.ownership.synthetic import generate_scene
+    from behavior.ownership.synthetic import load_config as load_synthetic
+
+    syn_cfg, indicators = load_synthetic()
+    meta = {"source": "synthetic", "seed": seed, "n": n, "synthetic": syn_cfg,
+            "features": rules_cfg["features"], "person_height_m": rules_cfg["person_height_m"],
+            "clip": cfg["features_clip"]}  # fmt: skip
+
+    def build():
+        out = []
+        for i in range(n):
+            s = generate_scene(seed, i, syn_cfg, indicators)
+            out += ep.synthetic_episodes(s.tracks, s.ownership, rules_cfg, cfg["features_clip"])
+        return out
+
+    path = ROOT / cfg["data"]["cache_dir"] / f"synthetic-s{seed}-n{n}.npz"
+    return _cached(path, meta, build)
+
+
+def meva_data(meva_dir: Path, cfg: dict, rules_cfg: dict) -> list[ep.Episode]:
+    summary = json.loads((meva_dir / "summary.json").read_text())
+    if summary["split"] == "test":
+        raise SystemExit("MEVA test pairs are for the final score only, never for training.")
+    meta = {"source": "meva", "split": summary["split"], "pairs": summary["counts"],
+            "features": rules_cfg["features"], "person_height_m": rules_cfg["person_height_m"],
+            "clip": cfg["features_clip"], "context_s": cfg["data"]["meva_context_s"]}  # fmt: skip
+
+    def build():
+        by_video = defaultdict(list)
+        for line in (meva_dir / "pairs.jsonl").open():
+            p = json.loads(line)
+            by_video[p["video_id"]].append(p)
+        out = []
+        for video, pairs in sorted(by_video.items()):
+            frames = [TracksFrame.model_validate_json(x)
+                      for x in (meva_dir / video / "tracks.jsonl").open() if x.strip()]  # fmt: skip
+            out += ep.meva_episodes(frames, pairs, rules_cfg, cfg["features_clip"],
+                                    cfg["data"]["meva_context_s"])  # fmt: skip
+        return out
+
+    path = ROOT / cfg["data"]["cache_dir"] / f"meva-{summary['split']}.npz"
+    return _cached(path, meta, build)
+
+
+def collate(batch: list[ep.Episode], weights: list[float]) -> dict[str, torch.Tensor]:
+    """Pad episodes to [B, T, P, ...]. Padding is never visible, seen or labeled."""
+    n_t = max(len(e.t) for e in batch)
+    n_p = max(max(len(e.person_ids) for e in batch), 1)
+    b = len(batch)
+    out = {
+        "x": torch.zeros(b, n_t, n_p, batch[0].x.shape[-1]),
+        "vis": torch.zeros(b, n_t, n_p, dtype=torch.bool),
+        "gap": torch.zeros(b, n_t, n_p),
+        "seen": torch.zeros(b, n_t, n_p, dtype=torch.bool),
+        "y": torch.zeros(b, n_t, n_p),
+        "labeled": torch.zeros(b, n_t, dtype=torch.bool),
+        "w": torch.tensor(weights, dtype=torch.float32),
+    }
+    for i, e in enumerate(batch):
+        t, p = e.x.shape[:2]
+        if p == 0:
+            continue
+        for k in ("x", "vis", "gap", "seen", "y"):
+            out[k][i, :t, :p] = torch.from_numpy(getattr(e, k))
+        out["labeled"][i, :t] = torch.from_numpy(e.labeled)
+    return out
+
+
+def forward(model: OwnershipNet, d: dict) -> tuple[torch.Tensor, torch.Tensor, dict]:
+    """Logits at the labeled frames: (logits [N, P(+1)], seen [N, P], index of each frame's
+    episode [N])."""
+    b, n_t, n_p, f = d["x"].shape
+    h = torch.zeros(b * n_p, model.hidden)
+    hs = []
+    for t in range(n_t):
+        h = model.step(d["x"][:, t].reshape(-1, f), d["vis"][:, t].reshape(-1), h)
+        hs.append(h.view(b, n_p, -1))
+    hs = torch.stack(hs, 1)  # [B, T, P, H]
+    lab = d["labeled"]
+    sel = {k: d[k][lab] for k in ("vis", "gap", "seen", "y")}
+    logits = model.scores(hs[lab], sel["vis"], sel["gap"], sel["seen"])
+    return logits, lab.nonzero()[:, 0], sel
+
+
+def loss_fn(model, logits, episode, sel, w) -> torch.Tensor:
+    """Mean loss per episode (so a long synthetic episode and a one-frame MEVA episode count the
+    same), weighted by w. GRU: BCE per seen pair. Transformer: -log P(one of the right answers)."""
+    seen, y = sel["seen"], sel["y"]
+    if model.kind == "gru":
+        per = torch.nn.functional.binary_cross_entropy_with_logits(logits, y, reduction="none")
+        per = (per * seen).sum(1) / seen.sum(1).clamp(min=1)
+    else:
+        cand = torch.cat([seen, torch.ones_like(seen[:, :1])], 1)
+        target = torch.cat([y > 0, (y.sum(1) == 0)[:, None]], 1) & cand
+        neg = float("-inf")
+        per = torch.logsumexp(logits.masked_fill(~cand, neg), 1) - torch.logsumexp(
+            logits.masked_fill(~target, neg), 1
+        )
+    n = torch.zeros(len(w)).index_add_(0, episode, torch.ones_like(per))
+    s = torch.zeros(len(w)).index_add_(0, episode, per)
+    has = n > 0
+    return (w[has] * s[has] / n[has]).sum() / w[has].sum().clamp(min=1e-9)
+
+
+def accuracy(model, logits, sel, min_prob: float) -> tuple[int, int]:
+    """Labeled frames where the picked owner (or "no owner") is a right answer."""
+    p = model.probs(logits, sel["seen"])
+    best = p.argmax(1)
+    pick = torch.where(p.max(1).values >= min_prob, best, -1)
+    y = sel["y"] > 0
+    right = torch.where(pick >= 0, y.gather(1, pick.clamp(min=0)[:, None])[:, 0], ~y.any(1))
+    return int(right.sum()), len(right)
+
+
+def batches(
+    data: list[tuple[ep.Episode, float]], size: int, max_cells: int, rng: random.Random | None
+):
+    """Batches of at most `size` episodes of one source (synthetic or MEVA) and similar length, and
+    at most `max_cells` padded frames x people (bounds memory: crowded MEVA episodes have up to
+    ~200 people). A bigger episode gets a batch of its own. Shuffled when rng is given."""
+
+    def key(i):
+        e = data[i][0]
+        return (e.video_id.startswith("syn-"), len(e.t), len(e.person_ids))
+
+    chunks, cur, cur_t, cur_p, cur_src = [], [], 0, 0, None
+    for i in sorted(range(len(data)), key=key):
+        e = data[i][0]
+        src, n_t, n_p = key(i)[0], max(cur_t, len(e.t)), max(cur_p, len(e.person_ids), 1)
+        if cur and (src != cur_src or len(cur) == size or (len(cur) + 1) * n_t * n_p > max_cells):
+            chunks.append(cur)
+            cur, n_t, n_p = [], len(e.t), max(len(e.person_ids), 1)
+        cur, cur_t, cur_p, cur_src = cur + [i], n_t, n_p, src
+    if cur:
+        chunks.append(cur)
+    if rng is not None:
+        rng.shuffle(chunks)
+    for c in chunks:
+        yield collate([data[i][0] for i in c], [data[i][1] for i in c])
+
+
+@torch.no_grad()
+def evaluate(model, data, size: int, max_cells: int, min_prob: float) -> dict:
+    model.eval()
+    right = n = 0
+    loss_sum = loss_n = 0.0
+    for d in batches([(e, 1.0) for e in data], size, max_cells, None):
+        logits, episode, sel = forward(model, d)
+        if len(episode) == 0:
+            continue
+        loss_sum += loss_fn(model, logits, episode, sel, d["w"]).item() * len(d["w"])
+        loss_n += len(d["w"])
+        r, k = accuracy(model, logits, sel, min_prob)
+        right, n = right + r, n + k
+    return {"loss": round(loss_sum / max(loss_n, 1), 4), "accuracy": round(right / max(n, 1), 4),
+            "n_frames": n}  # fmt: skip
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--kind", choices=("gru", "transformer"), required=True)
+    ap.add_argument("--meva-train", type=Path, help="meva_pairs output of the train split")
+    ap.add_argument("--meva-val", type=Path, help="meva_pairs output of the val split")
+    ap.add_argument("--name", help="run folder name (default: <kind>-s<seed>)")
+    ap.add_argument("--epochs", type=int, help="override train.epochs")
+    ap.add_argument("--synthetic-n", type=int, help="override data.synthetic_train_n")
+    ap.add_argument("--meva-weight", type=float, help="override train.meva_weight")
+    ap.add_argument("--seed", type=int, help="override train.seed")
+    ap.add_argument("--wandb", action="store_true", help="log to W&B project faceblind-va")
+    a = ap.parse_args(argv)
+    cfg, rules_cfg, eval_cfg = load_configs()
+    tc, dc = cfg["train"], cfg["data"]
+    for key, sec, val in (("epochs", tc, a.epochs), ("synthetic_train_n", dc, a.synthetic_n),
+                          ("meva_weight", tc, a.meva_weight), ("seed", tc, a.seed)):  # fmt: skip
+        if val is not None:
+            sec[key] = val
+    random.seed(tc["seed"])
+    np.random.seed(tc["seed"])
+    torch.manual_seed(tc["seed"])
+
+    train = [(e, 1.0) for e in synthetic_data(dc["synthetic_train_seed"], dc["synthetic_train_n"],
+                                              cfg, rules_cfg)]  # fmt: skip
+    if a.meva_train and tc["meva_weight"] > 0:
+        train += [(e, tc["meva_weight"]) for e in meva_data(a.meva_train, cfg, rules_cfg)]
+    syn = eval_cfg["synthetic"]
+    if syn["val_seed"] == dc["synthetic_train_seed"]:
+        raise SystemExit("synthetic train and val scenes use the same seed")
+    val = {"synthetic": synthetic_data(syn["val_seed"], syn["val_n"], cfg, rules_cfg)}
+    if a.meva_val:
+        val["meva"] = meva_data(a.meva_val, cfg, rules_cfg)
+
+    model = OwnershipNet(a.kind, cfg["model"])
+    opt = torch.optim.AdamW(model.parameters(), lr=tc["lr"], weight_decay=tc["weight_decay"])
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, tc["epochs"])
+    name = a.name or f"{a.kind}-s{tc['seed']}"
+    out_dir = ROOT / tc["out_dir"] / name
+    run = {"kind": a.kind, "git_commit": git_commit(), "config": cfg,
+           "data": {"train_episodes": len(train), "meva_train": str(a.meva_train),
+                    "meva_val": str(a.meva_val),
+                    "val_episodes": {k: len(v) for k, v in val.items()}},
+           "n_params": sum(p.numel() for p in model.parameters()), "epochs": []}  # fmt: skip
+    wb = None
+    if a.wandb:
+        import wandb
+
+        wb = wandb.init(project="faceblind-va", job_type="ownership-train", name=name, config=run)
+    print(f"{a.kind}: {run['n_params']} parameters, {len(train)} training episodes")
+    rng, best = random.Random(tc["seed"]), -1.0
+    for epoch in range(1, tc["epochs"] + 1):
+        model.train()
+        t0, loss_sum, steps = time.time(), 0.0, 0
+        for d in batches(train, tc["batch_size"], tc["max_cells"], rng):
+            logits, episode, sel = forward(model, d)
+            if len(episode) == 0:
+                continue
+            loss = loss_fn(model, logits, episode, sel, d["w"])
+            opt.zero_grad()
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(model.parameters(), tc["grad_clip"])
+            opt.step()
+            loss_sum, steps = loss_sum + loss.item(), steps + 1
+        sched.step()
+        res = {"epoch": epoch, "train_loss": round(loss_sum / max(steps, 1), 4),
+               "seconds": round(time.time() - t0, 1)}  # fmt: skip
+        for k, v in val.items():
+            res[k] = evaluate(model, v, tc["batch_size"], tc["max_cells"],
+                              cfg["inference"]["min_prob"])  # fmt: skip
+        score = float(np.mean([res[k]["accuracy"] for k in val]))
+        res["val_score"] = round(score, 4)
+        run["epochs"].append(res)
+        print(json.dumps(res))
+        if wb:
+            per_set = {f"{k}/{m}": res[k][m] for k in val for m in ("loss", "accuracy")}
+            wb.log({"train_loss": res["train_loss"], "val_score": score, **per_set})
+        if score > best:
+            best, run["best_epoch"] = score, epoch
+            save_checkpoint(out_dir / "model.pt", model, cfg, {"epoch": epoch, "name": name})
+        (out_dir / "run.json").parent.mkdir(parents=True, exist_ok=True)
+        (out_dir / "run.json").write_text(json.dumps(run, indent=2))
+    print(f"best epoch {run['best_epoch']} (val score {best:.4f}) -> {out_dir / 'model.pt'}")
+    if wb:
+        wb.summary.update({"best_epoch": run["best_epoch"], "best_val_score": best})
+        wb.finish()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
