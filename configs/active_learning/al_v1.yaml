@@ -44,8 +44,8 @@ checkpoint_file: last_ema.pth # the final (averaged) weights of a run; never bes
 # Rounds (perception/active_learning/rounds.py). Every model, every round, starts from plain COCO
 # RF-DETR (student.model, recipe's coco_start: {}), never from the previous round's model.
 training:
-  freeze_encoder: null # true / false: the recipe trial's winner. Set before round 1 (section e stops if null)
-  epochs: null # where the trial's validation levels off. Set before round 1 (section e stops if null)
+  freeze_encoder: true # true / false: the recipe trial's winner. Set before round 1 (section e stops if null)
+  epochs: 10 # where the trial's validation levels off. Set before round 1 (section e stops if null)
   eval_every: null # SAM 3 valid (monitoring only) every N epochs; null = epochs: only after the last one.
   # Must divide epochs. The recipe trial is not affected: it scores SAM 3 valid after every epoch
   seeds: [0, 1, 2] # every point is trained once per seed on the same frames. Only the FIRST seed's
