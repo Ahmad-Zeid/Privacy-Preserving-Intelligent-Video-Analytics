@@ -3,11 +3,13 @@
     python -m behavior.ownership.train --kind gru \\
         --meva-train outputs/meva_pairs/train --meva-val outputs/meva_pairs/val [--wandb]
 
-Training data: synthetic scenes (seed `data.synthetic_train_seed`) with exact owners on every frame,
-plus MEVA train pairs (who interacted with the object, at the end of each activity) weighted by
-`train.meva_weight`. Validation: synthetic scenes of configs/ownership/eval.yaml's val seed and MEVA
-val pairs. The epoch with the lowest mean validation loss is kept (`train.select: loss`; accuracy
-at one threshold moves in steps and is noisier). Never test or golden data.
+Training data: synthetic scenes (seed `data.synthetic_train_seed`, generator settings
+`data.synthetic_config`) with exact owners on every frame, plus MEVA train pairs (who interacted
+with the object; labeled frames per `data.meva_label`). With `train.meva_share`, MEVA episodes are
+weighted so that MEVA carries that share of the total loss (otherwise each weighs
+`train.meva_weight`). Validation: synthetic scenes of configs/ownership/eval.yaml's val seed and
+MEVA val pairs. The epoch with the lowest mean validation loss is kept (`train.select: loss`;
+accuracy at one threshold moves in steps and is noisier). Never test or golden data.
 
 Writes <out_dir>/<name>/model.pt and run.json (git commit, config, data, seed, metrics per epoch).
 Episodes are cached in `data.cache_dir` and rebuilt when their settings change.
@@ -17,6 +19,7 @@ Settings: configs/ownership/learned.yaml (features: configs/ownership/rules.yaml
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import subprocess
@@ -30,6 +33,7 @@ import yaml
 
 from behavior.ownership import episodes as ep
 from behavior.ownership.learned import KINDS, OwnershipNet, save_checkpoint
+from behavior.ownership.pair_inputs import feature_names, n_features
 from contracts.schemas import TracksFrame
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -51,6 +55,9 @@ def git_commit() -> str:
 
 
 def _cached(path: Path, meta: dict, build) -> list[ep.Episode]:
+    """Episodes from the cache file for these settings (the name carries a hash of them)."""
+    key = hashlib.sha1(json.dumps(meta, sort_keys=True).encode()).hexdigest()[:8]
+    path = path.with_name(f"{path.stem}-{key}{path.suffix}")
     if path.exists():
         episodes, old = ep.load(path)
         if old == meta:
@@ -62,20 +69,29 @@ def _cached(path: Path, meta: dict, build) -> list[ep.Episode]:
     return episodes
 
 
-def synthetic_data(seed: int, n: int, cfg: dict, rules_cfg: dict) -> list[ep.Episode]:
+def _inputs_meta(cfg: dict, rules_cfg: dict) -> dict:
+    return {"features": rules_cfg["features"], "person_height_m": rules_cfg["person_height_m"],
+            "clip": cfg["features_clip"], "inputs": feature_names(cfg),
+            "extra_features": cfg.get("extra_features")}  # fmt: skip
+
+
+def synthetic_data(
+    seed: int, n: int, cfg: dict, rules_cfg: dict, syn_config: str | None = None
+) -> list[ep.Episode]:
+    """Episodes of synthetic scenes (seed, n), generator settings `syn_config` (default:
+    data.synthetic_config)."""
     from behavior.ownership.synthetic import generate_scene
     from behavior.ownership.synthetic import load_config as load_synthetic
 
-    syn_cfg, indicators = load_synthetic()
+    syn_cfg, indicators = load_synthetic(syn_config or cfg["data"]["synthetic_config"])
     meta = {"source": "synthetic", "seed": seed, "n": n, "synthetic": syn_cfg,
-            "features": rules_cfg["features"], "person_height_m": rules_cfg["person_height_m"],
-            "clip": cfg["features_clip"]}  # fmt: skip
+            **_inputs_meta(cfg, rules_cfg)}  # fmt: skip
 
     def build():
         out = []
         for i in range(n):
             s = generate_scene(seed, i, syn_cfg, indicators)
-            out += ep.synthetic_episodes(s.tracks, s.ownership, rules_cfg, cfg["features_clip"])
+            out += ep.synthetic_episodes(s.tracks, s.ownership, rules_cfg, cfg)
         return out
 
     path = ROOT / cfg["data"]["cache_dir"] / f"synthetic-s{seed}-n{n}.npz"
@@ -87,8 +103,8 @@ def meva_data(meva_dir: Path, cfg: dict, rules_cfg: dict) -> list[ep.Episode]:
     if summary["split"] == "test":
         raise SystemExit("MEVA test pairs are for the final score only, never for training.")
     meta = {"source": "meva", "split": summary["split"], "pairs": summary["counts"],
-            "features": rules_cfg["features"], "person_height_m": rules_cfg["person_height_m"],
-            "clip": cfg["features_clip"], "context_s": cfg["data"]["meva_context_s"]}  # fmt: skip
+            "context_s": cfg["data"]["meva_context_s"], "label": cfg["data"]["meva_label"],
+            **_inputs_meta(cfg, rules_cfg)}  # fmt: skip
 
     def build():
         by_video = defaultdict(list)
@@ -99,8 +115,7 @@ def meva_data(meva_dir: Path, cfg: dict, rules_cfg: dict) -> list[ep.Episode]:
         for video, pairs in sorted(by_video.items()):
             frames = [TracksFrame.model_validate_json(x)
                       for x in (meva_dir / video / "tracks.jsonl").open() if x.strip()]  # fmt: skip
-            out += ep.meva_episodes(frames, pairs, rules_cfg, cfg["features_clip"],
-                                    cfg["data"]["meva_context_s"])  # fmt: skip
+            out += ep.meva_episodes(frames, pairs, rules_cfg, cfg)
         return out
 
     path = ROOT / cfg["data"]["cache_dir"] / f"meva-{summary['split']}.npz"
@@ -147,10 +162,12 @@ def forward(model: OwnershipNet, d: dict) -> tuple[torch.Tensor, torch.Tensor, d
     return logits, lab.nonzero()[:, 0], sel
 
 
-def loss_fn(model, logits, episode, sel, w) -> torch.Tensor:
+def loss_fn(model, logits, episode, sel, w, norm: float | None = None) -> torch.Tensor:
     """Mean loss per episode (so a long synthetic episode and a one-frame MEVA episode count the
-    same), weighted by w. Per-pair models (mlp, gru, lstm): BCE per seen pair. Transformer:
-    -log P(one of the right answers)."""
+    same), weighted by w: sum(w * loss) / norm (default: / sum(w), a weighted mean). Training
+    divides by the batch size instead, so that weights count across batches (a batch holds one
+    source, where a weighted mean would cancel them). Per-pair models (mlp, gru, lstm): BCE per
+    seen pair. Transformer: -log P(one of the right answers)."""
     seen, y = sel["seen"], sel["y"]
     if model.kind != "transformer":
         per = torch.nn.functional.binary_cross_entropy_with_logits(logits, y, reduction="none")
@@ -165,7 +182,19 @@ def loss_fn(model, logits, episode, sel, w) -> torch.Tensor:
     n = torch.zeros(len(w)).index_add_(0, episode, torch.ones_like(per))
     s = torch.zeros(len(w)).index_add_(0, episode, per)
     has = n > 0
-    return (w[has] * s[has] / n[has]).sum() / w[has].sum().clamp(min=1e-9)
+    total = (w[has] * s[has] / n[has]).sum()
+    return total / (w[has].sum().clamp(min=1e-9) if norm is None else norm)
+
+
+def source_weights(n_syn: int, n_meva: int, tc: dict) -> float:
+    """Weight of one MEVA episode (a synthetic one weighs 1): MEVA gets `meva_share` of the total
+    weight, or each episode weighs `meva_weight` when meva_share is null."""
+    share = tc.get("meva_share")
+    if share is None or n_meva == 0:
+        return tc["meva_weight"]
+    if not 0 <= share < 1:
+        raise SystemExit(f"train.meva_share must be in [0, 1), not {share}")
+    return share / (1 - share) * n_syn / n_meva
 
 
 def accuracy(model, logits, sel, min_prob: float) -> tuple[int, int]:
@@ -231,6 +260,27 @@ def epoch_score(res: dict, select: str) -> float:
     raise SystemExit(f"train.select must be loss or accuracy, not {select!r}")
 
 
+def training_data(a, cfg: dict, rules_cfg: dict, eval_cfg: dict):
+    """(train [(episode, weight)], val {"synthetic": ..., "meva": ...}). `a`: parsed arguments with
+    meva_train / meva_val."""
+    tc, dc, syn = cfg["train"], cfg["data"], eval_cfg["synthetic"]
+    if syn["val_seed"] == dc["synthetic_train_seed"]:
+        raise SystemExit("synthetic train and val scenes use the same seed")
+    if syn["config"] != dc["synthetic_config"]:
+        raise SystemExit("train and validate on the same synthetic settings: "
+                         f"{dc['synthetic_config']} vs eval.yaml {syn['config']}")  # fmt: skip
+    syn_train = synthetic_data(dc["synthetic_train_seed"], dc["synthetic_train_n"], cfg, rules_cfg)
+    train = [(e, 1.0) for e in syn_train]
+    if a.meva_train and (tc.get("meva_share") or tc["meva_weight"] > 0):
+        meva = meva_data(a.meva_train, cfg, rules_cfg)
+        w = source_weights(len(syn_train), len(meva), tc)
+        train += [(e, w) for e in meva]
+    val = {"synthetic": synthetic_data(syn["val_seed"], syn["val_n"], cfg, rules_cfg)}
+    if a.meva_val:
+        val["meva"] = meva_data(a.meva_val, cfg, rules_cfg)
+    return train, val
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--kind", choices=KINDS, required=True)
@@ -253,24 +303,17 @@ def main(argv: list[str] | None = None) -> int:
     np.random.seed(tc["seed"])
     torch.manual_seed(tc["seed"])
 
-    train = [(e, 1.0) for e in synthetic_data(dc["synthetic_train_seed"], dc["synthetic_train_n"],
-                                              cfg, rules_cfg)]  # fmt: skip
-    if a.meva_train and tc["meva_weight"] > 0:
-        train += [(e, tc["meva_weight"]) for e in meva_data(a.meva_train, cfg, rules_cfg)]
-    syn = eval_cfg["synthetic"]
-    if syn["val_seed"] == dc["synthetic_train_seed"]:
-        raise SystemExit("synthetic train and val scenes use the same seed")
-    val = {"synthetic": synthetic_data(syn["val_seed"], syn["val_n"], cfg, rules_cfg)}
-    if a.meva_val:
-        val["meva"] = meva_data(a.meva_val, cfg, rules_cfg)
+    train, val = training_data(a, cfg, rules_cfg, eval_cfg)
 
-    model = OwnershipNet(a.kind, cfg["model"])
+    model = OwnershipNet(a.kind, cfg["model"], n_features(cfg))
     opt = torch.optim.AdamW(model.parameters(), lr=tc["lr"], weight_decay=tc["weight_decay"])
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, tc["epochs"])
     name = a.name or f"{a.kind}-s{tc['seed']}"
     out_dir = ROOT / tc["out_dir"] / name
+    meva_w = next((w for e, w in train if not e.video_id.startswith("syn-")), None)
     run = {"kind": a.kind, "git_commit": git_commit(), "config": cfg,
            "data": {"train_episodes": len(train), "meva_train": str(a.meva_train),
+                    "meva_episode_weight": meva_w,
                     "meva_val": str(a.meva_val),
                     "val_episodes": {k: len(v) for k, v in val.items()}},
            "n_params": sum(p.numel() for p in model.parameters()), "epochs": []}  # fmt: skip
@@ -289,7 +332,7 @@ def main(argv: list[str] | None = None) -> int:
             logits, episode, sel = forward(model, d)
             if len(episode) == 0:
                 continue
-            loss = loss_fn(model, logits, episode, sel, d["w"])
+            loss = loss_fn(model, logits, episode, sel, d["w"], norm=tc["batch_size"])
             opt.zero_grad()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), tc["grad_clip"])

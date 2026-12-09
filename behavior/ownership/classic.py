@@ -5,9 +5,10 @@ learned models (behavior/ownership/learned.py), but no learned memory: each (per
 gets hand-made summary features of its history, computed online frame by frame. Like the learned
 models' state, they update only while the person is in the frame with the object.
 
-Features per pair (26): the latest pair features (7), their exponential moving averages over
-`ema_short_s` (7) and `ema_long_s` (7), log seconds of contact and of co-motion so far, log seconds
-since first seen with the object, in view now, log seconds since last seen.
+Features per pair (3F + 5, F = the model inputs of behavior/ownership/pair_inputs.py: 7, or 13 with
+the extras): the latest inputs (F), their exponential moving averages over `ema_short_s` (F) and
+`ema_long_s` (F), log seconds of contact and of co-motion so far, log seconds since first seen
+with the object, in view now, log seconds since last seen.
 
 Each pair is scored alone (binary cross-entropy, the "log loss" scikit-learn minimizes); the owner
 is the most probable person if that reaches `inference.min_prob`. Rows are weighted so that every
@@ -33,9 +34,9 @@ import joblib
 import numpy as np
 
 from behavior.ownership import episodes as ep
+from behavior.ownership.pair_inputs import n_features
 
 CONTACT, COMOTION = 4, 6  # positions in PairFeatures.vector()
-N_CLASSIC = 26
 KINDS = ("logreg", "gbm")
 
 
@@ -43,24 +44,25 @@ class PairStats:
     """Scorer state and features for the classic models (the scorer interface of
     learned.compute_ownership: new / update / probs, with probs from a fitted classifier)."""
 
-    def __init__(self, ccfg: dict, clf=None):
+    def __init__(self, ccfg: dict, clf=None, n_f: int = 7):
         self.tau_s, self.tau_l = ccfg["ema_short_s"], ccfg["ema_long_s"]
-        self.clf = clf
+        self.clf, self.n_f = clf, n_f
+        self.n_out = 3 * n_f + 5
 
     def new(self) -> dict:
-        z = np.zeros((0, 7))
+        z = np.zeros((0, self.n_f))
         return {"last_x": z, "ema_s": z, "ema_l": z, "cum": np.zeros((0, 2)),
                 "first_t": np.zeros(0), "last_t": np.zeros(0), "prev_t": None}  # fmt: skip
 
     def update(self, st: dict, cols: list[int], x: np.ndarray, t: float) -> None:
-        """Columns `cols` are in the frame with the object, with pair features x [len(cols), 7]."""
+        """Columns `cols` are in the frame with the object, with inputs x [len(cols), n_f]."""
         x = np.asarray(x, dtype=np.float64)  # same arithmetic online as on the training rows
         dt = 0.1 if st["prev_t"] is None else min(max(t - st["prev_t"], 0.0), 1.0)
         st["prev_t"] = t
         grow = max(cols, default=-1) + 1 - len(st["first_t"])
         if grow > 0:
             for k in ("last_x", "ema_s", "ema_l"):
-                st[k] = np.vstack([st[k], np.zeros((grow, 7))])
+                st[k] = np.vstack([st[k], np.zeros((grow, self.n_f))])
             st["cum"] = np.vstack([st["cum"], np.zeros((grow, 2))])
             st["first_t"] = np.append(st["first_t"], np.full(grow, np.nan))
             st["last_t"] = np.append(st["last_t"], np.full(grow, np.nan))
@@ -77,7 +79,7 @@ class PairStats:
         st["last_x"][c] = x
 
     def features(self, st: dict, cols: list[int], t: float) -> tuple[np.ndarray, np.ndarray]:
-        """(features [P, 26] of every column, seen [P]: seen with the object by time t)."""
+        """(features [P, n_out] of every column, seen [P]: seen with the object by time t)."""
         seen = ~np.isnan(st["first_t"])
         vis = np.zeros(len(seen))
         vis[cols] = 1.0
@@ -113,7 +115,7 @@ def episode_rows(stats: PairStats, e: ep.Episode, every: int):
         ys.append(e.y[k, : len(seen)][seen])
         frame.append(np.full(int(seen.sum()), k))
     if not xs:
-        return np.zeros((0, N_CLASSIC)), np.zeros(0), np.zeros(0, int)
+        return np.zeros((0, stats.n_out)), np.zeros(0), np.zeros(0, int)
     return np.vstack(xs), np.concatenate(ys), np.concatenate(frame)
 
 
@@ -169,7 +171,8 @@ def fit(model, x, y, w):
 
 def load(path: Path) -> tuple[PairStats, dict]:
     ck = joblib.load(path)
-    return PairStats(ck["config"]["classic"], ck["model"]), ck["config"]
+    cfg = ck["config"]
+    return PairStats(cfg["classic"], ck["model"], n_features(cfg)), cfg
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -183,22 +186,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--seed", type=int, help="override train.seed")
     a = ap.parse_args(argv)
     cfg, rules_cfg, eval_cfg = tr.load_configs()
-    tc, dc, ccfg = cfg["train"], cfg["data"], cfg["classic"]
+    tc, ccfg = cfg["train"], cfg["classic"]
     if a.seed is not None:
         tc["seed"] = a.seed
     np.random.seed(tc["seed"])
-    syn_train = tr.synthetic_data(
-        dc["synthetic_train_seed"], dc["synthetic_train_n"], cfg, rules_cfg
-    )
-    train = [(e, 1.0) for e in syn_train]
-    if a.meva_train and tc["meva_weight"] > 0:
-        train += [(e, tc["meva_weight"]) for e in tr.meva_data(a.meva_train, cfg, rules_cfg)]
-    syn = eval_cfg["synthetic"]
-    val = {"synthetic": tr.synthetic_data(syn["val_seed"], syn["val_n"], cfg, rules_cfg)}
-    if a.meva_val:
-        val["meva"] = tr.meva_data(a.meva_val, cfg, rules_cfg)
+    train, val = tr.training_data(a, cfg, rules_cfg, eval_cfg)
 
-    stats = PairStats(ccfg)
+    stats = PairStats(ccfg, n_f=n_features(cfg))
     t0 = time.time()
     x, y, w, _, _ = build_rows(stats, train, ccfg["synthetic_every"])
     print(f"{a.kind}: {len(y)} training rows ({int(y.sum())} owner) in {time.time() - t0:.0f} s")

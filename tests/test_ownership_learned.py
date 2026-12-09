@@ -8,6 +8,7 @@ import pytest
 import yaml
 
 from behavior.ownership import episodes as ep
+from behavior.ownership.pair_inputs import n_features
 from behavior.ownership.synthetic import generate_scene, load_config
 from contracts.schemas import Track, TracksFrame
 
@@ -15,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RULES = yaml.safe_load((ROOT / "configs" / "ownership" / "rules.yaml").read_text())
 CFG = yaml.safe_load((ROOT / "configs" / "ownership" / "learned.yaml").read_text())
 SYN, IND = load_config()
-CLIP = CFG["features_clip"]
+NF = n_features(CFG)
 
 
 def scene():
@@ -24,11 +25,11 @@ def scene():
 
 def test_synthetic_episodes_label_the_true_owner_on_seen_columns():
     s = scene()
-    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CLIP)
+    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CFG)
     truth = {(o.object_track_id, tf.t): o.owner_track_id for tf in s.ownership for o in tf.objects}
     assert eps
     for e in eps:
-        assert e.x.shape == (len(e.t), len(e.person_ids), 7)
+        assert e.x.shape == (len(e.t), len(e.person_ids), NF)
         assert (e.y.sum(1)[e.labeled] <= 1).all()
         assert not (e.y > 0)[~e.seen].any()  # never a label on someone not seen yet
         for k in np.flatnonzero(e.labeled):
@@ -51,7 +52,9 @@ def test_meva_episode_is_labeled_once_at_its_end_with_the_activity_people():
         frame(i, [(1, 400), (2, 600 + i)], [(3, 410)] if 2 <= i <= 8 else []) for i in range(12)
     ]
     pairs = [{"act_id": 7, "object_id": 3, "person_id": 1, "t_start": 0.3, "t_end": 0.7}]
-    (e,) = ep.meva_episodes(frames, pairs, RULES, CLIP, context_s=0.0)
+    cfg = copy.deepcopy(CFG)
+    cfg["data"] |= {"meva_context_s": 0.0, "meva_label": "last"}
+    (e,) = ep.meva_episodes(frames, pairs, RULES, cfg)
     assert e.person_ids == [1, 2] and len(e.t) == 5  # frames 3..7: inside [t_start, t_end]
     assert e.labeled.tolist() == [False] * 4 + [True]
     assert e.y[-1].tolist() == [1.0, 0.0]
@@ -59,7 +62,7 @@ def test_meva_episode_is_labeled_once_at_its_end_with_the_activity_people():
 
 def test_episodes_survive_save_and_load(tmp_path):
     s = scene()
-    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CLIP)
+    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CFG)
     ep.save(eps, tmp_path / "e.npz", {"a": 1})
     back, meta = ep.load(tmp_path / "e.npz")
     assert meta == {"a": 1} and len(back) == len(eps)
@@ -75,11 +78,11 @@ def test_online_inference_matches_the_training_forward_pass(kind):
     from behavior.ownership import learned, train
 
     torch.manual_seed(0)
-    model = learned.OwnershipNet(kind, CFG["model"]).eval()
+    model = learned.OwnershipNet(kind, CFG["model"], NF).eval()
     cfg = copy.deepcopy(CFG)
     cfg["inference"]["min_prob"] = 0.0  # always pick someone, to compare the argmax
     s = scene()
-    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CLIP)
+    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CFG)
     pred = learned.compute_ownership(s.tracks, model, cfg, RULES, IND["indicators"])
     online = {(o.object_track_id, f.t): o for f in pred for o in f.objects}
     for e in eps:
@@ -101,9 +104,9 @@ def test_a_few_training_steps_lower_the_loss(kind):
     from behavior.ownership import learned, train
 
     torch.manual_seed(0)
-    model = learned.OwnershipNet(kind, CFG["model"])
+    model = learned.OwnershipNet(kind, CFG["model"], NF)
     s = scene()
-    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CLIP)
+    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CFG)
     d = train.collate(eps, [1.0] * len(eps))
     opt = torch.optim.Adam(model.parameters(), lr=0.01)
     losses = []
@@ -145,8 +148,8 @@ def test_classic_models_score_the_same_online_as_on_their_training_rows(kind):
     from behavior.ownership import classic, learned
 
     s = scene()
-    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CLIP)
-    stats = classic.PairStats(CFG["classic"])
+    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CFG)
+    stats = classic.PairStats(CFG["classic"], n_f=NF)
     x, y, w, eid, fid = classic.build_rows(stats, [(e, 1.0) for e in eps], 1)
     for e in range(len(eps)):  # each episode's weights add up to its weight (1)
         assert w[eid == e].sum() == pytest.approx(1.0)
@@ -171,13 +174,13 @@ def test_an_object_alone_in_the_frame_gets_no_owner_and_no_crash(kind):
 
     frames = [frame(i, [(1, 400)] if i < 3 else [], [(3, 410)]) for i in range(6)]
     if kind == "logreg":
-        scorer = classic.PairStats(CFG["classic"])
-        x = np.vstack([np.zeros(classic.N_CLASSIC), np.ones(classic.N_CLASSIC)])
+        scorer = classic.PairStats(CFG["classic"], n_f=NF)
+        x = np.vstack([np.zeros(scorer.n_out), np.ones(scorer.n_out)])
         scorer.clf = classic.fit(classic.make_model("logreg", CFG["classic"], 0), x,
                                  np.array([0, 1]), np.ones(2))  # fmt: skip
     else:
         torch.manual_seed(0)
-        scorer = learned.OwnershipNet(kind, CFG["model"]).eval()
+        scorer = learned.OwnershipNet(kind, CFG["model"], NF).eval()
     pred = learned.compute_ownership(frames, scorer, CFG, RULES, IND["indicators"])
     assert len(pred) == 6 and all(len(f.objects) == 1 for f in pred)
 
@@ -190,3 +193,69 @@ def test_epoch_is_selected_on_validation_loss_by_default():
     assert min(range(2), key=lambda i: epoch_score(epochs[i], "accuracy")) == 0
     with pytest.raises(SystemExit):
         epoch_score(epochs[0], "f1")
+
+
+def test_meva_second_half_labels_every_frame_from_the_middle_of_the_activity():
+    frames = [
+        frame(i, [(1, 400), (2, 600 + i)], [(3, 410)] if 2 <= i <= 8 else []) for i in range(12)
+    ]
+    pairs = [{"act_id": 7, "object_id": 3, "person_id": 1, "t_start": 0.3, "t_end": 0.7}]
+    cfg = copy.deepcopy(CFG)
+    cfg["data"] |= {"meva_context_s": 0.0, "meva_label": "second_half"}
+    (e,) = ep.meva_episodes(frames, pairs, RULES, cfg)
+    assert e.labeled.tolist() == [False, False, True, True, True]  # t >= 0.5
+    assert (e.y[e.labeled] == [1.0, 0.0]).all()
+
+
+def test_extra_inputs_behind_approach_and_who_brought_it():
+    from behavior.ownership.pair_inputs import EXTRA, PairInputs
+
+    assert NF == 7 + len(EXTRA)
+
+    def fr(i, people):
+        tracks = [Track(track_id=p, cls="person", bbox=(x - 30, foot - 170, x + 30, foot),
+                        score=0.9) for p, x, foot in people]  # fmt: skip
+        tracks.append(Track(track_id=9, cls="bag", bbox=(395, 300, 425, 330), score=0.9))
+        return TracksFrame(video_id="v", frame=i, t=i / 10, tracks=tracks)
+
+    inputs = PairInputs(RULES, CFG)
+    # person 1 stands at the bag from the start; person 2 (behind it: feet 60 px higher) walks in
+    for i in range(30):
+        people = [(1, 400, 330)] + ([(2, 700 - 10 * (i - 25), 270)] if i >= 25 else [])
+        _, _, _, x = inputs(fr(i, people))
+    one, two = x[(9, 1)], x[(9, 2)]
+    col = dict(zip(EXTRA, range(7, NF), strict=True))
+    assert one[col["foot_dy_m"]] == pytest.approx(0.0)
+    assert two[col["foot_dy_m"]] > CFG["extra_features"]["depth_tol_m"]
+    assert two[col["approach_mps"]] > 0  # walking toward the bag
+    assert one[col["approach_mps"]] == 0.0  # standing still
+    assert one[col["brought_present"]] == 1.0 and two[col["brought_present"]] == 0.0
+    assert one[col["brought_dist_m"]] < two[col["brought_dist_m"]]
+
+
+def test_without_extra_features_the_inputs_are_the_seven_shared_ones():
+    cfg = copy.deepcopy(CFG)
+    cfg["extra_features"]["enabled"] = False
+    s = scene()
+    e = ep.synthetic_episodes(s.tracks, s.ownership, RULES, cfg)[0]
+    assert e.x.shape[-1] == 7 == n_features({})  # old configs: no extra_features key
+
+
+def test_meva_share_sets_the_source_balance_and_weights_count_across_batches():
+    torch = pytest.importorskip("torch")
+    from behavior.ownership import learned, train
+
+    tc = {"meva_share": 0.5, "meva_weight": 1.0}
+    assert train.source_weights(100, 400, tc) == pytest.approx(0.25)  # 400 x 0.25 = 100
+    assert train.source_weights(100, 400, {**tc, "meva_share": None}) == 1.0
+    with pytest.raises(SystemExit):
+        train.source_weights(1, 1, {**tc, "meva_share": 1.0})
+    torch.manual_seed(0)
+    model = learned.OwnershipNet("gru", CFG["model"], NF)
+    s = scene()
+    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CFG)
+    d = train.collate(eps, [1.0] * len(eps))
+    logits, episode, sel = train.forward(model, d)
+    full = train.loss_fn(model, logits, episode, sel, d["w"], norm=4)
+    half = train.loss_fn(model, logits, episode, sel, d["w"] / 2, norm=4)
+    assert half.item() == pytest.approx(full.item() / 2)  # a weighted mean would not change
