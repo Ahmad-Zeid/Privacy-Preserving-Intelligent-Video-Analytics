@@ -32,3 +32,28 @@ def _make_sam3_archive(backup, split, clip, n_frames=2):
 @pytest.fixture
 def make_sam3_archive():
     return _make_sam3_archive
+
+
+GOLDEN_A = (
+    "labels/golden_A/ground_truth"  # under DATA_ROOT, as configs/detector/golden_A_scoring.yaml
+)
+GOLDEN_FRAMES = ["clipA__00000.jpg", "clipB__00150.jpg"]
+
+
+def _make_golden_a(data_root):
+    """A toy golden A on 'Drive': <data_root>/labels/golden_A/ground_truth/test/ (2 frames)."""
+    folder = data_root / GOLDEN_A / "test"
+    folder.mkdir(parents=True, exist_ok=True)
+    coco = {"categories": [{"id": 1, "name": "person"}], "annotations": []}
+    coco["images"] = [
+        {"id": i, "file_name": f, "width": 64, "height": 48} for i, f in enumerate(GOLDEN_FRAMES, 1)
+    ]
+    for f in GOLDEN_FRAMES:
+        (folder / f).write_bytes(b"jpg " + f.encode())
+    (folder / "_annotations.coco.json").write_text(json.dumps(coco))
+    return folder
+
+
+@pytest.fixture
+def make_golden_a():
+    return _make_golden_a

@@ -52,7 +52,7 @@ def open_tar(path: str | Path) -> tarfile.TarFile:
         raise ValueError(f"{path} is not a plain (uncompressed) tar archive: {e}") from None
 
 
-def _retry(action, what: str, retries: int, wait: float, sleep) -> Any:
+def retry(action, what: str, retries: int, wait: float, sleep) -> Any:
     """action(), again after wait, 2 wait, ... seconds when Drive drops; DriveError at the end."""
     for attempt in range(1, retries + 1):
         try:
@@ -63,6 +63,43 @@ def _retry(action, what: str, retries: int, wait: float, sleep) -> Any:
             print(f"{what}: {e}; retrying in {wait * attempt:.0f} s", flush=True)
             sleep(wait * attempt)
     return None
+
+
+def copy_files(
+    src: str | Path,
+    dest: str | Path,
+    names: Iterable[str],
+    refresh: Iterable[str] = (),
+    copy=shutil.copyfile,
+    retries: int = 5,
+    wait: float = 10,
+    sleep=time.sleep,
+    what: str = "files",
+) -> int:
+    """Copy src/<name> to dest/<name> (names may have folders); returns how many were copied.
+
+    A file already in dest is skipped, except those in `refresh` (always copied again). Each copy
+    is written as <name>.part and renamed when whole, so a half copy never counts as done; when
+    Drive drops it is retried after wait, 2 wait, ... seconds; after `retries` failures: DriveError.
+    """
+    src, dest, again = Path(src), Path(dest), set(refresh)
+    todo = [n for n in names if n in again or not (dest / n).exists()]
+    if len(todo) > len(again):
+        print(f"Copying {len(todo)} {what} from {src} to {dest}", flush=True)
+    for i, name in enumerate(todo, 1):
+        target = dest / name
+        part = target.with_name(f"{target.name}.part")
+
+        def once(name: str = name, target: Path = target, part: Path = part) -> None:
+            part.parent.mkdir(parents=True, exist_ok=True)
+            part.unlink(missing_ok=True)
+            copy(src / name, part)
+            os.replace(part, target)
+
+        retry(once, f"copying {name}", retries, wait, sleep)
+        if len(todo) > 1 and (i % 50 == 0 or i == len(todo)):
+            print(f"  {i} of {len(todo)} copied", flush=True)
+    return len(todo)
 
 
 def mirror(
@@ -82,34 +119,15 @@ def mirror(
     """
     backup, dest, clips = Path(backup), Path(dest), list(clips)
     dest.mkdir(parents=True, exist_ok=True)
-    have = set(_retry(lambda: os.listdir(backup), f"listing {backup}", retries, wait, sleep))
+    have = set(retry(lambda: os.listdir(backup), f"listing {backup}", retries, wait, sleep))
     if "config.json" not in have:
         raise FileNotFoundError(f"no config.json in {backup}: are Ward's SAM 3 labels there?")
-
-    def fetch(name: str) -> None:
-        part = dest / f"{name}.part"
-
-        def once() -> None:
-            part.unlink(missing_ok=True)
-            copy(backup / name, part)
-            os.replace(part, dest / name)
-
-        _retry(once, f"copying {name}", retries, wait, sleep)
-
-    fetch("config.json")
-    todo = [c for c in clips if f"{c}.tar" in have and not (dest / f"{c}.tar").exists()]
+    opts = {"copy": copy, "retries": retries, "wait": wait, "sleep": sleep}
+    copy_files(backup, dest, ["config.json"], refresh=["config.json"], **opts)
+    tars = [f"{c}.tar" for c in clips if f"{c}.tar" in have]
+    copied = copy_files(backup, dest, tars, what="SAM 3 archives", **opts)
     missing = [c for c in clips if f"{c}.tar" not in have]
-    if todo:
-        print(f"Copying {len(todo)} SAM 3 archives from {backup} to {dest}", flush=True)
-    for i, clip in enumerate(todo, 1):
-        fetch(f"{clip}.tar")
-        if i % 50 == 0 or i == len(todo):
-            print(f"  {i} of {len(todo)} copied", flush=True)
-    return {
-        "copied": len(todo),
-        "skipped": len(clips) - len(todo) - len(missing),
-        "missing": missing,
-    }
+    return {"copied": copied, "skipped": len(tars) - copied, "missing": missing}
 
 
 def local_archives(

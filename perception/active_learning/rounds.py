@@ -510,7 +510,9 @@ def train_round(
             extra["pool"] = {"frames": pool["frames"]}
             extra["pool"]["trial_frames_excluded"] = len(pool["trial_frames_excluded"])
             results.append(
-                score_golden(config, data_root, folder, final, len(used), compare_fn, extra)
+                score_golden(
+                    config, data_root, folder, final, len(used), compare_fn, extra, local=local
+                )
             )
     return results
 

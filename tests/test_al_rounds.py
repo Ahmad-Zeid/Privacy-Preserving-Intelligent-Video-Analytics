@@ -66,19 +66,21 @@ class FakeTrain:
 
 class FakeCompare:
     def __init__(self):
-        self.checkpoints = []
+        self.checkpoints, self.datasets = [], []
 
     def __call__(self, size, dataset_dir, out, checkpoint=None, split="valid", rename=None):
         self.checkpoints.append(checkpoint)
+        self.datasets.append(Path(dataset_dir))
         result = {"fine_tuned": {"clean": {"all": {"AP": 0.4}}}}
         Path(out).write_text(json.dumps(result))
         return result
 
 
 @pytest.fixture
-def setup(tmp_path, make_sam3_archive):
+def setup(tmp_path, make_sam3_archive, make_golden_a):
     """Drive with SAM 3 archives (6 train clips x 3 frames, 1 valid clip), the trial's run.json."""
     data = tmp_path / "drive/data"
+    make_golden_a(data)
     backup = data / "labels/sam3_v"
     for clip in CLIPS:
         make_sam3_archive(backup, "train", clip, n_frames=3)
@@ -369,3 +371,13 @@ def test_archives_are_copied_once_and_then_read_only_from_the_local_disk(setup, 
     label(setup, 1)
     train(setup, 1)
     assert (run_dir(setup["runs"], 1, "random", 0) / "run.json").exists()
+
+
+def test_golden_a_is_scored_from_its_local_copy(setup):
+    select(setup, 1)
+    label(setup, 1)
+    compare = FakeCompare()
+    train(setup, 1, compare=compare)
+    golden = yaml.safe_load((REPO / AL["golden"]).read_text())
+    assert set(compare.datasets) == {setup["local"] / golden["dataset"]}
+    assert len(compare.datasets) == 4 * 3  # every run, from the same local copy
