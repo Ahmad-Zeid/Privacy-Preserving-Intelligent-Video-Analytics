@@ -1,0 +1,19 @@
+# Synthetic scenes closer to real tracks, laid over synthetic.yaml (behavior/ownership/synthetic.py).
+# Used to train and validate the learned ownership models (configs/ownership/learned.yaml
+# data.synthetic_config, configs/ownership/eval.yaml synthetic.config).
+# Rates follow Team 1's measured tracker (docs/results/p4-tracker.md): about a quarter of bag boxes
+# found, people mostly found, bags not re-linked.
+base: configs/ownership/synthetic.yaml
+
+scene:
+  bystanders: [1, 6]
+  bystander_near_bag_prob: 0.5
+  bystander_group: [1, 3]
+
+tracker:
+  miss_prob_by_class: { person: 0.2, backpack: 0.75, handbag: 0.75, suitcase: 0.75 }
+  miss_burst_s: 1.0
+  false_bags_per_min: 1.5
+  bag_new_id_per_min: 1.0
+  wrist_noise_m: 0.1
+  kpt_missing_prob: 0.2

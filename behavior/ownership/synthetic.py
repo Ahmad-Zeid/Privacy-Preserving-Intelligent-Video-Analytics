@@ -7,6 +7,12 @@ writes: tracks.jsonl with person and bag boxes, 17 COCO keypoints per person, bo
 detections, and a new track ID for someone who comes back after `lost_track_s` (as with re-ID
 relinking off). No pixels are rendered, so there are no faces anywhere.
 
+Closer to real tracks (all off in synthetic.yaml, on in synthetic_realistic.yaml, which is laid
+over it): per-class miss rates in bursts and false bag boxes (Team 1 finds about a quarter of bag
+boxes), bag track IDs that break mid-scene (Team 1 re-links people only), bystanders who linger
+next to resting bags and walk in groups, and noisy or missing keypoints (a holding wrist is near
+the bag, not exactly on it).
+
 The truth (ownership.jsonl) comes from the script, not from the noisy boxes. For each bag in view:
 - owner: the current track ID of the person who owns it. Ownership moves only in a handoff; a bag
   taken by a stranger keeps its owner. An owner who comes back under a new track ID is the owner
@@ -218,11 +224,43 @@ class Script:
         self.walk(a, self.edge())
         return info
 
+    def _resting(self) -> list[tuple[float, float, np.ndarray]]:
+        """(from t, to t, floor point) of every bag while it rests on the floor."""
+        end = max(p.path[-1][0] for p in self.people)
+        out = []
+        for bag in self.bags:
+            for k, (t, holder, rest) in enumerate(bag.holders):
+                if holder is None:
+                    t1 = bag.holders[k + 1][0] if k + 1 < len(bag.holders) else end
+                    out.append((t, t1, rest))
+        return out
+
     def bystander(self, t0: float) -> None:
-        i = self.new_person(t0, self.edge())
-        self.walk(i, self.spot())
-        self.wait(i, self.u((0.0, 5.0)))
+        sc = self.cfg["scene"]
+        near_bag = sc.get("bystander_near_bag_prob", 0.0)
+        resting = self._resting() if near_bag > 0 and self.rng.random() < near_bag else []
+        group = sc.get("bystander_group", [1, 1])
+        n = int(self.rng.integers(group[0], group[1] + 1)) if group[1] > 1 else 1
+        if resting:  # walk up to a resting bag and stand next to it for a while
+            t_a, t_b, rest = resting[int(self.rng.integers(len(resting)))]
+            start, goal = self.edge(), self.near(rest, sc["bystander_near_bag_m"])
+            i = self.new_person(t0, start)
+            arrive = self.u((t_a, max(t_a, t_b - 1.0)))
+            travel = float(np.linalg.norm(goal - start)) / self.people[i].speed
+            self.people[i].path[0] = (max(arrive - travel, 0.0), *start)
+            self.walk(i, goal)
+            self.wait(i, self.u(sc["bystander_linger_s"]))
+        else:
+            i = self.new_person(t0, self.edge())
+            self.walk(i, self.spot())
+            self.wait(i, self.u(sc.get("bystander_wait_s", (0.0, 5.0))))
         self.walk(i, self.edge())
+        for _ in range(n - 1):  # the rest of the group: same path, a step to the side
+            off = self.rng.normal(0, 1, 2)
+            off *= self.u(sc["group_spacing_m"]) / max(float(np.linalg.norm(off)), 1e-6)
+            path = [(t, x + off[0], z + off[1]) for t, x, z in self.people[i].path]
+            pc = self.cfg["people"]
+            self.people.append(Person(self.u(pc["height_m"]), self.people[i].speed, path))
 
 
 @dataclass
@@ -233,9 +271,23 @@ class Scene:
     meta: dict
 
 
-def load_config(path: Path | None = None) -> tuple[dict, dict]:
-    """(synthetic config, full indicators.yaml)."""
-    cfg = yaml.safe_load((path or CONFIGS / "ownership" / "synthetic.yaml").read_text())
+def _merge(base: dict, over: dict) -> dict:
+    out = dict(base)
+    for k, v in over.items():
+        out[k] = _merge(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+    return out
+
+
+def load_config(path: Path | str | None = None) -> tuple[dict, dict]:
+    """(synthetic config, full indicators.yaml). `path`: synthetic.yaml (default) or a file with
+    `base: <file>` and settings laid over that file (e.g. synthetic_realistic.yaml); relative
+    paths are from the repo root."""
+    root = CONFIGS.parent
+    path = Path(path) if path else CONFIGS / "ownership" / "synthetic.yaml"
+    cfg = yaml.safe_load((path if path.is_absolute() else root / path).read_text())
+    if "base" in cfg:
+        base, _ = load_config(cfg.pop("base"))
+        cfg = _merge(base, cfg)
     return cfg, yaml.safe_load((CONFIGS / "indicators.yaml").read_text())
 
 
@@ -302,16 +354,37 @@ def _render(script: Script, video_id: str, cfg: dict, indicators: dict, rng: np.
 
     track_of: dict[tuple[str, int], list] = {}  # entity -> [track id, last seen t, all ids]
     next_id = [1]
+    bag_break = tr.get("bag_new_id_per_min", 0.0) / 60 / fps  # per bag and frame
 
     def track_id(key, t):
         st = track_of.get(key)
-        if st is None or (
-            t - st[1] > tr["lost_track_s"] and rng.random() < tr["new_id_on_return_prob"]
+        if (
+            st is None
+            or (t - st[1] > tr["lost_track_s"] and rng.random() < tr["new_id_on_return_prob"])
+            or (key[0] == "bag" and bag_break > 0 and rng.random() < bag_break)
         ):
             st = track_of[key] = [next_id[0], t, (st[2] if st else []) + [next_id[0]]]
             next_id[0] += 1
         st[1] = t
         return st[0]
+
+    by_class, burst_s = tr.get("miss_prob_by_class", {}), tr.get("miss_burst_s", 0.0)
+    missing: dict[tuple[str, int], bool] = {}
+
+    def missed(key, cls) -> bool:
+        """Detector miss this frame. With miss_burst_s, misses come in runs of that mean length
+        and still add up to the class's miss rate."""
+        p = by_class.get(cls, tr["miss_prob"])
+        if burst_s <= 0:
+            return rng.random() < p
+        run = max(burst_s * fps, 1.0)
+        stay = 1 - 1 / run
+        enter = min(p / (run * (1 - p)), 1.0) if p < 1 else 1.0
+        missing[key] = rng.random() < (stay if missing.get(key) else enter)
+        return missing[key]
+
+    false_rate = tr.get("false_bags_per_min", 0.0) / 60 / fps
+    false_bags: list[list] = []  # [track id, class, box, until t]
 
     away_since: dict[int, float] = {}
     end = max(p.path[-1][0] for p in script.people)
@@ -343,7 +416,7 @@ def _render(script: Script, video_id: str, cfg: dict, indicators: dict, rng: np.
             if bx is None:
                 continue
             tid = track_id(("person", i), t)
-            if rng.random() < tr["miss_prob"]:
+            if missed(("person", i), "person"):
                 continue
             noise = tr["kpt_noise"] * (bx[3] - bx[1])
             kpts = []
@@ -358,10 +431,19 @@ def _render(script: Script, video_id: str, cfg: dict, indicators: dict, rng: np.
                 touching = any(t0 <= t <= t1 and pi == i for t0, t1, pi in bag.touches)
                 if b_box[j] is not None and (holding or touching):
                     kpts[WRIST][:2] = [(b_box[j][0] + b_box[j][2]) / 2, b_box[j][1]]
+                    if tr.get("wrist_noise_m", 0.0) > 0:  # the hand is near the bag, not on it
+                        dx, dy = rng.normal(0, tr["wrist_noise_m"] * f / q[1], 2)
+                        kpts[WRIST][0] += dx
+                        kpts[WRIST][1] += dy
+            kp_missing = tr.get("kpt_missing_prob", 0.0)
+            if kp_missing > 0 and rng.random() < kp_missing:
+                kpts_out = None  # no pose for this person this frame
+            else:
+                kpts_out = [(round(float(x), 1), round(float(y), 1), round(float(c), 3))
+                            for x, y, c in kpts]  # fmt: skip
             frame_tracks.append(Track(track_id=tid, cls="person", bbox=noisy(bx),
                                       score=round(rng.uniform(0.5, 0.99), 3),
-                                      kpts=[(round(x, 1), round(y, 1), round(c, 3))
-                                            for x, y, c in kpts]))  # fmt: skip
+                                      kpts=kpts_out))  # fmt: skip
 
         objects = []
         for j, (bag, g, bx) in enumerate(zip(script.bags, b_geo, b_box, strict=True)):
@@ -379,7 +461,7 @@ def _render(script: Script, video_id: str, cfg: dict, indicators: dict, rng: np.
             if bx is None:
                 continue
             tid = track_id(("bag", j), t)
-            if rng.random() >= tr["miss_prob"]:
+            if not missed(("bag", j), bag.cls):
                 frame_tracks.append(Track(track_id=tid, cls=bag.cls, bbox=noisy(bx),
                                           score=round(rng.uniform(0.5, 0.99), 3)))  # fmt: skip
             if holder == owner:
@@ -393,6 +475,19 @@ def _render(script: Script, video_id: str, cfg: dict, indicators: dict, rng: np.
                 object_track_id=tid, owner_track_id=owner_id, owner_score=1.0,
                 state=state if owner_id is not None else "unknown"))  # fmt: skip
 
+        if false_rate > 0:  # boxes on things that are not bags: no owner, not in the truth
+            if rng.random() < false_rate:
+                cls = str(rng.choice(sorted(cfg["bags"])))
+                floor = script.spot()
+                w_b, h_b = cfg["bags"][cls]["size_m"]
+                fb = box(floor[0], floor[1], w_b, 0.0, h_b)
+                if fb is not None:
+                    false_bags.append([next_id[0], cls, fb, t + script.u(tr["false_bag_s"])])
+                    next_id[0] += 1
+            false_bags[:] = [b for b in false_bags if b[3] >= t]
+            for fid, cls, fb, _ in false_bags:
+                frame_tracks.append(Track(track_id=fid, cls=cls, bbox=noisy(fb),
+                                          score=round(rng.uniform(0.3, 0.7), 3)))  # fmt: skip
         tracks.append(TracksFrame(video_id=video_id, frame=k, t=t, tracks=frame_tracks))
         truth.append(OwnershipFrame(video_id=video_id, t=t, objects=objects))
 
