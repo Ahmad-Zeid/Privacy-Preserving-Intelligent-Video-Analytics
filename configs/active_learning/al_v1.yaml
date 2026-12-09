@@ -25,7 +25,10 @@ student:
 strategies: [random, least_confident, disagreement] # also the CVAT job order: a shared frame goes in the first
 rounds: 3
 frames_per_round: 20 # per strategy per round
-max_per_clip: 1 # per strategy per round; a clip may come back in a later round, a frame never
+max_per_clip: 1 # per strategy per round; a frame never comes back for the same strategy
+# experiment: a strategy uses each clip at most once over all rounds (other strategies may still
+# pick it). round: a clip may come back for the same strategy in a later round (a frame never).
+clip_once: experiment
 
 least_confident:
   min_score: 0.05 # RF-DETR boxes below this are not counted (u = min(p, 1 - p) is near 0 there anyway)

@@ -316,6 +316,68 @@ def test_eval_every_must_divide_into_the_run(setup, every):
         train(setup, 1)
 
 
+def clips_of(rows, name):
+    return {r["clip"] for r in rows if r["strategy"] == name}
+
+
+def round_2_with(setup, **change):
+    cfg = setup["cfg"] | change
+    setup["config"].write_text(yaml.safe_dump(cfg))
+    select(setup, 1)
+    label(setup, 1)
+    train(setup, 1)
+    return select(setup, 2)
+
+
+def test_clip_once_experiment_never_gives_a_strategy_a_clip_it_used_before(setup):
+    assert AL["clip_once"] == "experiment"  # the experiment's setting
+    run = round_2_with(setup, clip_once="experiment")
+    r1, r2 = picks(setup, 1), picks(setup, 2)
+    for name in AL["strategies"]:
+        assert not clips_of(r1, name) & clips_of(r2, name)
+    assert run["inputs"]["clip_once"] == "experiment"
+    assert run["inputs"]["clips_used_before"] == {name: 2 for name in AL["strategies"]}
+
+
+def test_clip_once_defaults_to_experiment_when_the_config_has_no_value(setup):
+    cfg = {k: v for k, v in setup["cfg"].items() if k != "clip_once"}
+    setup["config"].write_text(yaml.safe_dump(cfg))
+    select(setup, 1)
+    label(setup, 1)
+    train(setup, 1)
+    assert select(setup, 2)["inputs"]["clip_once"] == "experiment"
+
+
+def test_clip_once_lets_another_strategy_pick_a_clip_used_by_a_different_one(setup):
+    # 6 clips, 3 per strategy per round: each strategy has exactly 3 clips left for round 2.
+    run_2 = round_2_with(setup, clip_once="experiment", frames_per_round=3)
+    r1, r2 = picks(setup, 1), picks(setup, 2)
+    for name in AL["strategies"]:
+        assert clips_of(r2, name) == set(CLIPS) - clips_of(r1, name)
+    assert run_2["inputs"]["clip_once"] == "experiment"
+
+
+def test_clip_once_experiment_stops_when_a_strategy_runs_out_of_new_clips(setup):
+    # 6 clips, 4 per round: only 2 new clips are left for round 2.
+    with pytest.raises(ValueError, match="clip_once"):
+        round_2_with(setup, clip_once="experiment", frames_per_round=4)
+
+
+def test_clip_once_round_lets_a_clip_come_back_in_a_later_round(setup):
+    run = round_2_with(setup, clip_once="round", frames_per_round=4)
+    r1, r2 = picks(setup, 1), picks(setup, 2)
+    for name in AL["strategies"]:
+        assert len(clips_of(r2, name)) == 4  # still 1 frame per clip within the round
+        assert clips_of(r1, name) & clips_of(r2, name)  # only 6 clips: some must come back
+    assert run["inputs"]["clip_once"] == "round"
+
+
+def test_clip_once_must_be_experiment_or_round(setup):
+    setup["config"].write_text(yaml.safe_dump(setup["cfg"] | {"clip_once": "never"}))
+    with pytest.raises(ValueError, match="clip_once"):
+        select(setup, 1)
+
+
 class ReusePredict(FakePredict):
     """least_confident's most uncertain frames (score 0.5) are `target`; all others are sure."""
 

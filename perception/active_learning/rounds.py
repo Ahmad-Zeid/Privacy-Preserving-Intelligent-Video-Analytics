@@ -11,8 +11,9 @@ Design (agreed, configs/active_learning/al_v1.yaml):
   frames, so no strategy can pick a frame that helped choose the recipe.
 - Each strategy has its own chain: in round k it picks with its own round k-1 model (seed 0;
   round 1: plain COCO; random uses no model). N frames per strategy per round, 1 per clip; never
-  a frame it picked before. A frame two strategies pick is labeled once; a frame labeled in an
-  earlier round is reused, not labeled again.
+  a frame it picked before, and with `clip_once: experiment` (default) never a clip it used in an
+  earlier round (other strategies may still pick that clip). A frame two strategies pick is
+  labeled once; a frame labeled in an earlier round is reused, not labeled again.
 - Training: every strategy on its corrected frames so far (N, 2N, 3N), and the control (the random
   frames with raw SAM 3 labels), each with every seed of `training.seeds`. Always from plain COCO,
   one fixed recipe; final weights = last_ema.pth. Each model is scored on golden A.
@@ -123,6 +124,17 @@ def check_round(cfg: dict[str, Any], k: int) -> None:
         raise ValueError(f"round {k}: the experiment has rounds 1..{cfg['rounds']}")
 
 
+CLIP_ONCE = ("experiment", "round")
+
+
+def clip_once(cfg: dict[str, Any]) -> str:
+    """How often a strategy may use a clip: once in the experiment (default) or once a round."""
+    value = cfg.get("clip_once", "experiment")
+    if value not in CLIP_ONCE:
+        raise ValueError(f"clip_once must be one of {CLIP_ONCE}, got {value!r}")
+    return value
+
+
 def ensure_labels(cfg: dict[str, Any], local: Path, backup: Path, split: str) -> Path:
     """SAM 3's labels of a split (no pictures) on the local disk, unpacked once per session."""
     labels = local / cfg["pseudo_labels"]
@@ -217,6 +229,7 @@ def select_round(
         from perception.active_learning.predict import predict_frames as predict_fn
     cfg = load_cfg(config)
     check_round(cfg, k)
+    clip_once(cfg)
     local, runs = Path(local), Path(runs)
     out = round_dir(runs, k)
     if (out / "picks.csv").exists():
@@ -276,10 +289,14 @@ def _pick_round(
             cache.parent.mkdir(parents=True, exist_ok=True)
             cache.write_text(json.dumps(preds[key]))
 
-    seed, picks = cfg["seed"], {}
+    seed, picks, once = cfg["seed"], {}, clip_once(cfg)
+    used_clips: dict[str, set[str]] = {}
     for name in cfg["strategies"]:
         mine = {r["frame"] for r in before if r["strategy"] == name}
-        free = [f for f in pool if f not in mine]
+        # "experiment": a clip this strategy used in an earlier round is skipped (other
+        # strategies may still pick it). "round": only its earlier frames are skipped.
+        used_clips[name] = {clip_of(f) for f in mine} if once == "experiment" else set()
+        free = [f for f in pool if f not in mine and clip_of(f) not in used_clips[name]]
         if name == "random":
             scores = random_scores(free, f"{seed}-round{k}-random")
         elif name == "least_confident":
@@ -292,10 +309,18 @@ def _pick_round(
         else:
             raise ValueError(f"unknown strategy {name}")
         n, per_clip = cfg["frames_per_round"], cfg["max_per_clip"]
-        picks[name] = pick(scores, n, per_clip, f"{seed}-round{k}-{name}")
+        try:
+            picks[name] = pick(scores, n, per_clip, f"{seed}-round{k}-{name}")
+        except ValueError as e:
+            raise ValueError(
+                f"{name}, round {k}: {e} (clip_once: {once}; "
+                f"{len(used_clips[name])} clips already used by {name})"
+            ) from e
 
     rows = combine(picks, cfg["strategies"], labeled={r["frame"] for r in before})
     inputs = {"sam3_config_sha256": info["sam3_config_sha256"], "predictions": files}
+    inputs["clip_once"] = once
+    inputs["clips_used_before"] = {s: len(c) for s, c in used_clips.items()}
     inputs["pool"] = {
         "frames": len(pool),
         "frames_txt_sha256": sha256_file(runs / "pool/frames.txt"),
