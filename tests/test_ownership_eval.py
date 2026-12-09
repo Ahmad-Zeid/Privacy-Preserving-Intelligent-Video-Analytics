@@ -122,6 +122,7 @@ def test_one_run_at_several_thresholds_matches_separate_runs():
     import yaml
 
     from behavior.ownership import learned
+    from behavior.ownership.pair_inputs import n_features
     from behavior.ownership.synthetic import generate_scene, load_config
 
     root = ownership_eval.CONFIGS
@@ -129,7 +130,7 @@ def test_one_run_at_several_thresholds_matches_separate_runs():
     rules_cfg = yaml.safe_load((root / "ownership" / "rules.yaml").read_text())
     indicators = yaml.safe_load((root / "indicators.yaml").read_text())["indicators"]
     torch.manual_seed(0)
-    net = learned.OwnershipNet("gru", cfg["model"]).eval()
+    net = learned.OwnershipNet("gru", cfg["model"], n_features(cfg)).eval()
     scene = generate_scene(3, 0, *load_config(), n_bystanders=1)
     multi = learned.compute_ownership(scene.tracks, net, cfg, rules_cfg, indicators, [0.2, 0.9])
     for th in (0.2, 0.9):
@@ -140,3 +141,10 @@ def test_one_run_at_several_thresholds_matches_separate_runs():
     owned = [sum(o.owner_track_id is not None for f in multi[th] for o in f.objects)
              for th in (0.2, 0.9)]  # fmt: skip
     assert owned[0] >= owned[1]
+
+
+def test_final_test_refuses_a_validation_result_of_another_model(tmp_path):
+    val = tmp_path / "val.json"
+    val.write_text(json.dumps({"model": "rules", "tune": {"best_threshold": 0.3}}))
+    with pytest.raises(SystemExit):
+        ownership_eval.main(["--model", "nearest", "--synthetic-test", str(val)])

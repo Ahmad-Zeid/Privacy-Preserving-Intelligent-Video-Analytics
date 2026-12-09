@@ -2,8 +2,8 @@
 
 An episode is every frame in which the object is in tracks.jsonl. Its columns are the people seen
 next to it in at least one of those frames. For each frame t and column p:
-- x[t, p]: the pair features of behavior/ownership/features.py (the rules use the same ones),
-  clipped to `features_clip`; zero where the person is not in the frame
+- x[t, p]: the model inputs of behavior/ownership/pair_inputs.py (the rules' pair features,
+  clipped, plus the learned-only extras when enabled); zero where the person is not in the frame
 - vis[t, p]: the person is in the frame
 - gap[t, p]: seconds since the person was last in a frame with the object (0 when visible)
 - seen[t, p]: the person has been in a frame with the object by time t (a possible owner)
@@ -14,8 +14,10 @@ Two sources:
 - Synthetic scenes (behavior/ownership/synthetic.py): every frame is labeled with the true owner.
   If the true owner has not been seen with the object yet, the frame is left unlabeled.
 - MEVA pairs (behavior/ownership/meva_pairs.py): one episode per (activity, object), from
-  `meva_context_s` before the activity to its end. Only the last frame with the object is labeled:
-  1 for the activity's people. MEVA says who interacted with the object, not who owns it.
+  `meva_context_s` before the activity to its end, labeled 1 for the activity's people at the
+  last frame with the object (`data.meva_label: last`) or at every frame of the activity's second
+  half (`second_half`: more real supervision). MEVA says who interacted with the object, not who
+  owns it.
 """
 
 from __future__ import annotations
@@ -27,7 +29,7 @@ from pathlib import Path
 
 import numpy as np
 
-from behavior.ownership.features import PairFeatureExtractor
+from behavior.ownership.pair_inputs import PairInputs, clip_features, n_features  # noqa: F401
 from contracts.schemas import OwnershipFrame, TracksFrame
 
 
@@ -45,39 +47,27 @@ class Episode:
     labeled: np.ndarray  # [T] bool
 
 
-def clip_features(v: list[float], clip: dict) -> list[float]:
-    """Feature vector -> bounded numbers (order as PairFeatures.vector())."""
-    dist, overlap, wrist, has_wrist, contact, motion, comotion = v
-    return [
-        min(dist, clip["dist_m"]),
-        overlap,
-        min(wrist, clip["wrist_m"]) if has_wrist else -1.0,
-        has_wrist,
-        contact,
-        min(motion, clip["obj_motion_m"]),
-        comotion,
-    ]
-
-
-def video_pair_features(frames: list[TracksFrame], rules_cfg: dict, clip: dict) -> dict:
-    """object id -> list of (frame index, t, {person id: clipped feature vector}), in time order."""
-    extract = PairFeatureExtractor(rules_cfg)
+def video_pair_features(frames: list[TracksFrame], rules_cfg: dict, cfg: dict) -> dict:
+    """object id -> list of (frame index, t, {person id: model input}), in time order.
+    `cfg` = learned.yaml (features_clip, extra_features)."""
+    inputs = PairInputs(rules_cfg, cfg)
     per_object = defaultdict(list)
     for i, fr in enumerate(frames):
-        persons, objects, feats = extract(fr)
+        persons, objects, _, x = inputs(fr)
         for oid in objects:
-            row = {pid: clip_features(feats[(oid, pid)].vector(), clip) for pid in persons}
-            per_object[oid].append((i, fr.t, row))
+            per_object[oid].append((i, fr.t, {pid: x[(oid, pid)] for pid in persons}))
     return per_object
 
 
-def _episode(video_id: str, oid: int, rows: list, targets: dict[int, set[int] | None]) -> Episode:
+def _episode(
+    video_id: str, oid: int, rows: list, targets: dict[int, set[int] | None], n_features: int = 7
+) -> Episode:
     """rows: (frame index, t, {pid: features}); targets: frame index -> right answers (None = no
     label). Targets naming a person not seen with the object by then leave the frame unlabeled."""
     pids = sorted({p for _, _, r in rows for p in r})
     col = {p: j for j, p in enumerate(pids)}
     n_t, n_p = len(rows), len(pids)
-    n_f = len(next((v for _, _, r in rows for v in r.values()), [0] * 7))
+    n_f = len(next((v for _, _, r in rows for v in r.values()), [0] * n_features))
     x = np.zeros((n_t, n_p, n_f), np.float32)
     vis = np.zeros((n_t, n_p), bool)
     gap = np.zeros((n_t, n_p), np.float32)
@@ -104,7 +94,7 @@ def _episode(video_id: str, oid: int, rows: list, targets: dict[int, set[int] | 
 
 
 def synthetic_episodes(
-    frames: list[TracksFrame], truth: list[OwnershipFrame], rules_cfg: dict, clip: dict
+    frames: list[TracksFrame], truth: list[OwnershipFrame], rules_cfg: dict, cfg: dict
 ) -> list[Episode]:
     """Episodes of one synthetic scene, labeled on every frame with the true owner."""
     owner_at = {}  # (frame index, object id) -> true owner (None = no owner)
@@ -112,21 +102,24 @@ def synthetic_episodes(
         for o in tf.objects:
             owner_at[(i, o.object_track_id)] = o.owner_track_id
     out = []
-    for oid, rows in video_pair_features(frames, rules_cfg, clip).items():
+    for oid, rows in video_pair_features(frames, rules_cfg, cfg).items():
         targets = {}
         for i, _, _ in rows:
             if (i, oid) in owner_at:
                 owner = owner_at[(i, oid)]
                 targets[i] = set() if owner is None else {owner}
-        out.append(_episode(frames[0].video_id, oid, rows, targets))
+        out.append(_episode(frames[0].video_id, oid, rows, targets, n_features(cfg)))
     return out
 
 
 def meva_episodes(
-    frames: list[TracksFrame], pairs: list[dict], rules_cfg: dict, clip: dict, context_s: float
+    frames: list[TracksFrame], pairs: list[dict], rules_cfg: dict, cfg: dict
 ) -> list[Episode]:
-    """Episodes of one MEVA clip: one per (activity, object), labeled at its last frame."""
-    per_object = video_pair_features(frames, rules_cfg, clip)
+    """Episodes of one MEVA clip: one per (activity, object), labeled per `data.meva_label`."""
+    context_s, how = cfg["data"]["meva_context_s"], cfg["data"].get("meva_label", "last")
+    if how not in ("last", "second_half"):
+        raise ValueError(f"data.meva_label must be last or second_half, not {how!r}")
+    per_object = video_pair_features(frames, rules_cfg, cfg)
     groups: dict[tuple, dict] = {}
     for p in pairs:
         g = groups.setdefault((p["act_id"], p["object_id"]), {**p, "persons": set()})
@@ -137,7 +130,11 @@ def meva_episodes(
                 if g["t_start"] - context_s <= r[1] <= g["t_end"]]  # fmt: skip
         if not rows:
             continue
-        out.append(_episode(frames[0].video_id, oid, rows, {rows[-1][0]: g["persons"]}))
+        targets = {rows[-1][0]: g["persons"]}
+        if how == "second_half":
+            mid = (g["t_start"] + g["t_end"]) / 2
+            targets |= {i: g["persons"] for i, t, _ in rows if t >= mid}
+        out.append(_episode(frames[0].video_id, oid, rows, targets, n_features(cfg)))
     return out
 
 

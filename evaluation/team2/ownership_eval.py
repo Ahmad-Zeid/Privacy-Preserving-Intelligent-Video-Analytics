@@ -20,7 +20,8 @@ rules vs GRU vs transformer table.
   have no threshold.
 
 Settings in configs/ownership/eval.yaml. Validation data only: the script refuses a MEVA folder
-built from the test split.
+built from the test split. `--synthetic-test val_result.json` scores the synthetic test scenes
+once, at the threshold that result picked on validation (the final table; nothing is tuned on it).
 """
 
 from __future__ import annotations
@@ -166,13 +167,14 @@ def eval_meva(model: Model, meva_dir: Path, cfg: dict) -> dict:
             for th, p in pred.items()}  # fmt: skip
 
 
-def eval_synthetic(model: Model, cfg: dict) -> dict:
-    """{threshold: synthetic scores}."""
+def eval_synthetic(model: Model, cfg: dict, split: str = "val") -> dict:
+    """{threshold: synthetic scores} on the val (or test) scenes."""
     from behavior.ownership.synthetic import generate_scene
     from behavior.ownership.synthetic import load_config as load_synthetic
 
-    syn_cfg, indicators = load_synthetic()
-    seed, n = cfg["synthetic"]["val_seed"], cfg["synthetic"]["val_n"]
+    sc = cfg["synthetic"]
+    syn_cfg, indicators = load_synthetic(sc.get("config"))
+    seed, n = sc[f"{split}_seed"], sc[f"{split}_n"]
     pred: dict[float | None, list[OwnershipFrame]] = defaultdict(list)
     true = []
     for i in range(n):
@@ -184,7 +186,7 @@ def eval_synthetic(model: Model, cfg: dict) -> dict:
     for th, p in pred.items():
         m = owner_metrics(p, true, cfg["max_offset_s"])
         m.pop("stretches")
-        out[th] = {"seed": seed, "n_scenes": n, **m}
+        out[th] = {"split": split, "seed": seed, "n_scenes": n, **m}
     return out
 
 
@@ -212,18 +214,41 @@ def pick_threshold(sweep: dict, criterion: str) -> float | None:
     return max(scored, key=lambda st: (st[0], -st[1]))[1]
 
 
+def final_test(a, cfg: dict) -> int:
+    """Synthetic test scenes, once, at the validation-picked threshold."""
+    val = json.loads(a.synthetic_test.read_text())
+    if val["model"] != a.model or val.get("ckpt") != (str(a.ckpt) if a.ckpt else None):
+        raise SystemExit(f"{a.synthetic_test} is the result of another model")
+    th = val.get("tune", {}).get("best_threshold")
+    model = load_model(a.model, a.ckpt, None if th is None else [th])
+    scores = eval_synthetic(model, cfg, "test")
+    result = {"model": a.model, "git_commit": git_commit(), "config": cfg, "ckpt": val.get("ckpt"),
+              "threshold": th, "threshold_from": str(a.synthetic_test),
+              "synthetic_test": next(iter(scores.values()))}  # fmt: skip
+    print(json.dumps({k: v for k, v in result.items() if k != "config"}, indent=2))
+    if a.out:
+        a.out.parent.mkdir(parents=True, exist_ok=True)
+        a.out.write_text(json.dumps(result, indent=2))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--model", required=True, help="rules | nearest | learned")
     ap.add_argument("--ckpt", type=Path, help="model.pt / model.joblib (--model learned)")
     ap.add_argument("--meva-dir", type=Path, help="meva_pairs output for one split (val)")
     ap.add_argument("--no-synthetic", action="store_true")
+    ap.add_argument("--synthetic-test", type=Path, metavar="VAL_RESULT",
+                    help="score the synthetic test scenes only, at the threshold this validation "
+                    "result picked (final table)")  # fmt: skip
     ap.add_argument("--no-sweep", action="store_true",
                     help="learned models: only inference.min_prob, no threshold sweep")  # fmt: skip
     ap.add_argument("--out", type=Path)
     ap.add_argument("--wandb", action="store_true", help="log to W&B project faceblind-va")
     a = ap.parse_args(argv)
     cfg = yaml.safe_load((CONFIGS / "ownership" / "eval.yaml").read_text())
+    if a.synthetic_test:
+        return final_test(a, cfg)
     thresholds = None if a.no_sweep else cfg["tune"]["thresholds"]
     model = load_model(a.model, a.ckpt, thresholds)
     result = {"model": a.model, "git_commit": git_commit(), "config": cfg}

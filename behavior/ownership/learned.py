@@ -28,12 +28,11 @@ import numpy as np
 import torch
 from torch import nn
 
-from behavior.ownership.episodes import clip_features
-from behavior.ownership.features import PairFeatureExtractor
+from behavior.ownership.pair_inputs import PairInputs, n_features
 from behavior.ownership.rules import _Object, _state
 from contracts.schemas import ObjectOwnership, OwnershipFrame, TracksFrame
 
-N_FEATURES = 7
+N_FEATURES = 7  # without extra_features (pair_inputs.n_features gives a config's count)
 KINDS = ("mlp", "gru", "lstm", "transformer")
 
 
@@ -106,7 +105,7 @@ def save_checkpoint(path: Path, model: OwnershipNet, cfg: dict, info: dict) -> N
 
 def load_checkpoint(path: Path) -> tuple[OwnershipNet, dict]:
     ck = torch.load(path, map_location="cpu", weights_only=False)
-    model = OwnershipNet(ck["kind"], ck["config"]["model"])
+    model = OwnershipNet(ck["kind"], ck["config"]["model"], n_features(ck["config"]))
     model.load_state_dict(ck["state_dict"])
     return model.eval(), ck["config"]
 
@@ -166,14 +165,13 @@ def compute_ownership(
     near_m = indicators["unattended_object"]["owner_distance_m"]
     far_m = indicators["abandoned_object"]["owner_distance_m"]
     min_s = indicators["abandoned_object"]["min_duration_s"]
-    clip = cfg["features_clip"]
     ths = [cfg["inference"]["min_prob"]] if thresholds is None else list(thresholds)
-    extract = PairFeatureExtractor(rules_cfg)
+    inputs, n_f = PairInputs(rules_cfg, cfg), n_features(cfg)
     pairs: dict[int, dict] = {}  # object -> {"ids", "last_t", "last_box", "scorer": state}
     objs: list[dict[int, _Object]] = [{} for _ in ths]  # per threshold
     out: list[list[OwnershipFrame]] = [[] for _ in ths]
     for fr in frames:
-        persons, objects, feats = extract(fr)
+        persons, objects, feats, xs = inputs(fr)
         records: list[list[ObjectOwnership]] = [[] for _ in ths]
         for oid, obj in objects.items():
             pp = pairs.setdefault(oid, {"ids": [], "last_t": [], "last_box": [],
@@ -187,8 +185,8 @@ def compute_ownership(
                 c = pp["ids"].index(pid)
                 pp["last_t"][c], pp["last_box"][c] = fr.t, persons[pid].bbox
                 cols.append(c)
-            x = np.array([clip_features(feats[(oid, pid)].vector(), clip) for pid in persons],
-                         dtype=np.float32).reshape(len(cols), N_FEATURES)  # fmt: skip
+            x = np.array([xs[(oid, pid)] for pid in persons],
+                         dtype=np.float32).reshape(len(cols), n_f)  # fmt: skip
             scorer.update(pp["scorer"], cols, x, fr.t)
             best, p_best = None, 0.0
             if pp["ids"]:

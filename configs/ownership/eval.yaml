@@ -13,12 +13,17 @@ meva:
 
 synthetic:
   # Exact owner labels. Validation scenes use a seed no training run uses (training: seed 0).
+  # Test scenes (test_seed) are scored once, for the final table, at the threshold picked on
+  # validation (--synthetic-test); never used to pick models or settings.
+  config: configs/ownership/synthetic_realistic.yaml # generator settings (closer to real tracks)
   val_seed: 1
   val_n: 200
+  test_seed: 2
+  test_n: 200
 
 tune:
   # Learned models only: the owner threshold (inference.min_prob) is swept over these on the
   # validation sets above, and the best one is reported. criterion: mean (of MEVA agreement and
   # synthetic owner accuracy) | meva | meva_bag (MEVA agreement on bags) | synthetic.
-  thresholds: [0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
+  thresholds: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
   criterion: mean
