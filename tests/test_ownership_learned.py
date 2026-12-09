@@ -186,6 +186,7 @@ def test_an_object_alone_in_the_frame_gets_no_owner_and_no_crash(kind):
 
 
 def test_epoch_is_selected_on_validation_loss_by_default():
+    pytest.importorskip("torch")
     from behavior.ownership.train import epoch_score
 
     epochs = [{"val_loss": 0.50, "val_accuracy": 0.90}, {"val_loss": 0.40, "val_accuracy": 0.88}]
@@ -280,6 +281,7 @@ def test_transformer_batches_cap_the_attention_cost_of_labeled_frames():
 
 
 def test_episode_cache_is_reused_when_the_settings_match(tmp_path):
+    pytest.importorskip("torch")
     from behavior.ownership import train
 
     built = []
