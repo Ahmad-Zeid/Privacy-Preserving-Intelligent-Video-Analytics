@@ -7,6 +7,8 @@
 20 random pool frames (1 per clip) with their raw SAM 3 labels in the 4 classes are trained twice
 with configs/active_learning/recipe_v1.yaml: freeze_encoder false and true. RF-DETR scores SAM 3
 valid (300 frames, 4 classes) after every epoch; both curves go in curves.csv and curves.png.
+Before training, the starting model (coco_start, epoch 0) is scored on the same 300 frames next to
+plain COCO; below `trial.start_check` x COCO the trial stops (checks.py). A GPU is required.
 Golden A is never used. The train and valid SAM 3 archives are first copied from Drive to
 data_root/archives/ (archive.local_archives) and only read there; from them, the labels, the 20
 pictures and the 300 validation pictures are unpacked to data_root (local disk). Rerun after a
@@ -27,6 +29,7 @@ from typing import Any
 import yaml
 
 from perception.active_learning.archive import config_sha256, extract, local_archives, unpack
+from perception.active_learning.checks import refuse_old_trial, require_gpu, start_check
 from perception.active_learning.labels import merge_classes
 from perception.active_learning.pool import load_pool
 from perception.active_learning.select import combine, pick, write_round
@@ -53,6 +56,10 @@ def write_split(coco: dict[str, Any], frames: list[str], source: Path, target: P
     (target / "_annotations.coco.json").write_text(
         json.dumps(coco | {"images": keep, "annotations": anns})
     )
+
+
+def run_name(cfg: dict[str, Any], freeze: bool) -> str:
+    return f"{cfg['name']}-trial-{'frozen' if freeze else 'unfrozen'}"
 
 
 def valid_sample(valid: dict[str, Any], count: int, seed: int) -> list[str]:
@@ -108,14 +115,19 @@ def trial(
     backup_root: str | Path,
     out_dir: str | Path,
     train_fn: Callable[..., Any] | None = None,
+    start_scorer: Callable[..., dict[str, float | None]] | None = None,
 ) -> dict[str, Any]:
-    """Unpack, pick, build the dataset, train both runs, save curves. Returns run.json."""
+    """Unpack, pick, build the dataset, check the starting model (epoch 0), train both runs, save
+    curves. Returns run.json. `train_fn` / `start_scorer`: fakes for tests (None = RF-DETR, GPU)."""
     if train_fn is None:
+        require_gpu()  # before anything is copied: nothing trains on a CPU runtime
         from perception.detector.train import train as train_fn
     cfg = yaml.safe_load(Path(config).read_text())
     recipe = yaml.safe_load((REPO / cfg["recipe"]).read_text())
     data_root, out = Path(data_root), Path(out_dir)
     check_out_dir(out)
+    names = [run_name(cfg, freeze) for freeze in cfg["trial"]["freeze_encoder"]]
+    refuse_old_trial(out, names)  # never continue runs made before the start check
     labels = data_root / cfg["pseudo_labels"]
     backup = local_archives(cfg, backup_root, data_root)  # Drive -> local disk; read only there
     clips = {s: (REPO / cfg[f"{s}_clips"]).read_text().split() for s in ("train", "valid")}
@@ -145,11 +157,13 @@ def trial(
     )
     write_split(train, frames, labels / "train", data_root / dataset / "train")
     write_split(valid, valid_frames, labels / "valid", data_root / dataset / "valid")
+    # epoch 0: the starting model must score near plain COCO, or nothing is trained
+    check = start_check(out, data_root / dataset, recipe, cfg, start_scorer)
 
     write_round(out, 0, combine({"random": picks}, ["random"]), cfg)
     runs, curves = {}, {}
     for freeze in cfg["trial"]["freeze_encoder"]:
-        name = f"{cfg['name']}-trial-{'frozen' if freeze else 'unfrozen'}"
+        name = run_name(cfg, freeze)
         run_dir = out / name
         run_dir.mkdir(parents=True, exist_ok=True)
         (run_dir / "config.yaml").write_text(
@@ -177,6 +191,7 @@ def trial(
     run = json.loads((out / "run.json").read_text())
     run |= {"recipe": recipe, "frames": frames, "valid_frames": len(valid_frames)}
     run |= {"sam3_archives": found, "sam3_config_sha256": config_sha256(backup), "runs": runs}
+    run["start_check"] = check
     (out / "run.json").write_text(json.dumps(run, indent=2) + "\n")
     for name, r in runs.items():
         print(f"{name}: levels off at epoch {r['levels_off_epoch']}, last {r['last']}")

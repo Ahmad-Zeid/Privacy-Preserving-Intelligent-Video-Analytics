@@ -3,10 +3,12 @@
 import csv
 import hashlib
 import json
+from types import SimpleNamespace
 
 import pytest
 import yaml
 
+from perception.active_learning.checks import StartCheckError
 from perception.active_learning.trial import levels_off, read_curve, run_config, trial
 from perception.labeling.sam3_labels import REPO
 
@@ -67,9 +69,9 @@ def fake_train(config, data_root, seed, out_dir):
     fake_train.calls.append(cfg)
 
 
-def test_trial_trains_both_settings_on_the_same_frames_and_saves_curves(
-    tmp_path, make_sam3_archive
-):
+@pytest.fixture
+def setup(tmp_path, make_sam3_archive):
+    """SAM 3 archives on 'Drive' (3 train clips, 1 valid, 1 test) and a 2-frame trial config."""
     drive = tmp_path / "drive/data"
     backup = drive / "labels/sam3_v"
     for split, clips in (("train", ["clipA", "clipB", "clipC"]), ("valid", ["clipV"])):
@@ -83,10 +85,37 @@ def test_trial_trains_both_settings_on_the_same_frames_and_saves_curves(
     cfg |= {"valid_clips": str(tmp_path / "valid.txt"), "trial": cfg["trial"] | {"frames": 2}}
     config = tmp_path / "al.yaml"
     config.write_text(yaml.safe_dump(cfg))
-
     fake_train.calls = []
-    local = tmp_path / "local"
-    run = trial(config, local, drive, tmp_path / "runs/trial", train_fn=fake_train)
+    return SimpleNamespace(
+        config=config,
+        cfg=cfg,
+        drive=drive,
+        backup=backup,
+        local=tmp_path / "local",
+        out=tmp_path / "runs/trial",
+    )
+
+
+def scorer(start, coco):
+    """Stands in for checks.score_start: the APs of the starting model and of plain COCO."""
+
+    def score(dataset_dir, recipe, classes, merge, work):
+        score.calls.append(dataset_dir)
+        assert (dataset_dir / "valid/_annotations.coco.json").exists()
+        return {"start": start, "coco": coco}
+
+    score.calls = []
+    return score
+
+
+def run_trial(s, start=0.28, coco=0.29):
+    score = scorer(start, coco)
+    return trial(s.config, s.local, s.drive, s.out, train_fn=fake_train, start_scorer=score)
+
+
+def test_trial_trains_both_settings_on_the_same_frames_and_saves_curves(setup):
+    cfg, backup, local = setup.cfg, setup.backup, setup.local
+    run = run_trial(setup)
 
     assert [c["model_options"] for c in fake_train.calls] == [
         {"freeze_encoder": False},
@@ -104,7 +133,7 @@ def test_trial_trains_both_settings_on_the_same_frames_and_saves_curves(
     )
     assert len(valid["images"]) == 3  # all of SAM 3 valid here (fewer than 300)
 
-    out = tmp_path / "runs/trial"
+    out = setup.out
     saved = json.loads((out / "run.json").read_text())
     assert saved["git_commit"] and saved["seed"] == cfg["seed"]
     assert (
@@ -132,3 +161,50 @@ def test_plot_saves_a_picture(tmp_path):
     curve = [{"epoch": 1, "mAP_50_95": 0.1}, {"epoch": 2, "mAP_50_95": 0.2}]
     plot_curves({"unfrozen": curve, "frozen": curve}, tmp_path / "curves.png")
     assert (tmp_path / "curves.png").stat().st_size > 0
+
+
+# --- epoch 0, leftovers, GPU ------------------------------------------------------------------
+
+
+def test_the_starting_model_is_checked_before_any_training(setup):
+    run = run_trial(setup, start=0.28, coco=0.29)
+    check = json.loads((setup.out / "start_check.json").read_text())
+    assert check["passed"] is True and check["start_AP"] == 0.28 and check["coco_AP"] == 0.29
+    assert check["share"] == setup.cfg["trial"]["start_check"] == 0.8
+    assert run["start_check"] == check
+
+
+def test_a_starting_model_far_below_coco_stops_the_trial_before_training(setup):
+    with pytest.raises(StartCheckError, match="0.012"):
+        run_trial(setup, start=0.012, coco=0.29)
+    assert fake_train.calls == []
+    assert json.loads((setup.out / "start_check.json").read_text())["passed"] is False
+
+
+def test_a_passed_check_is_not_redone_when_the_trial_continues(setup):
+    run_trial(setup)
+    again = scorer(0.28, 0.29)
+    s = setup
+    trial(s.config, s.local, s.drive, s.out, train_fn=fake_train, start_scorer=again)
+    assert again.calls == []
+
+
+def test_leftovers_of_a_run_made_before_the_check_are_refused(setup):
+    old = setup.out / "al-v1-trial-unfrozen"
+    old.mkdir(parents=True)
+    (old / "last.ckpt").write_bytes(b"cpu run, wrong coco_start")
+    with pytest.raises(ValueError, match="Delete the folder"):
+        run_trial(setup)
+    assert fake_train.calls == []
+
+
+def test_the_real_trial_needs_a_gpu_before_anything_else(setup, monkeypatch):
+    import perception.active_learning.trial as trial_module
+
+    def no_gpu():
+        raise RuntimeError("no GPU")
+
+    monkeypatch.setattr(trial_module, "require_gpu", no_gpu)
+    with pytest.raises(RuntimeError, match="no GPU"):
+        trial(setup.config, setup.local, setup.drive, setup.out)  # real training: train_fn None
+    assert not setup.local.exists()  # nothing was copied or unpacked

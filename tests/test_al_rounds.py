@@ -381,3 +381,18 @@ def test_golden_a_is_scored_from_its_local_copy(setup):
     golden = yaml.safe_load((REPO / AL["golden"]).read_text())
     assert set(compare.datasets) == {setup["local"] / golden["dataset"]}
     assert len(compare.datasets) == 4 * 3  # every run, from the same local copy
+
+
+def test_real_selection_and_training_need_a_gpu_first(setup, monkeypatch):
+    import perception.active_learning.rounds as rounds_module
+
+    def no_gpu():
+        raise RuntimeError("no GPU")
+
+    monkeypatch.setattr(rounds_module, "require_gpu", no_gpu)
+    s = setup
+    with pytest.raises(RuntimeError, match="no GPU"):
+        select_round(s["config"], 1, s["local"], s["data"], s["runs"])  # real RF-DETR predictions
+    assert not s["local"].exists()
+    with pytest.raises(RuntimeError, match="no GPU"):
+        train_round(s["config"], 1, s["local"], s["data"], s["runs"])  # real training

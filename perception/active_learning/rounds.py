@@ -46,6 +46,7 @@ from typing import Any
 import yaml
 
 from perception.active_learning.archive import config_sha256, extract, local_archives, unpack
+from perception.active_learning.checks import require_gpu
 from perception.active_learning.cvat import export_round, import_round
 from perception.active_learning.labels import as_frames, merge_classes
 from perception.active_learning.pool import clip_of, load_pool
@@ -212,6 +213,7 @@ def select_round(
 ) -> dict[str, Any]:
     """Pick round k's frames for every strategy and write the CVAT jobs. Never re-picks a round."""
     if predict_fn is None:
+        require_gpu()  # before anything is copied: RF-DETR never runs on a CPU runtime
         from perception.active_learning.predict import predict_frames as predict_fn
     cfg = load_cfg(config)
     check_round(cfg, k)
@@ -436,6 +438,7 @@ def train_round(
 ) -> list[dict[str, Any]]:
     """Import round k's corrections, then train + score every strategy, the control, every seed."""
     if train_fn is None:
+        require_gpu()  # before anything is copied: nothing trains on a CPU runtime
         from perception.detector.train import train as train_fn
     cfg = load_cfg(config)
     check_round(cfg, k)

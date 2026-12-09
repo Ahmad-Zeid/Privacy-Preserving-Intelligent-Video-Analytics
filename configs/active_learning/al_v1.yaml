@@ -60,3 +60,5 @@ predict_batch: 8 # pool pictures per RF-DETR call when scoring least_confident /
 trial:
   frames: 20
   freeze_encoder: [false, true]
+  start_check: 0.8 # epoch 0: the starting model (coco_start, untrained) must score >= this x plain COCO
+  # on the same 300 SAM 3-valid frames, or the trial stops (a wrong class-row layout scores near 0)
