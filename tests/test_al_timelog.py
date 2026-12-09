@@ -75,3 +75,14 @@ def test_a_job_with_the_wrong_frame_count_is_refused(tmp_path, rows):
     path.write_text(text)
     with pytest.raises(ValueError, match="least_confident"):
         read_log(path, rows)
+
+
+def test_a_frame_reused_from_an_earlier_round_costs_nothing_this_round(tmp_path):
+    picks = {
+        "random": pick({"a/0.jpg": 0.9, "b/0.jpg": 0.5}, n=2),
+        "least_confident": pick({"a/0.jpg": 0.9, "c/0.jpg": 0.5}, n=2),
+    }
+    rows = combine(picks, ["random", "least_confident"], labeled={"a/0.jpg"})
+    log = read_log(filled(tmp_path, rows, ["2", "3"]), rows)
+    assert strategy_minutes(log, rows) == {"random": 2.0, "least_confident": 3.0}
+    assert [r["frame"] for r in frame_minutes(log, rows)] == ["b/0.jpg", "c/0.jpg"]

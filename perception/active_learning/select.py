@@ -15,6 +15,7 @@ from __future__ import annotations
 import csv
 import json
 from collections import Counter
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from perception.detector.train import git_commit
 from perception.labeling.golden_prelabels import check_out_dir
 
 COLUMNS = ["round", "strategy", "rank", "frame", "clip", "score", "job"]
+REUSED = "reused"  # the `job` of a frame labeled in an earlier round: not labeled again
 
 
 def pick(
@@ -44,9 +46,15 @@ def pick(
     raise ValueError(f"asked for {n} frames, only {len(out)} possible with {max_per_clip} per clip")
 
 
-def combine(picks: dict[str, list[dict[str, Any]]], order: list[str]) -> list[dict[str, Any]]:
-    """One row per (strategy, frame); `job` = the first strategy in `order` that picked it."""
-    first: dict[str, str] = {}
+def combine(
+    picks: dict[str, list[dict[str, Any]]], order: list[str], labeled: Iterable[str] = ()
+) -> list[dict[str, Any]]:
+    """One row per (strategy, frame); `job` = the first strategy in `order` that picked it.
+
+    `labeled`: frames already corrected in an earlier round (picked then by another strategy).
+    Their `job` is REUSED: they go in no CVAT job and their earlier correction is used.
+    """
+    first: dict[str, str] = dict.fromkeys(labeled, REUSED)
     for name in order:
         for p in picks.get(name, []):
             first.setdefault(p["frame"], name)

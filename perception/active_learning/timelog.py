@@ -12,7 +12,7 @@ import csv
 from pathlib import Path
 from typing import Any
 
-from perception.active_learning.select import jobs
+from perception.active_learning.select import REUSED, jobs
 
 LOG = ["round", "job", "frames", "minutes", "labeler", "date", "notes"]
 FRAME_LOG = ["round", "frame", "job", "strategies", "minutes"]
@@ -69,11 +69,16 @@ def frame_minutes(
 def strategy_minutes(
     log: dict[str, dict[str, Any]], rows: list[dict[str, Any]]
 ) -> dict[str, float]:
-    """Labeling minutes of each strategy's picks; a shared frame counts for each strategy."""
+    """Labeling minutes of each strategy's picks; a shared frame counts for each strategy.
+
+    A frame reused from an earlier round (job REUSED) costs nothing this round: its minutes are
+    in the frame log of the round where it was labeled.
+    """
     per_frame = {r["frame"]: r["minutes"] for r in frame_minutes(log, rows)}
     out: dict[str, float] = {}
     for r in rows:
-        out[r["strategy"]] = out.get(r["strategy"], 0.0) + per_frame[r["frame"]]
+        cost = 0.0 if r["job"] == REUSED else per_frame[r["frame"]]
+        out[r["strategy"]] = out.get(r["strategy"], 0.0) + cost
     return {k: round(v, 4) for k, v in out.items()}
 
 

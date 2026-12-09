@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from perception.active_learning.select import combine, jobs, pick, write_round
+from perception.active_learning.select import REUSED, combine, jobs, pick, write_round
 from perception.labeling.sam3_labels import REPO
 
 SCORES = {"a/0.jpg": 0.9, "a/1.jpg": 0.8, "b/0.jpg": 0.7, "c/0.jpg": 0.6, "c/1.jpg": 0.95}
@@ -67,3 +67,13 @@ def test_write_round_saves_picks_and_run_record(tmp_path):
 def test_write_round_refuses_a_folder_inside_the_repo():
     with pytest.raises(ValueError, match="inside the repo"):
         write_round(REPO / "perception", 1, [], {"seed": 0})
+
+
+def test_a_frame_labeled_in_an_earlier_round_is_reused_not_labeled_again():
+    picks = {
+        "random": pick({"a/0.jpg": 0.9, "b/0.jpg": 0.1}, n=2),
+        "least_confident": pick({"a/0.jpg": 0.9, "c/0.jpg": 0.5}, n=2),
+    }
+    rows = combine(picks, ["random", "least_confident"], labeled={"a/0.jpg"})
+    assert {r["job"] for r in rows if r["frame"] == "a/0.jpg"} == {REUSED}
+    assert jobs(rows) == {"random": ["b/0.jpg"], "least_confident": ["c/0.jpg"]}
