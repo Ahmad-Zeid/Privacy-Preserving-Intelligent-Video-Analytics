@@ -42,7 +42,8 @@ Model = Callable[[list[TracksFrame]], list[OwnershipFrame]]
 
 def load_model(name: str, ckpt: Path | None = None) -> Model:
     """tracks of one video -> ownership.jsonl records. New models register here.
-    "learned": a GRU-per-pair or pair-transformer checkpoint from behavior/ownership/train.py."""
+    "learned": a model.pt from behavior/ownership/train.py (mlp, gru, lstm, transformer) or a
+    model.joblib from behavior/ownership/classic.py (logreg, gbm)."""
     indicators = yaml.safe_load((CONFIGS / "indicators.yaml").read_text())["indicators"]
     if name == "rules":
         from behavior.ownership import rules
@@ -59,7 +60,12 @@ def load_model(name: str, ckpt: Path | None = None) -> Model:
             raise ValueError("--ckpt is required for --model learned")
         from behavior.ownership import learned
 
-        net, cfg = learned.load_checkpoint(ckpt)
+        if ckpt.suffix == ".joblib":
+            from behavior.ownership import classic
+
+            net, cfg = classic.load(ckpt)
+        else:
+            net, cfg = learned.load_checkpoint(ckpt)
         rules_cfg = yaml.safe_load((CONFIGS / "ownership" / "rules.yaml").read_text())
         return lambda frames: learned.compute_ownership(frames, net, cfg, rules_cfg, indicators)
     raise ValueError(f"unknown model {name!r}")
@@ -148,7 +154,7 @@ def eval_synthetic(model: Model, cfg: dict) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--model", required=True, help="rules | nearest | learned")
-    ap.add_argument("--ckpt", type=Path, help="model.pt of a learned model (--model learned)")
+    ap.add_argument("--ckpt", type=Path, help="model.pt / model.joblib (--model learned)")
     ap.add_argument("--meva-dir", type=Path, help="meva_pairs output for one split (val)")
     ap.add_argument("--no-synthetic", action="store_true")
     ap.add_argument("--out", type=Path)

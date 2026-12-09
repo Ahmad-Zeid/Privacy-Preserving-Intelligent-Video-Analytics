@@ -32,5 +32,12 @@ train:
   meva_weight: 1.0 # loss weight of MEVA episodes vs synthetic ones (0 = synthetic only)
   out_dir: outputs/ownership_models
 
+classic: # logistic regression / gradient boosting baselines (behavior/ownership/classic.py)
+  ema_short_s: 2.0 # moving averages of the pair features over these time constants
+  ema_long_s: 20.0
+  synthetic_every: 10 # one training row set per 10 labeled synthetic frames (1 s); MEVA: all
+  logreg: { C: 1.0, max_iter: 2000 }
+  gbm: { max_iter: 200, learning_rate: 0.1, max_leaf_nodes: 31 }
+
 inference:
   min_prob: 0.5 # an object gets an owner only when the best person's probability reaches this

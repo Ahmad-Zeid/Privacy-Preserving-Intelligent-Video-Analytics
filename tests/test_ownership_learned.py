@@ -69,7 +69,7 @@ def test_episodes_survive_save_and_load(tmp_path):
             np.testing.assert_array_equal(getattr(a, k), getattr(b, k))
 
 
-@pytest.mark.parametrize("kind", ["gru", "transformer"])
+@pytest.mark.parametrize("kind", ["mlp", "gru", "lstm", "transformer"])
 def test_online_inference_matches_the_training_forward_pass(kind):
     torch = pytest.importorskip("torch")
     from behavior.ownership import learned, train
@@ -95,7 +95,7 @@ def test_online_inference_matches_the_training_forward_pass(kind):
             assert o.owner_score == pytest.approx(p[k].max(), abs=1e-3)
 
 
-@pytest.mark.parametrize("kind", ["gru", "transformer"])
+@pytest.mark.parametrize("kind", ["mlp", "gru", "lstm", "transformer"])
 def test_a_few_training_steps_lower_the_loss(kind):
     torch = pytest.importorskip("torch")
     from behavior.ownership import learned, train
@@ -137,3 +137,46 @@ def test_batches_never_mix_sources_and_respect_the_cell_cap():
         sizes.append((b, n_t, n_p))
         assert b == 1 or b * n_t * n_p <= 5000
     assert sizes == [(3, 50, 30), (1, 900, 200), (4, 100, 4), (1, 100, 4)]
+
+
+@pytest.mark.parametrize("kind", ["logreg", "gbm"])
+def test_classic_models_score_the_same_online_as_on_their_training_rows(kind):
+    pytest.importorskip("sklearn")
+    from behavior.ownership import classic, learned
+
+    s = scene()
+    eps = ep.synthetic_episodes(s.tracks, s.ownership, RULES, CLIP)
+    stats = classic.PairStats(CFG["classic"])
+    x, y, w, eid, fid = classic.build_rows(stats, [(e, 1.0) for e in eps], 1)
+    for e in range(len(eps)):  # each episode's weights add up to its weight (1)
+        assert w[eid == e].sum() == pytest.approx(1.0)
+    stats.clf = classic.fit(classic.make_model(kind, CFG["classic"], 0), x, y, w)
+    p = stats.clf.predict_proba(x)[:, 1]
+    cfg = copy.deepcopy(CFG)
+    cfg["inference"]["min_prob"] = 0.0
+    pred = learned.compute_ownership(s.tracks, stats, cfg, RULES, IND["indicators"])
+    online = {(o.object_track_id, f.t): o for f in pred for o in f.objects}
+    for i, e in enumerate(eps):
+        for k in np.unique(fid[eid == i]):
+            rows = (eid == i) & (fid == k)
+            o = online[(e.object_id, round(float(e.t[k]), 3))]
+            assert o.owner_score == pytest.approx(p[rows].max(), abs=1e-3)
+
+
+@pytest.mark.parametrize("kind", ["gru", "transformer", "logreg"])
+def test_an_object_alone_in_the_frame_gets_no_owner_and_no_crash(kind):
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("sklearn")
+    from behavior.ownership import classic, learned
+
+    frames = [frame(i, [(1, 400)] if i < 3 else [], [(3, 410)]) for i in range(6)]
+    if kind == "logreg":
+        scorer = classic.PairStats(CFG["classic"])
+        x = np.vstack([np.zeros(classic.N_CLASSIC), np.ones(classic.N_CLASSIC)])
+        scorer.clf = classic.fit(classic.make_model("logreg", CFG["classic"], 0), x,
+                                 np.array([0, 1]), np.ones(2))  # fmt: skip
+    else:
+        torch.manual_seed(0)
+        scorer = learned.OwnershipNet(kind, CFG["model"]).eval()
+    pred = learned.compute_ownership(frames, scorer, CFG, RULES, IND["indicators"])
+    assert len(pred) == 6 and all(len(f.objects) == 1 for f in pred)
