@@ -222,6 +222,43 @@ def test_g3_flags_person_boxes_among_objects_and_wrong_actor_boxes(tmp_path):
     )
 
 
+def test_g3_separates_actor_box_errors_from_object_tracks_with_the_same_box(tmp_path):
+    _kpf(tmp_path / "ann", "c")
+    split = [_row("w0", 1)]
+    bag = [[60, 100, 70, 110]]
+    good = dict(_man("w0", [BOX] * 3, [bag] * 3), clip_id="c")
+    # the builder put the actor's own box among the objects: no object track has it -> error
+    bad = dict(good, object_candidates=[bag + [BOX], bag, bag])
+    r = g3_manifest([bad], split, tmp_path / "ann")
+    assert not r["ok"] and r["actor_box_as_object_errors"] == ["w0"]
+    assert r["actor_box_coincides_with_object_track"] == []
+    # MEVA annotated an object (track 4) with exactly the actor's box at frame 30 -> reported only
+    geom = tmp_path / "ann" / "c.geom.yml"
+    geom.write_text(
+        geom.read_text() + "- { geom: { id0: 9, id1: 4, ts0: 30, g0: 10 20 50 120 } }\n"
+    )
+    types = tmp_path / "ann" / "c.types.yml"
+    types.write_text(types.read_text() + "- { types: { id1: 4, cset3: { Bag: 1.0 } } }\n")
+    r = g3_manifest([bad], split, tmp_path / "ann")
+    assert r["ok"] and r["actor_box_as_object_errors"] == []
+    (a,) = r["actor_box_coincides_with_object_track"]
+    assert a["window"] == "w0" and a["frames"] == [30] and a["object_tracks"] == [[4, "bag"]]
+    assert r["windows_with_own_box_among_objects"] == 1  # still counted, for the record
+    assert not g3_manifest([bad], split, None)["ok"]  # without annotations: cannot tell, fails
+
+
+def test_g3_accounts_for_every_split_row_missing_from_the_manifest(tmp_path):
+    _kpf(tmp_path / "ann", "c")
+    good = dict(_man("w0", [BOX] * 3, [[[60, 100, 70, 110]]] * 3), clip_id="c")
+    no_track = dict(_row("w1", 1), start_frame="900", end_frame="910")  # actor not in the window
+    r = g3_manifest([good], [_row("w0", 1), no_track, _row("w9", 2)], tmp_path / "ann", ["w9"])
+    assert r["ok"] and r["split_rows_not_in_manifest_ids"] == ["w1", "w9"]
+    (s,) = r["split_rows_skipped_too_few_actor_boxes"]
+    assert s["window"] == "w1" and s["actor_boxes"] == 0
+    r = g3_manifest([good], [_row("w0", 1), _row("w2", 1)], tmp_path / "ann")  # w2 is buildable
+    assert not r["ok"] and r["split_rows_missing_unexplained"] == ["w2"]
+
+
 def test_window_pose_stats_separates_person_like_and_object_like_poses():
     boxes = np.array([BOX] * 4, float)
     k = np.zeros((4, 17, 3))

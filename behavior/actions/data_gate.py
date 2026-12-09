@@ -10,7 +10,10 @@ configs/actions/data_gate.yaml. No check reads test poses or scores anything on 
                       and only actor_id differs from v1
   G3 manifest         the manifest has the v2 windows, labels and splits and none of the no-person
                       rows; person_boxes are the actor's own boxes; every object candidate is the
-                      box of a non-person track (any capitalisation) in that frame
+                      box of a non-person track (any capitalisation) in that frame; the actor's
+                      box among its object candidates is an error unless an object track in the
+                      raw annotations has exactly that box (then listed as a MEVA artefact); every
+                      split row missing from the manifest is accounted for
   G4 pose_identity    pose_migrate.verify: one file per row, extraction inputs equal to the row
   G5 pose_quality     keypoint confidence per class and split, against the v1 person-box levels
   G6 person_crops     automatic: confident joints per frame, joints inside the box, box shape;
@@ -71,6 +74,17 @@ def _read_geom_types(geom_path: Path, types_path: Path):
     return per_track, types
 
 
+def _manifest_window_frames():
+    """P2's own window rule (data/scripts/build_manifest.py), loaded from the script itself."""
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[2] / "data" / "scripts" / "build_manifest.py"
+    spec = importlib.util.spec_from_file_location("_build_manifest", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.window_frames
+
+
 def g3_manifest(
     manifest_rows: list[dict],
     v2_rows: list[dict],
@@ -78,7 +92,14 @@ def g3_manifest(
     excluded: list[str] | tuple = (),
 ) -> dict:
     """Manifest vs split v2 and vs the annotations (`ann_dir` None: annotation part skipped).
-    `excluded`: window ids that must not be in the manifest (no person actor, G1)."""
+    `excluded`: window ids that must not be in the manifest (no person actor, G1).
+
+    The actor's own box among a window's object candidates is an implementation error (zero
+    tolerance) unless, in that frame, a non-person track in the raw geom.yml has exactly that box:
+    then it is a MEVA annotation artefact, listed with the object tracks. Without annotations the
+    two cannot be told apart and every such window fails. Split rows missing from the manifest
+    must be either `excluded` or rows with fewer than 2 actor boxes in the raw geometry over
+    build_manifest's own window frames (its `skipped_too_few_person_boxes`)."""
     split = {r["window_id"]: r for r in v2_rows}
     man = {r["sample_id"]: r for r in manifest_rows}
     wrong_meta = [
@@ -89,66 +110,133 @@ def g3_manifest(
         or r["split"] != split[s]["split"]
         or r.get("activity_span") != [int(split[s]["start_frame"]), int(split[s]["end_frame"])]
     ]
-    own_box_as_object = sum(
-        any(
-            b is not None and b in c
-            for b, c in zip(r["person_boxes"], r["object_candidates"], strict=True)
-        )
+    own_box = {  # window -> frames where the actor's own box is among the object candidates
+        r["sample_id"]: [
+            f
+            for f, b, c in zip(r["frames"], r["person_boxes"], r["object_candidates"], strict=True)
+            if b is not None and b in c
+        ]
         for r in manifest_rows
-    )
+    }
+    own_box = {s: fs for s, fs in own_box.items() if fs}
+    missing = sorted(set(split) - set(man))
     out = {
         "manifest_rows": len(man),
         "split_rows": len(split),
-        "split_rows_not_in_manifest": len(set(split) - set(man)),
+        "split_rows_not_in_manifest": len(missing),
+        "split_rows_not_in_manifest_ids": missing,
         "rows_not_matching_split": len(wrong_meta),
         "examples_not_matching": wrong_meta[:10],
-        "windows_with_own_box_among_objects": own_box_as_object,
+        "windows_with_own_box_among_objects": len(own_box),
         "excluded_rows_in_manifest": sorted(set(excluded) & set(man)),
     }
-    ok = not wrong_meta and own_box_as_object == 0 and not out["excluded_rows_in_manifest"]
-    if ann_dir is not None:
-        files = {p.name: p for p in Path(ann_dir).rglob("*.yml")}
-        by_clip: dict[str, list[dict]] = defaultdict(list)
-        for r in manifest_rows:
-            by_clip[r.get("clip_id") or Path(r["video"]).name.split(".r13")[0]].append(r)
-        person_cands = actor_box_wrong = checked = same_box = 0
-        no_files = []
-        for clip, rs in by_clip.items():
-            g, t = files.get(f"{clip}.geom.yml"), files.get(f"{clip}.types.yml")
-            if g is None or t is None:
-                no_files.append(clip)
+    ok = not wrong_meta and not out["excluded_rows_in_manifest"]
+    if ann_dir is None:
+        out["ok"] = ok and not own_box
+        return out
+    window_frames = _manifest_window_frames()
+    files = {p.name: p for p in Path(ann_dir).rglob("*.yml")}
+    by_clip: dict[str, list[dict]] = defaultdict(list)
+    for r in manifest_rows:
+        by_clip[r.get("clip_id") or Path(r["video"]).name.split(".r13")[0]].append(r)
+    unexplained = [s for s in missing if s not in set(excluded)]
+    for s in unexplained:
+        by_clip.setdefault(split[s]["clip_id"], [])
+    person_cands = actor_box_wrong = checked = same_box = 0
+    no_files, own_errors, artefacts, too_few = [], [], [], []
+    for clip, rs in by_clip.items():
+        g, t = files.get(f"{clip}.geom.yml"), files.get(f"{clip}.types.yml")
+        if g is None or t is None:
+            no_files.append(clip)
+            continue
+        per_track, types = _read_geom_types(g, t)
+        object_boxes_at: dict[int, list] = defaultdict(list)
+        object_tracks_at: dict[int, list] = defaultdict(list)
+        person_boxes_at: dict[int, list] = defaultdict(list)
+        for tid, fr in per_track.items():
+            is_person = types.get(tid) == PERSON
+            for f, b in fr.items():
+                (person_boxes_at if is_person else object_boxes_at)[f].append(b)
+                if not is_person:
+                    object_tracks_at[f].append((tid, b))
+        last_frame = max((f for fr in per_track.values() for f in fr), default=0)
+        for s in unexplained:
+            sr = split[s]
+            if sr["clip_id"] != clip:
                 continue
-            per_track, types = _read_geom_types(g, t)
-            object_boxes_at: dict[int, list] = defaultdict(list)
-            person_boxes_at: dict[int, list] = defaultdict(list)
-            for tid, fr in per_track.items():
-                at = person_boxes_at if types.get(tid) == PERSON else object_boxes_at
-                for f, b in fr.items():
-                    at[f].append(b)
-            for r in rs:
-                checked += 1
-                actor = per_track.get(int(split[r["sample_id"]]["actor_id"]), {})
-                if any(
-                    b != actor.get(f) for f, b in zip(r["frames"], r["person_boxes"], strict=True)
-                ):
-                    actor_box_wrong += 1
-                for f, c in zip(r["frames"], r["object_candidates"], strict=True):
-                    for b in c:
-                        if b not in object_boxes_at.get(f, []):
-                            person_cands += 1  # only a person track has this box here
-                        elif b in person_boxes_at.get(f, []):
-                            same_box += 1  # an object annotated with exactly a person's box
-        out.update(
-            {
-                "rows_checked_against_geom": checked,
-                "clips_without_geom": len(no_files),
-                "rows_person_boxes_not_the_actor": actor_box_wrong,
-                "object_candidates_not_from_an_object_track": person_cands,
-                "object_tracks_with_a_persons_exact_box": same_box,  # MEVA data, reported only
-            }
-        )
-        ok = ok and actor_box_wrong == 0 and person_cands == 0 and not no_files
-    out["ok"] = ok
+            actor = per_track.get(int(sr["actor_id"]), {}) if sr["actor_id"] else {}
+            frames = window_frames(int(sr["start_frame"]), int(sr["end_frame"]), last_frame)
+            n_boxes = sum(f in actor for f in frames)
+            if n_boxes < 2:
+                too_few.append(
+                    {
+                        "window": s,
+                        "clip": clip,
+                        "actor": sr["actor_id"],
+                        "label": sr["label"],
+                        "split": sr["split"],
+                        "window_frames": len(frames),
+                        "actor_boxes": n_boxes,
+                    }
+                )
+        for r in rs:
+            checked += 1
+            actor = per_track.get(int(split[r["sample_id"]]["actor_id"]), {})
+            if any(b != actor.get(f) for f, b in zip(r["frames"], r["person_boxes"], strict=True)):
+                actor_box_wrong += 1
+            for f, c in zip(r["frames"], r["object_candidates"], strict=True):
+                for b in c:
+                    if b not in object_boxes_at.get(f, []):
+                        person_cands += 1  # only a person track has this box here
+                    elif b in person_boxes_at.get(f, []):
+                        same_box += 1  # an object annotated with exactly a person's box
+            fs = own_box.get(r["sample_id"])
+            if fs:
+                tracks = {
+                    f: [tid for tid, b in object_tracks_at.get(f, []) if b == actor.get(f)]
+                    for f in fs
+                }
+                if not all(tracks.values()):
+                    own_errors.append(r["sample_id"])
+                else:
+                    ids = sorted({tid for ts in tracks.values() for tid in ts})
+                    artefacts.append(
+                        {
+                            "window": r["sample_id"],
+                            "clip": clip,
+                            "label": r["label"],
+                            "split": r["split"],
+                            "actor": int(split[r["sample_id"]]["actor_id"]),
+                            "frames": fs,
+                            "of_frames": len(r["frames"]),
+                            "object_tracks": [[tid, types.get(tid)] for tid in ids],
+                        }
+                    )
+    unexplained_missing = sorted(set(unexplained) - {x["window"] for x in too_few})
+    out.update(
+        {
+            "rows_checked_against_geom": checked,
+            "clips_without_geom": len(no_files),
+            "rows_person_boxes_not_the_actor": actor_box_wrong,
+            "object_candidates_not_from_an_object_track": person_cands,
+            "object_tracks_with_a_persons_exact_box": same_box,  # MEVA data, reported only
+            # zero tolerance: the actor's box among its object candidates with no object track
+            # holding exactly that box in that frame (a manifest-building error)
+            "actor_box_as_object_errors": own_errors,
+            # reported only: an object track in the raw annotations has exactly the actor's box
+            "actor_box_coincides_with_object_track": artefacts,
+            "split_rows_skipped_too_few_actor_boxes": too_few,
+            "split_rows_missing_unexplained": unexplained_missing,
+        }
+    )
+    out["ok"] = (
+        ok
+        and actor_box_wrong == 0
+        and person_cands == 0
+        and not no_files
+        and not own_errors
+        and not unexplained_missing
+    )
     return out
 
 

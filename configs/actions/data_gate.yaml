@@ -16,6 +16,9 @@ dataset:
   # with the same script (the v1 manifest next to it is never touched).
   manifest_v2: manifests/meva_windows_v2.jsonl
   manifest_v2_version: v2
+  # sha256 of manifest v2 as written on Drive on 2026-12-09 (gate run 20261209-1219xx, P2's
+  # script at split v2). Every later run must read exactly this file (G3 asserts it).
+  manifest_v2_sha256: 69ff8212621b7afafa0ff134bbeece1482b76adc5392265be6c2ceab78b4c705
   manifest_v1: manifests/meva_windows_v1.jsonl # P2's v1 (or P1.0's copy below), read-only
   manifest_v1_fallback: results/p1.0/manifest/meva_windows_v1-p1copy.jsonl
   pose_dir_v1: poses/rtmpose-m-v1 # read-only; superseded windows stay there

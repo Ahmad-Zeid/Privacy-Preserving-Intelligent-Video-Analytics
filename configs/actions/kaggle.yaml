@@ -27,6 +27,7 @@ secrets:
 min_ram_gb: 12
 never_push: # read-only inputs and superseded results
   - meva-data-repo
+  - manifests # P2's manifests; v2 is pinned by sha256 in data_gate.yaml and reused as is
   - poses/rtmpose-m-v1
   - poses/rtmpose-m-pilot
   - results/p1.0
@@ -42,12 +43,12 @@ sequences: # pull: Drive -> local before the run; push: local -> Drive during an
   data-v2: # hz-data-v2.ipynb: no GPU needed (pose_extraction.yaml pose_device: cpu)
     pull:
       - meva-data-repo
-      - manifests # P2's manifest v2 if she already wrote it (absent is fine)
+      - manifests # P2's manifest v2 (pinned; the gate asserts its sha256)
       - results/p1.0/manifest # v1 manifest (P1.0's copy)
       - poses/rtmpose-m-v1
       - poses/rtmpose-m-v2 # resume
       - results/data-v2 # earlier gate runs
-    push: [manifests, poses/rtmpose-m-v2, results/data-v2, results/p1-driver, wandb]
+    push: [poses/rtmpose-m-v2, results/data-v2, results/p1-driver, wandb]
     min_free_gb: 15
     gpu: false
   visual: # interactive G6 sign-off on the latest gate run (only changed-actor windows are pulled)
