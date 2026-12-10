@@ -96,3 +96,35 @@ def test_cli_writes_one_folder_per_scene(tmp_path, capsys):
         for name in ("tracks.jsonl", "true_ownership.jsonl"):
             assert (tmp_path / m["video_id"] / name).stat().st_size > 0
     assert "2 scenes" in capsys.readouterr().out
+
+
+def test_realistic_settings_miss_bags_break_their_ids_and_add_false_boxes():
+    cfg, ind = synthetic.load_config("configs/ownership/synthetic_realistic.yaml")
+    assert cfg["camera"] == CFG["camera"]  # laid over synthetic.yaml
+    found = total = false = no_kpts = persons = 0
+    ids_per_bag = []
+    for i in range(10):
+        s = synthetic.generate_scene(3, i, cfg, ind)
+        truth_ids = {o.object_track_id for f in s.ownership for o in f.objects}
+        for f, tf in zip(s.tracks, s.ownership, strict=True):
+            total += len(tf.objects)
+            for t in f.tracks:
+                if t.cls == "person":
+                    persons += 1
+                    no_kpts += t.kpts is None
+                elif t.track_id in truth_ids:
+                    found += 1
+                else:
+                    false += 1
+        ids_per_bag += [len(v) for v in s.meta["track_ids"]["bag"].values()]
+    assert 0.1 < found / total < 0.45  # about a quarter of bag boxes, as Team 1's tracker
+    assert 0 < false / (false + found) < 0.3
+    assert max(ids_per_bag) > 1
+    assert 0.1 < no_kpts / persons < 0.3
+
+
+def test_default_settings_have_the_realism_switched_off():
+    tr, sc = CFG["tracker"], CFG["scene"]
+    assert tr["miss_prob_by_class"] == {} and tr["false_bags_per_min"] == 0
+    assert tr["bag_new_id_per_min"] == 0 and tr["kpt_missing_prob"] == 0
+    assert tr["wrist_noise_m"] == 0 and sc["bystander_near_bag_prob"] == 0
