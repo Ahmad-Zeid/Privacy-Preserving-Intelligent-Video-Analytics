@@ -38,6 +38,7 @@ import subprocess
 import tarfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 import zipfile
 from contextlib import contextmanager
@@ -384,6 +385,156 @@ def unpack(packs_dir: str | Path, dst_dir: str | Path) -> dict:
     return {"files": len(latest), "written": written, "kept": kept, "shards": len(by_shard)}
 
 
+# ------------------------------------------------------------------ Drive folders by id
+
+
+FOLDER = "application/vnd.google-apps.folder"
+DRIVE_API = "https://www.googleapis.com/drive/v3/files"
+
+
+class DriveAPI:
+    """The few Drive calls rclone cannot do by id: list a folder's children, move a file between
+    folders, rename. Drive allows two folders with the same name (two sync threads both created
+    `packs` on 2026-12-10); rclone then resolves a path to either one. The access token is the one
+    rclone keeps in its config (refreshed by an rclone call first); it is never printed."""
+
+    def __init__(self, rclone, conf, remote, runner=subprocess.run, opener=urllib.request.urlopen):
+        self.rclone, self.conf, self.remote = str(rclone), Path(conf), remote
+        self.runner, self.opener, self._token = runner, opener, None
+
+    def _access_token(self) -> str:
+        if self._token is None:  # any call makes rclone refresh an expired token and save it
+            cmd = [self.rclone, "--config", str(self.conf), "lsf", "--dirs-only", f"{self.remote}:"]
+            self.runner(cmd, capture_output=True, text=True)
+            for line in self.conf.read_text().splitlines():
+                if line.startswith("token = "):
+                    self._token = json.loads(line[len("token = ") :])["access_token"]
+        if not self._token:
+            raise RuntimeError(f"no Drive token in {self.conf}")
+        return self._token
+
+    def _call(self, url: str, method: str = "GET", body: dict | None = None) -> dict:
+        req = urllib.request.Request(
+            url, method=method, data=json.dumps(body).encode() if body else None
+        )
+        req.add_header("Authorization", f"Bearer {self._access_token()}")
+        if body:
+            req.add_header("Content-Type", "application/json")
+        with self.opener(req, timeout=60) as r:
+            return json.loads(r.read() or b"{}")
+
+    def children(self, folder_id: str) -> list[dict]:
+        q = urllib.parse.quote(f"'{folder_id}' in parents and trashed = false")
+        out, page = [], ""
+        while True:
+            fields = "nextPageToken,files(id,name,mimeType,md5Checksum,size)"
+            r = self._call(f"{DRIVE_API}?q={q}&fields={fields}&pageSize=1000&pageToken={page}")
+            out += r.get("files", [])
+            page = r.get("nextPageToken")
+            if not page:
+                return out
+
+    def move(self, file_id: str, old_parent: str, new_parent: str) -> None:
+        self._call(f"{DRIVE_API}/{file_id}?addParents={new_parent}&removeParents={old_parent}"
+                   "&fields=id", method="PATCH", body={})  # fmt: skip
+
+    def rename(self, file_id: str, name: str) -> None:
+        self._call(f"{DRIVE_API}/{file_id}?fields=id", method="PATCH", body={"name": name})
+
+
+def _folders(api, parent_id: str, name: str) -> list[dict]:
+    return [c for c in api.children(parent_id) if c["name"] == name and c["mimeType"] == FOLDER]
+
+
+def find_unique(api, root_id: str, rel: str) -> str | None:
+    """Id of the folder `rel` under `root_id`, or None if absent. Raises if any folder on the way
+    exists twice: then a path means two different places (run reconcile_duplicates)."""
+    cur = root_id
+    for i, part in enumerate(rel.split("/")):
+        hits = _folders(api, cur, part)
+        if len(hits) > 1:
+            where = "/".join(rel.split("/")[: i + 1])
+            raise RuntimeError(f"Drive has {len(hits)} folders {where!r} "
+                               f"({[h['id'] for h in hits]}): reconcile them first")  # fmt: skip
+        if not hits:
+            return None
+        cur = hits[0]["id"]
+    return cur
+
+
+def _tree(api, folder_id: str, prefix: str = "") -> dict[str, dict]:
+    """path -> file entry for every file under `folder_id`."""
+    out = {}
+    for c in api.children(folder_id):
+        path = f"{prefix}{c['name']}"
+        if c["mimeType"] == FOLDER:
+            out.update(_tree(api, c["id"], path + "/"))
+        else:
+            out[path] = c
+    return out
+
+
+def reconcile_duplicates(api, root_id: str, name: str = "packs", stamp: str | None = None) -> dict:
+    """Merge every same-named folder `name` under `root_id` into one, by id; nothing is deleted.
+
+    The keeper is the folder with the most files. Each file of another copy is moved (Drive keeps
+    its id and bytes) into the same sub-path of the keeper, unless the keeper already has that
+    path: then both must have the same md5 and size (a verified duplicate, left where it is), or
+    nothing is moved at all (conflict). Afterwards every file of every copy must be in the keeper
+    with its md5, and the emptied copies are renamed `<name>-duplicate-<stamp>`."""
+    copies = _folders(api, root_id, name)
+    if len(copies) < 2:
+        return {"name": name, "copies": len(copies), "moved": 0, "state": "unique"}
+    trees = {c["id"]: _tree(api, c["id"]) for c in copies}
+    keep = max(copies, key=lambda c: (len(trees[c["id"]]), c["id"]))["id"]
+    plan, dupes, conflicts = [], [], []
+    for cid, tree in trees.items():
+        if cid == keep:
+            continue
+        for path, f in sorted(tree.items()):
+            k = trees[keep].get(path)
+            if k is None:
+                plan.append((cid, path, f))
+            elif (k.get("md5Checksum"), k.get("size")) == (f.get("md5Checksum"), f.get("size")):
+                dupes.append(path)
+            else:
+                conflicts.append(path)
+    if conflicts:
+        raise RuntimeError(f"{name}: same path, different content, nothing moved: {conflicts[:5]}")
+
+    def merge(src: str, dst: str) -> None:  # every child of src into dst, by id
+        have = {(c["name"], c["mimeType"] == FOLDER): c for c in api.children(dst)}
+        for c in api.children(src):
+            d = have.get((c["name"], c["mimeType"] == FOLDER))
+            if d is None:
+                api.move(c["id"], src, dst)  # a folder moves with everything in it
+            elif c["mimeType"] == FOLDER:
+                merge(c["id"], d["id"])  # files here are verified duplicates (checked above)
+
+    for c in copies:
+        if c["id"] != keep:
+            merge(c["id"], keep)
+    merged = _tree(api, keep)
+    missing = [p for t in trees.values() for p, f in t.items()
+               if merged.get(p, {}).get("md5Checksum") != f.get("md5Checksum")]  # fmt: skip
+    if missing:
+        raise RuntimeError(f"{name}: after the merge {len(missing)} files are not in the keeper "
+                           f"with their md5 (e.g. {missing[:3]}); nothing renamed")  # fmt: skip
+    stamp = stamp or time.strftime("%Y%m%d-%H%M%S")
+    for c in copies:
+        if c["id"] != keep:
+            api.rename(c["id"], f"{name}-duplicate-{stamp}")
+    return {
+        "name": name,
+        "copies": len(copies),
+        "keeper": keep,
+        "moved": len(plan),
+        "verified_duplicates_left": len(dupes),
+        "files": len(merged),
+        "state": "merged",
+    }
+
+
 class DriveMirror:
     """Local mirror of the Drive data folder. `runner` is subprocess.run (replaced in tests)."""
 
@@ -397,12 +548,15 @@ class DriveMirror:
         never_push=(),
         runner=subprocess.run,
         packed=None,
+        api=None,
+        root_id=None,
     ):
         self.rclone, self.conf, self.remote = str(rclone), str(conf), remote
         self.root = Path(local_root)
         self.flags, self.never_push, self.runner = list(flags), tuple(never_push), runner
         self.packed = {k: (v or {}) for k, v in (packed or {}).items()}
         self.seeded: list[str] = []  # packed folders pulled loose: their new packs go to Drive
+        self.api, self.root_id = api, root_id  # DriveAPI: folders checked by id (no duplicates)
         self._seen: dict[str, dict] = {}
 
     def _rc(self, *args: str, extra: bool = True) -> subprocess.CompletedProcess:
@@ -440,20 +594,30 @@ class DriveMirror:
         s = json.loads(p.stdout)
         return {"files": s["count"], "gb": round(s["bytes"] / 1e9, 3)}
 
-    def pull(self, rel: str, files: list[str] | None = None) -> dict:
+    def pull(self, rel: str, files: list[str] | None = None, required: bool = False) -> dict:
         """Drive -> mirror. `files` (names relative to `rel`) restricts a folder pull. A packed
-        folder is rebuilt from its packs (all of them; `files` is ignored)."""
+        folder is rebuilt from its packs (all of them; `files` is ignored); with `required`, a
+        packed folder without packs on Drive raises instead of being pulled file by file."""
         if rel in self.packed:
-            return self._pull_packed(rel)
+            return self._pull_packed(rel, required)
         return self._pull(rel, files)
 
-    def _pull_packed(self, rel: str) -> dict:
+    def unique(self, rel: str) -> None:
+        """Raise if any folder on the path `rel` exists twice on Drive (needs `api`)."""
+        if self.api is not None:
+            find_unique(self.api, self.root_id, rel)
+
+    def _pull_packed(self, rel: str, required: bool = False) -> dict:
         t0, prel = time.time(), packs_rel(rel)
+        self.unique(prel)
         if self.kind(prel) == "dir":
             self._pull(prel)
             out = unpack(self.root / prel, self.root / rel)
             return {"path": rel, "state": "unpacked", **out,
                     "minutes": round((time.time() - t0) / 60, 1)}  # fmt: skip
+        if required:
+            raise RuntimeError(f"no packs of {rel} on Drive ({prel}): this sequence needs them; "
+                               "it does not fall back to pulling single files")  # fmt: skip
         if self.packed[rel].get("loose", "pull") == "ignore":
             return {"path": rel, "state": "no packs on Drive (loose files there are not used)"}
         out = self._pull(rel)
@@ -528,6 +692,18 @@ class DriveMirror:
         return {"path": rel, "state": "pushed packs", "new_files": sum(s["files"] for s in shards),
                 "new_shards": len(shards)}  # fmt: skip
 
+    def make_dirs(self, rels: list[str]) -> None:
+        """Create the Drive folders the sync threads write to, one after another, before they start:
+        two threads creating the same new folder at once gave Drive two `packs` folders."""
+        for rel in rels:
+            if (self.root / rel).is_file():
+                rel = rel.rsplit("/", 1)[0] if "/" in rel else ""
+            if rel:
+                p = self._rc("mkdir", self._r(rel), extra=False)
+                if p.returncode:
+                    raise RuntimeError(f"rclone mkdir {rel}: {p.stderr.strip()[-500:]}")
+                self.unique(rel)
+
     def md5(self, rel: str) -> str:
         p = self._rc("md5sum", self._r(rel), extra=False)
         if p.returncode:
@@ -541,6 +717,8 @@ class DriveMirror:
         body runs; then a final push of everything with retries. The final push runs also when
         the body raises; its failure is raised loudly."""
         jobs = [(r, self.push) for r in rels] + [(r, self.push_packs) for r in packs]
+        self.make_dirs([packs_rel(r) if r in self.packed else r for r in rels]
+                       + [packs_rel(r) for r in packs])  # fmt: skip
         state = {"pushes": 0, "errors": [], "last_ok": {}}
         stop, lock = threading.Event(), threading.Lock()
 

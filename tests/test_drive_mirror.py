@@ -403,3 +403,143 @@ def test_real_rclone_packed_folders(tmp_path):
     assert got["state"] == "unpacked" and got["written"] == 1
     for rel in ("poses/v1/w2.npz", "poses/v2/w5.npz"):
         assert (tmp_path / "b" / rel).read_bytes() == (tmp_path / "a" / rel).read_bytes()
+
+
+# ------------------------------------------------------------------ duplicate folders, by id
+
+
+class FakeDrive:
+    """Drive by id: folders may share a name, as on 2026-12-10 (two `packs`)."""
+
+    def __init__(self):
+        self.items, self.n, self.calls = {}, 0, []
+
+    def add(self, parent, name, md5=None):
+        self.n += 1
+        fid = f"id{self.n}"
+        mime = dm.FOLDER if md5 is None else "application/x-tar"
+        self.items[fid] = {"id": fid, "name": name, "mimeType": mime, "parent": parent,
+                           "md5Checksum": md5, "size": None if md5 is None else "10"}  # fmt: skip
+        return fid
+
+    def children(self, folder_id):
+        return [dict(v) for v in self.items.values() if v["parent"] == folder_id]
+
+    def move(self, file_id, old_parent, new_parent):
+        assert self.items[file_id]["parent"] == old_parent
+        self.calls.append(("move", file_id))
+        self.items[file_id]["parent"] = new_parent
+
+    def rename(self, file_id, name):
+        self.calls.append(("rename", file_id))
+        self.items[file_id]["name"] = name
+
+
+def _two_packs():
+    d = FakeDrive()
+    keep = d.add("root", "packs")  # poses + 3 annotation shards (the run's folder)
+    poses = d.add(keep, "poses")
+    for v in ("rtmpose-m-v1", "rtmpose-m-v2"):
+        f = d.add(poses, v)
+        for i in range(6):
+            d.add(f, f"{v}-{i}.tar", md5=f"{v}{i}")
+    meva_k = d.add(keep, "meva-data-repo")
+    for i in (2, 6, 12):
+        d.add(meva_k, f"m{i}.tar", md5=f"m{i}")
+    other = d.add("root", "packs")  # all 13 annotation shards
+    meva_o = d.add(other, "meva-data-repo")
+    for i in range(13):
+        d.add(meva_o, f"m{i}.tar", md5=f"m{i}")
+    d.add("root", "labels")
+    return d, keep, other
+
+
+def test_duplicate_folders_are_merged_by_id_and_nothing_is_deleted():
+    d, keep, other = _two_packs()
+    with pytest.raises(RuntimeError, match="2 folders 'packs'"):
+        dm.find_unique(d, "root", "packs/poses/rtmpose-m-v2")
+    n_files = sum(1 for v in d.items.values() if v["mimeType"] != dm.FOLDER)
+    out = dm.reconcile_duplicates(d, "root", stamp="T")
+    assert out == {"name": "packs", "copies": 2, "keeper": keep, "moved": 10,
+                   "verified_duplicates_left": 3, "files": 25, "state": "merged"}  # fmt: skip
+    assert sum(1 for v in d.items.values() if v["mimeType"] != dm.FOLDER) == n_files  # no deletes
+    assert d.items[other]["name"] == "packs-duplicate-T"
+    meva = dm.find_unique(d, "root", "packs/meva-data-repo")
+    assert sorted(c["name"] for c in d.children(meva)) == sorted(f"m{i}.tar" for i in range(13))
+    assert dm.find_unique(d, "root", "packs/poses/rtmpose-m-v2")
+    assert dm.reconcile_duplicates(d, "root")["state"] == "unique"  # idempotent
+
+
+def test_reconcile_moves_nothing_when_a_shared_path_differs():
+    d, keep, other = _two_packs()
+    clash = next(v for v in d.items.values() if v["name"] == "m2.tar" and v["parent"] != keep
+                 and d.items[v["parent"]]["parent"] == other)  # fmt: skip
+    clash["md5Checksum"] = "different"
+    with pytest.raises(RuntimeError, match="different content"):
+        dm.reconcile_duplicates(d, "root")
+    assert d.calls == []
+
+
+def test_a_folder_missing_in_the_keeper_moves_whole():
+    d = FakeDrive()
+    a = d.add("root", "packs")
+    for i in range(3):
+        d.add(d.add(a, f"p{i}"), "x.tar", md5=f"x{i}")
+    b = d.add("root", "packs")
+    sub = d.add(b, "meva-data-repo")
+    for i in range(2):
+        d.add(sub, f"m{i}.tar", md5=f"m{i}")
+    out = dm.reconcile_duplicates(d, "root", stamp="T")
+    assert out["moved"] == 2 and d.calls[0] == ("move", sub) and len(d.calls) == 2  # + rename
+    assert d.items[sub]["parent"] == a
+
+
+def test_required_packs_never_fall_back_to_single_files(tmp_path):
+    fake = FakeRclone({"poses/rtmpose-m-v2": "dir"})  # loose files only, no packs
+    m = dm.DriveMirror("rclone", "c.conf", "g", tmp_path / "data", [], [], runner=fake,
+                       packed={"poses/rtmpose-m-v2": {"loose": "pull"}})  # fmt: skip
+    with pytest.raises(RuntimeError, match="does not fall back"):
+        m.pull("poses/rtmpose-m-v2", required=True)
+    assert not any(c[3] == "copy" for c in fake.cmds)
+
+
+def test_sync_creates_its_drive_folders_one_by_one_before_the_threads(tmp_path):
+    fake = FakeRclone()
+    m = dm.DriveMirror("rclone", "c.conf", "g", tmp_path / "data", [], [], runner=fake,
+                       packed={"poses/v2": {"loose": "ignore"}})  # fmt: skip
+    (tmp_path / "data/results").mkdir(parents=True)
+    with m.autosync(["poses/v2", "results"], every_s=60, retry_s=0):
+        pass
+    mk = [c[4] for c in fake.cmds if c[3] == "mkdir"]
+    assert mk[:2] == ["g:packs/poses/v2", "g:results"]
+    first_copy = next(i for i, c in enumerate(fake.cmds) if c[3] in ("copy", "copyto"))
+    assert all(c[3] == "mkdir" for c in fake.cmds[:2]) and first_copy >= 2
+
+
+def test_drive_api_moves_and_renames_by_id_with_rclones_token(tmp_path):
+    token = json.dumps({"access_token": "AT", "refresh_token": "RT"})
+    conf = dm.write_rclone_conf(tmp_path / "r.conf", "g", "ROOT", token)
+    seen, ran = [], []
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(req, timeout):
+        seen.append((req.get_method(), req.full_url, req.get_header("Authorization"), req.data))
+        if req.get_method() == "GET":
+            return Resp(json.dumps({"files": [{"id": "a", "name": "packs"}]}).encode())
+        return Resp(b"{}")
+
+    api = dm.DriveAPI("rclone", conf, "g", runner=lambda c, **k: ran.append(c), opener=opener)
+    assert api.children("ROOT")[0]["id"] == "a"
+    api.move("f1", "old", "new")
+    api.rename("a", "packs-duplicate-T")
+    assert len(ran) == 1 and ran[0][3] == "lsf"  # one rclone call refreshes the token
+    assert all(s[2] == "Bearer AT" for s in seen)
+    assert "%27ROOT%27+in+parents" in seen[0][1] or "%27ROOT%27%20in%20parents" in seen[0][1]
+    assert seen[1][0] == "PATCH" and "addParents=new&removeParents=old" in seen[1][1]
+    assert seen[2][0] == "PATCH" and json.loads(seen[2][3]) == {"name": "packs-duplicate-T"}

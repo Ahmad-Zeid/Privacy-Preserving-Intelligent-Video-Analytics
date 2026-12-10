@@ -18,6 +18,15 @@ mirror of the Drive folder `faceblind-va/data` kept with rclone:
   `poses/rtmpose-m-v1` and `meva-data-repo` have no packs until the first data-v2 run pulls them
   file by file (~40 min) and pushes their packs; later runs pull the packs in about a minute. The
   single files of `poses/rtmpose-m-v2` on Drive (that killed run's partial upload) are not used;
+- Drive allows two folders with the same name, and rclone then resolves a path to either one.
+  On 2026-12-10, two sync threads each created `packs`. Every session now:
+  - first merges same-named `packs` folders by id. Files are moved, not copied, and every file
+    must end up in the kept folder with its md5. Nothing is deleted; the emptied copy is renamed
+    `packs-duplicate-<time>`.
+  - creates the folders it writes to one after another, before the sync threads start.
+  - refuses any path that still exists twice.
+  After data-v2, sequences read pose archives only: a missing archive stops the run instead of
+  falling back to 27k single files;
 - `rclone copy` only: nothing on Drive is deleted, and read-only folders (`meva-data-repo`,
   `poses/rtmpose-m-v1`, superseded results and runs) are never written.
 
@@ -98,3 +107,16 @@ lock left by a killed session is taken over after 10 minutes.
   `rclone authorize drive <id> <secret>`). It uploads faster than rclone's shared client.
 - Person crops appear only in the interactive visual session; `person-images` outputs are stripped
   from every executed notebook, as on Colab.
+
+## Moving P1's data to your own Drive
+
+`faceblind-va/data` belongs to Nour. Everything P1 wrote there is yours (`meva-data-repo`,
+`manifests`, `poses`, `packs`, `results`, `runs`, `wandb`); only `labels` is hers. Move it when no
+Kaggle session is running:
+1. In your My Drive, create `faceblind-va-p1/data`, open it and copy its id from the URL.
+2. In Nour's `data`, select every folder you own (not `labels`), then **Move** them to
+   `faceblind-va-p1/data`. Drive moves them in place: same ids, nothing copied or re-uploaded.
+3. Kaggle > Add-ons > Secrets: set `DRIVE_DATA_FOLDER_ID` to the new id. Paths inside stay the
+   same, so no code or config changes.
+4. If teammates read `meva-data-repo` or `manifests`, share `faceblind-va-p1/data` with them
+   (Viewer).
