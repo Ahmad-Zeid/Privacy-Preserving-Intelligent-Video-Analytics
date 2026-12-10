@@ -170,3 +170,25 @@ def run_sequence(
     status["ok"] = all(s["state"] == "ok" for s in steps)
     write()
     return status
+
+
+def preflight(work_dir: str | Path, kernel_name: str = "python3") -> dict:
+    """Seconds, before any long download: run a two-cell notebook through `run_sequence` itself
+    (nbclient version, kernel start, the cell hook, status.json, the executed copy) and check the
+    hook saw both cells and the second cell's output arrived. Raises if anything is off."""
+    import nbclient
+    import nbformat
+
+    work = Path(work_dir)
+    work.mkdir(parents=True, exist_ok=True)
+    nb = nbformat.v4.new_notebook()
+    nb.cells = [nbformat.v4.new_code_cell("x = 20"), nbformat.v4.new_code_cell("print(x + 22)")]
+    nbformat.write(nb, str(work / "preflight.ipynb"))
+    status = run_sequence(["preflight.ipynb"], work, work / "out", kernel_name=kernel_name,
+                          save_every_s=60)  # fmt: skip
+    step = status["steps"][0]
+    done = nbformat.read(str(work / "out/01-preflight.ipynb"), as_version=4)
+    printed = "".join(o.get("text", "") for o in done.cells[1].get("outputs", []))
+    if not (status["ok"] and step.get("cells_run") == 2 and printed.strip() == "42"):
+        raise RuntimeError(f"nbclient {nbclient.__version__} preflight failed: {step}, {printed!r}")
+    return {"nbclient": nbclient.__version__, "cells_run": 2, "seconds": step["duration_s"]}

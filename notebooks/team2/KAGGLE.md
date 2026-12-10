@@ -7,8 +7,17 @@ logic are the same as on Colab; `hz-p1-driver.ipynb` still works when Colab is b
 **How data moves.** Kaggle cannot mount Drive. `DATA_ROOT` on Kaggle is `/tmp/p1/data`, a local
 mirror of the Drive folder `faceblind-va/data` kept with rclone:
 - before a sequence: pull only what it reads (`pull` lists in `kaggle.yaml`);
-- while it runs: push its outputs to Drive every 5 minutes, and once more at the end, also after
-  a failure. A killed session loses at most 5 minutes; rerunning the same sequence resumes from Drive;
+- while it runs: push its outputs to Drive every 2 minutes, each path in its own thread (status and
+  gate files never wait behind poses), and once more at the end, also after a failure. A killed
+  session loses at most 2 minutes; rerunning the same sequence resumes from Drive;
+- pose folders and the annotations (`packed` in `kaggle.yaml`) travel as tar shards under
+  `packs/<folder>/` on Drive, each with a sha256 per file that is checked before a file is placed.
+  Drive accepts only a few new files per second: 22k single pose files took ~4 h to upload (run
+  20261210-000359, killed before any extracted pose reached Drive); a 2,000-file shard takes
+  seconds. New poses are packed newest first, so extracted poses go up before reusable copies.
+  `poses/rtmpose-m-v1` and `meva-data-repo` have no packs until the first data-v2 run pulls them
+  file by file (~40 min) and pushes their packs; later runs pull the packs in about a minute. The
+  single files of `poses/rtmpose-m-v2` on Drive (that killed run's partial upload) are not used;
 - `rclone copy` only: nothing on Drive is deleted, and read-only folders (`meva-data-repo`,
   `poses/rtmpose-m-v1`, superseded results and runs) are never written.
 
@@ -41,7 +50,7 @@ On Kaggle:
 | `SEQUENCE` (cell 1) | Accelerator | How | Time | GPU hours |
 |---|---|---|---|---|
 | `smoke` | None | Run all | ~5 min | 0 |
-| `data-v2` | None | Save Version > Save & Run All (Commit) | ~4-6 h | 0 |
+| `data-v2` | None | Save Version > Save & Run All (Commit) | ~3-5 h | 0 |
 | `visual` | None | Run all, interactive (below) | ~15 min | 0 |
 | `thinning-checks` | GPU T4 | Save & Run All | ~45 min | ~0.75 |
 | `thinning` | GPU T4 | Save & Run All | ~5 h | ~5 |
@@ -51,9 +60,10 @@ On Kaggle:
    one RTMPose inference, git state, the CPU tests (including real rclone), disk, RAM and GPU.
    Expect `smoke test passed`. Do not launch data-v2 otherwise.
 2. **data-v2**: progress is on Drive while it runs:
-   `results/p1-driver/<time>-data-v2-kaggle/status.json` and the executed notebook (every 5 min),
-   `poses/rtmpose-m-v2/` growing, then `results/data-v2/<run>/gate.json`. Most of the time is
-   pose extraction and the upload of ~27k pose files (Drive accepts a few new files per second).
+   `results/p1-driver/<time>-data-v2-kaggle/status.json` and the executed notebook (every 2 min),
+   `results/data-v2/<run>/gate.json`, and new shards in `packs/poses/rtmpose-m-v2/`. Before any
+   download, the driver runs a two-cell notebook through nbclient (seconds), and refuses a stale
+   checkout (`STALE CODE`). Most of the time is the one-time v1 pull and pose extraction.
 3. **visual**: interactive only (the driver refuses Save & Run All). Run all: cell 4 shows the
    blurred crops and cell 5 stops on purpose. Look at every crop, set `VISUAL_OK = True` (or
    `False`) in cell 5 and run it; it signs `gate.json` and pushes it. Then **Edit > Clear All

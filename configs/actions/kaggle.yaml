@@ -4,19 +4,25 @@
 # folder (`local_root`/data). Each sequence pulls only what it reads and pushes its outputs back to
 # Drive every `sync_every_s` while it runs, and once more at the end.
 # rclone `copy` only: nothing on Drive is ever deleted, and `never_push` folders are never written.
+# `packed` folders travel as tar shards under packs/<folder>/ (sha256 per file), not file by file.
 local_root: /tmp/p1 # repo, data mirror, pose cache, rclone; outside /kaggle/working (not saved)
 remote: gdrive # rclone remote whose root is the Drive folder faceblind-va/data
 rclone:
   version: v1.68.2 # linux-amd64 zip from rclone.org, else GitHub, checked against SHA256SUMS; else apt-get
   flags:
-    - --transfers=8
-    - --checkers=16
+    - --transfers=16
+    - --checkers=32
     - --fast-list
     - --drive-pacer-min-sleep=10ms
     - --drive-pacer-burst=200
     - --retries=5
     - --low-level-retries=20
-sync_every_s: 300
+sync_every_s: 120 # each pushed path in its own thread: status never waits behind poses
+packed: # Drive accepts a few new files per second: 22k loose pose files took ~4 h (run 20261210-000359)
+  poses/rtmpose-m-v1: {loose: pull} # no packs yet: pulled file by file once (~40 min), packed, pushed
+  meva-data-repo: {loose: pull} # same
+  poses/rtmpose-m-v2: {loose: ignore} # loose files on Drive are a partial upload: data-v2 rebuilds
+  # them (migration ~2 min, extraction resumes from the packs); later sequences pull the packs
 # Kaggle Secrets (Add-ons > Secrets, attached to the notebook). Never printed or written to output.
 secrets:
   drive_token: RCLONE_DRIVE_TOKEN # JSON printed by `rclone authorize drive`
@@ -46,7 +52,7 @@ sequences: # pull: Drive -> local before the run; push: local -> Drive during an
       - manifests # P2's manifest v2 (pinned; the gate asserts its sha256)
       - results/p1.0/manifest # v1 manifest (P1.0's copy)
       - poses/rtmpose-m-v1
-      - poses/rtmpose-m-v2 # resume
+      - poses/rtmpose-m-v2 # resume: extracted poses from earlier runs' packs
       - results/data-v2 # earlier gate runs
     push: [poses/rtmpose-m-v2, results/data-v2, results/p1-driver, wandb]
     min_free_gb: 15

@@ -8,7 +8,16 @@ DATA_ROOT there is a local mirror of that folder kept with rclone:
 - `autosync(rels)` pushes the sequence's outputs back every `every_s` while it runs, and once more
   when it ends (also on failure), so a killed session loses at most one interval;
 - only `rclone copy` / `copyto` are used: nothing on Drive is deleted, and `never_push` folders
-  (read-only inputs, superseded results) are refused.
+  (read-only inputs, superseded results) are refused;
+- `packed` folders (tens of thousands of small pose files) travel as tar shards under
+  `packs/<folder>/` on Drive instead of one file at a time: Drive accepts only a few new files per
+  second, so 22k loose files took ~4 h to upload (run 20261210-000359) and a shard of 2,000 takes
+  seconds. Each shard carries a sha256 per file; `unpack` checks every file against it (and every
+  .npz as a zip) before it is placed. `pack_new` packs only files not yet packed with the same
+  sha256, newest first, so freshly extracted poses go up before reusable copies. A folder with no
+  packs on Drive is pulled file by file once (`loose: pull`) and packed for the next run, or left
+  to the run to rebuild (`loose: ignore`). The loose folder on Drive itself is never written;
+- each pushed path syncs in its own thread, so status and gate files never wait behind poses.
 
 The notebooks are unchanged apart from reading DATA_ROOT, the repo folder and the pose cache from
 the environment when the driver launches them. Fingerprints, gates, locks and resumability are the
@@ -26,6 +35,7 @@ import json
 import os
 import shutil
 import subprocess
+import tarfile
 import threading
 import time
 import urllib.request
@@ -40,6 +50,9 @@ RCLONE_SOURCES = (  # same release files; the second is GitHub's copy of the rel
     "https://github.com/rclone/rclone/releases/download/{v}",
 )
 MISSING_CODES = (3, 4)  # rclone: directory not found, file not found
+PACKS = "packs"  # packs/<folder>/<shard>.tar on Drive and in the mirror
+INDEX = "_index.json"  # last member of every shard: {name: {"sha256", "size"}}
+SYNC_FORMAT = 2  # 2 = packed pose folders, one sync thread per path (the drivers check this)
 
 
 # ------------------------------------------------------------------ config and environment
@@ -70,6 +83,12 @@ def check_config(cfg: dict) -> None:
             for ro in cfg.get("never_push", []):
                 if _under(rel, ro) or _under(ro, rel):
                     problems.append(f"{name}: pushes {rel}, which overlaps read-only {ro}")
+    for rel, opt in (cfg.get("packed") or {}).items():
+        if not _rel_ok(rel) or (opt or {}).get("loose", "pull") not in ("pull", "ignore"):
+            problems.append(f"packed {rel!r}: a relative folder with loose: pull | ignore")
+        for ro in cfg.get("never_push", []):
+            if _under(packs_rel(rel), ro) or _under(ro, packs_rel(rel)):
+                problems.append(f"packs of {rel} would be written inside read-only {ro}")
     if problems:
         raise ValueError("; ".join(problems))
 
@@ -220,15 +239,171 @@ def write_rclone_conf(
     return path
 
 
+# ------------------------------------------------------------------ packs (tar shards)
+
+
+class PackError(RuntimeError):
+    pass
+
+
+def packs_rel(rel: str) -> str:
+    return f"{PACKS}/{rel}"
+
+
+def _sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+
+
+def _npz_ok(data: bytes) -> bool:
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return z.testzip() is None
+    except (zipfile.BadZipFile, OSError, EOFError):
+        return False
+
+
+def _in_progress(name: str) -> bool:  # temp files of cache_poses, migrate and rclone
+    return name.endswith((".part", ".tmp")) or ".tmp." in name
+
+
+def shard_index(shard: str | Path) -> dict:
+    with tarfile.open(shard) as t:
+        return json.load(t.extractfile(t.getmember(INDEX)))
+
+
+def packed_files(packs_dir: str | Path) -> dict[str, tuple[Path, str]]:
+    """name -> (shard, sha256) of its latest packed version (shards in name order, later wins)."""
+    out = {}
+    for shard in sorted(Path(packs_dir).glob("*.tar")):
+        out.update({n: (shard, e["sha256"]) for n, e in shard_index(shard).items()})
+    return out
+
+
+def pack_new(
+    src_dir: str | Path,
+    packs_dir: str | Path,
+    max_files: int = 2000,
+    max_bytes: int = 256 << 20,
+    settle_s: float = 10,
+    seen: dict | None = None,
+) -> list[dict]:
+    """New shards in `packs_dir` holding every file under `src_dir` that is not packed yet with the
+    same sha256, newest first. Skipped until a later call: temp files, files modified in the last
+    `settle_s` seconds, and .npz files that are not a complete zip (still being written).
+    `seen` (name -> (size, mtime_ns, sha256)) spares re-hashing unchanged files between calls."""
+    src, packs = Path(src_dir), Path(packs_dir)
+    packs.mkdir(parents=True, exist_ok=True)
+    have = {n: sha for n, (_, sha) in packed_files(packs).items()}
+    seen = {} if seen is None else seen
+    now, new = time.time(), []
+    for p in src.rglob("*"):
+        name = p.relative_to(src).as_posix()
+        if not p.is_file() or _in_progress(p.name):
+            continue
+        st = p.stat()
+        if now - st.st_mtime < settle_s:
+            continue
+        key = (st.st_size, st.st_mtime_ns)
+        if seen.get(name, (None, None, None))[:2] != key:
+            seen[name] = (*key, _sha256(p))
+        if have.get(name) != seen[name][2]:
+            if p.suffix == ".npz" and not _npz_ok(p.read_bytes()):
+                seen.pop(name)  # still being written: next call
+                continue
+            new.append((st.st_mtime, name, p, seen[name][2]))
+    new.sort(key=lambda x: (-x[0], x[1]))
+    groups, size = [], 0  # at most max_files files and about max_bytes per shard
+    for item in new:
+        if not groups or len(groups[-1]) >= max_files or size >= max_bytes:
+            groups.append([])
+            size = 0
+        groups[-1].append(item)
+        size += item[2].stat().st_size
+    stamp, shards, seq = time.strftime("%Y%m%d-%H%M%S"), [], 0
+    for group in groups:
+        while (packs / f"{stamp}-{seq:04d}.tar").exists():
+            seq += 1
+        dst = packs / f"{stamp}-{seq:04d}.tar"
+        tmp, index = dst.with_name(dst.name + ".part"), {}
+        with tarfile.open(tmp, "w") as t:
+            for mtime, name, p, sha in group:
+                data = p.read_bytes()
+                bad_npz = p.suffix == ".npz" and not _npz_ok(data)
+                if hashlib.sha256(data).hexdigest() != sha or bad_npz:
+                    seen.pop(name, None)  # changed while packing: next call
+                    continue
+                info = tarfile.TarInfo(name)
+                info.size, info.mtime = len(data), int(mtime)
+                t.addfile(info, io.BytesIO(data))
+                index[name] = {"sha256": sha, "size": len(data)}
+            blob = json.dumps(index).encode()
+            info = tarfile.TarInfo(INDEX)
+            info.size = len(blob)
+            t.addfile(info, io.BytesIO(blob))
+        if not index:
+            tmp.unlink()
+            continue
+        tmp.replace(dst)
+        shards.append({"shard": dst.name, "files": len(index)})
+    return shards
+
+
+def unpack(packs_dir: str | Path, dst_dir: str | Path) -> dict:
+    """Every packed file into `dst_dir` (latest version of each name). Each file's sha256 must equal
+    its shard's index and each .npz must be a valid zip, or nothing more is written (PackError).
+    A file already in `dst_dir` with the expected sha256 is kept as is."""
+    dst_dir = Path(dst_dir)
+    latest = packed_files(packs_dir)
+    by_shard: dict[Path, list[str]] = {}
+    for name, (shard, _) in latest.items():
+        by_shard.setdefault(shard, []).append(name)
+    written = kept = 0
+    for shard, names in sorted(by_shard.items()):
+        with tarfile.open(shard) as t:
+            for name in names:
+                if name.startswith("/") or ".." in Path(name).parts or name == INDEX:
+                    raise PackError(f"{shard.name}: unsafe member {name!r}")
+                sha, dst = latest[name][1], dst_dir / name
+                if dst.exists() and _sha256(dst) == sha:
+                    kept += 1
+                    continue
+                data = t.extractfile(name).read()
+                if hashlib.sha256(data).hexdigest() != sha:
+                    raise PackError(f"{shard.name}: {name} does not match its sha256")
+                if dst.suffix == ".npz" and not _npz_ok(data):
+                    raise PackError(f"{shard.name}: {name} is not a valid npz")
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                tmp = dst.with_name(dst.name + ".part")
+                tmp.write_bytes(data)
+                tmp.replace(dst)
+                written += 1
+    return {"files": len(latest), "written": written, "kept": kept, "shards": len(by_shard)}
+
+
 class DriveMirror:
     """Local mirror of the Drive data folder. `runner` is subprocess.run (replaced in tests)."""
 
     def __init__(
-        self, rclone, conf, remote, local_root, flags=(), never_push=(), runner=subprocess.run
+        self,
+        rclone,
+        conf,
+        remote,
+        local_root,
+        flags=(),
+        never_push=(),
+        runner=subprocess.run,
+        packed=None,
     ):
         self.rclone, self.conf, self.remote = str(rclone), str(conf), remote
         self.root = Path(local_root)
         self.flags, self.never_push, self.runner = list(flags), tuple(never_push), runner
+        self.packed = {k: (v or {}) for k, v in (packed or {}).items()}
+        self.seeded: list[str] = []  # packed folders pulled loose: their new packs go to Drive
+        self._seen: dict[str, dict] = {}
 
     def _rc(self, *args: str, extra: bool = True) -> subprocess.CompletedProcess:
         cmd = [self.rclone, "--config", self.conf, *args, *(self.flags if extra else [])]
@@ -266,7 +441,30 @@ class DriveMirror:
         return {"files": s["count"], "gb": round(s["bytes"] / 1e9, 3)}
 
     def pull(self, rel: str, files: list[str] | None = None) -> dict:
-        """Drive -> mirror. `files` (names relative to `rel`) restricts a folder pull."""
+        """Drive -> mirror. `files` (names relative to `rel`) restricts a folder pull. A packed
+        folder is rebuilt from its packs (all of them; `files` is ignored)."""
+        if rel in self.packed:
+            return self._pull_packed(rel)
+        return self._pull(rel, files)
+
+    def _pull_packed(self, rel: str) -> dict:
+        t0, prel = time.time(), packs_rel(rel)
+        if self.kind(prel) == "dir":
+            self._pull(prel)
+            out = unpack(self.root / prel, self.root / rel)
+            return {"path": rel, "state": "unpacked", **out,
+                    "minutes": round((time.time() - t0) / 60, 1)}  # fmt: skip
+        if self.packed[rel].get("loose", "pull") == "ignore":
+            return {"path": rel, "state": "no packs on Drive (loose files there are not used)"}
+        out = self._pull(rel)
+        if out["state"] == "pulled":  # once: packed here, pushed by autosync(packs=seeded)
+            shards = pack_new(self.root / rel, self.root / prel, settle_s=0,
+                              seen=self._seen.setdefault(rel, {}))  # fmt: skip
+            self.seeded.append(rel)
+            out["packed_now"] = sum(s["files"] for s in shards)
+        return out
+
+    def _pull(self, rel: str, files: list[str] | None = None) -> dict:
         t0, k = time.time(), self.kind(rel)
         local = self.root / rel
         if k is None:
@@ -296,6 +494,8 @@ class DriveMirror:
         """Mirror -> Drive (copy: adds or updates, never deletes)."""
         if any(_under(rel, ro) or _under(ro, rel) for ro in self.never_push):
             raise PermissionError(f"{rel} is read-only on Drive (never_push)")
+        if rel in self.packed:
+            return self.push_packs(rel)
         local = self.root / rel
         if not local.exists():
             return {"path": rel, "state": "nothing local"}
@@ -307,6 +507,27 @@ class DriveMirror:
             raise RuntimeError(f"push {rel} failed: {p.stderr.strip()[-1500:]}")
         return {"path": rel, "state": "pushed"}
 
+    def push_packs(self, rel: str) -> dict:
+        """Pack what is new in the packed folder `rel` and upload the new shards, newest first,
+        then copy the packs folder (shards an earlier failed round left). Only `packs/<rel>` is
+        written on Drive, never `rel` itself."""
+        if rel not in self.packed:
+            raise ValueError(f"{rel} is not a packed folder")
+        local, prel = self.root / rel, packs_rel(rel)
+        if not local.exists():
+            return {"path": rel, "state": "nothing local"}
+        shards = pack_new(local, self.root / prel, seen=self._seen.setdefault(rel, {}))
+        for sh in shards:  # newest files are in the first shard
+            shard = f"{prel}/{sh['shard']}"
+            p = self._rc("copyto", str(self.root / shard), self._r(shard))
+            if p.returncode:
+                raise RuntimeError(f"push {shard} failed: {p.stderr.strip()[-1500:]}")
+        p = self._rc("copy", str(self.root / prel), self._r(prel), "--exclude", "*.part")
+        if p.returncode:
+            raise RuntimeError(f"push {prel} failed: {p.stderr.strip()[-1500:]}")
+        return {"path": rel, "state": "pushed packs", "new_files": sum(s["files"] for s in shards),
+                "new_shards": len(shards)}  # fmt: skip
+
     def md5(self, rel: str) -> str:
         p = self._rc("md5sum", self._r(rel), extra=False)
         if p.returncode:
@@ -314,36 +535,40 @@ class DriveMirror:
         return p.stdout.split()[0]
 
     @contextmanager
-    def autosync(self, rels: list[str], every_s: float, retry_s: float = 10):
-        """Push `rels` every `every_s` in a thread while the body runs, then a final push with
-        retries. The final push runs also when the body raises; its failure is raised loudly."""
-        state = {"pushes": 0, "errors": [], "last_ok": None}
-        stop = threading.Event()
+    def autosync(self, rels: list[str], every_s: float, retry_s: float = 10, packs=()):
+        """Push each of `rels` (and the packs of each folder in `packs`) every `every_s`, each path
+        in its own thread so a slow one (poses) never delays another (status, gate), while the
+        body runs; then a final push of everything with retries. The final push runs also when
+        the body raises; its failure is raised loudly."""
+        jobs = [(r, self.push) for r in rels] + [(r, self.push_packs) for r in packs]
+        state = {"pushes": 0, "errors": [], "last_ok": {}}
+        stop, lock = threading.Event(), threading.Lock()
 
-        def push_all():
-            for rel in rels:
-                self.push(rel)
-
-        def loop():
+        def loop(rel, fn):
             while not stop.wait(every_s):
                 try:
-                    push_all()
-                    state["pushes"] += 1
-                    state["last_ok"] = time.strftime("%H:%M:%S")
+                    fn(rel)
+                    with lock:
+                        state["pushes"] += 1
+                        state["last_ok"][rel] = time.strftime("%H:%M:%S")
                 except Exception as e:  # keep going: the next round or the final push retries
-                    state["errors"].append(f"{time.strftime('%H:%M:%S')} {e}"[:500])
+                    with lock:
+                        state["errors"].append(f"{time.strftime('%H:%M:%S')} {rel}: {e}"[:500])
 
-        th = threading.Thread(target=loop, daemon=True)
-        th.start()
+        threads = [threading.Thread(target=loop, args=j, daemon=True) for j in jobs]
+        for th in threads:
+            th.start()
         try:
             yield state
         finally:
             stop.set()
-            th.join()
+            for th in threads:
+                th.join()
             last = None
             for attempt in range(3):
                 try:
-                    push_all()
+                    for rel, fn in jobs:
+                        fn(rel)
                     state["final"] = "ok"
                     break
                 except Exception as e:

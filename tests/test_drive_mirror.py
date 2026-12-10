@@ -270,3 +270,136 @@ def test_smoke_reports_each_failing_test_from_the_junit_xml(tmp_path):
     ]
     assert f[0]["message"] == "assert 1 == 2" and f[0]["detail"].endswith("E assert 1 == 2")
     assert dm.SMOKE_TESTS[-1] == "tests/test_drive_mirror.py"
+
+
+# ------------------------------------------------------------------ packs (tar shards)
+
+
+def _npz(path, value):
+    import numpy as np
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez_compressed(path, kpts=np.full((2, 17, 3), value, np.float32))
+
+
+def _age(path, seconds):
+    t = path.stat().st_mtime - seconds
+    os.utime(path, (t, t))
+
+
+def test_packs_round_trip_with_a_sha256_per_file_newest_first(tmp_path):
+    src, packs, out = tmp_path / "v2", tmp_path / "packs", tmp_path / "out"
+    for i in range(5):
+        _npz(src / f"w{i}.npz", i)
+        _age(src / f"w{i}.npz", 100 - i)  # w4 newest
+    (src / "manifest.jsonl").write_text("{}\n")
+    _age(src / "manifest.jsonl", 200)
+    (src / "w9.tmp.npz").write_bytes(b"migration temp file")
+    (src / "w8.npz").write_bytes(b"PK\x03\x04 half-written npz")
+    _age(src / "w8.npz", 100)
+    _npz(src / "w7.npz", 7)  # just written: waits for the next round (settle_s)
+    shards = dm.pack_new(src, packs, max_files=2, settle_s=10)
+    assert [s["files"] for s in shards] == [2, 2, 2]
+    first = dm.shard_index(packs / shards[0]["shard"])
+    assert set(first) == {"w4.npz", "w3.npz"}  # newest first: fresh extraction goes up first
+    assert dm.pack_new(src, packs, settle_s=10) == []  # nothing new
+    assert dm.unpack(packs, out) == {"files": 6, "written": 6, "kept": 0, "shards": 3}
+    for n in ["w0.npz", "w4.npz", "manifest.jsonl"]:
+        assert (out / n).read_bytes() == (src / n).read_bytes()
+    assert not (out / "w7.npz").exists() and not (out / "w8.npz").exists()
+    assert not (out / "w9.tmp.npz").exists()
+    assert dm.unpack(packs, out)["kept"] == 6  # resume: verified files are left alone
+    _age(src / "w7.npz", 100)
+    _npz(src / "w0.npz", 99)  # rewritten: packed again, the later shard wins
+    _age(src / "w0.npz", 100)
+    assert sum(s["files"] for s in dm.pack_new(src, packs, settle_s=10)) == 2
+    dm.unpack(packs, out)
+    assert (out / "w0.npz").read_bytes() == (src / "w0.npz").read_bytes()
+    assert (out / "w7.npz").exists()
+
+
+def test_unpack_refuses_a_file_that_does_not_match_its_sha256(tmp_path):
+    import tarfile
+
+    src, packs = tmp_path / "v2", tmp_path / "packs"
+    _npz(src / "w0.npz", 0)
+    _age(src / "w0.npz", 100)
+    shard = packs / dm.pack_new(src, packs)[0]["shard"]
+    index = dm.shard_index(shard)
+    bad = packs / "zz-tampered.tar"
+    with tarfile.open(bad, "w") as t:
+        for name, data in (("w0.npz", b"not the packed bytes"),
+                           (dm.INDEX, json.dumps(index).encode())):  # fmt: skip
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+    with pytest.raises(dm.PackError, match="sha256"):
+        dm.unpack(packs, tmp_path / "out")
+
+
+def test_autosync_pushes_each_path_in_its_own_thread(tmp_path):
+    import time
+
+    class SlowPoses(FakeRclone):
+        def __call__(self, cmd, **kw):
+            if cmd[3] == "copy" and cmd[5] == "g:slow":
+                time.sleep(1.0)  # a long pose upload
+            return super().__call__(cmd, **kw)
+
+    fake = SlowPoses()
+    m = _mirror(tmp_path, fake)
+    for rel in ("slow", "results"):
+        (tmp_path / "data" / rel).mkdir(parents=True)
+    with m.autosync(["slow", "results"], every_s=0.05, retry_s=0):
+        time.sleep(0.6)
+    status = [c for c in fake.cmds if c[3] == "copy" and c[5] == "g:results"]
+    assert len(status) >= 4  # status kept going while poses were uploading
+
+
+def test_packed_config_keeps_packs_out_of_read_only_folders():
+    cfg = dm.load_config(CFG)
+    assert cfg["packed"]["poses/rtmpose-m-v2"]["loose"] == "ignore"
+    bad = json.loads(json.dumps(cfg))
+    bad["never_push"].append("packs")
+    with pytest.raises(ValueError, match="read-only"):
+        dm.check_config(bad)
+
+
+@pytest.mark.skipif(shutil.which("rclone") is None, reason="rclone not installed")
+def test_real_rclone_packed_folders(tmp_path):
+    drive = tmp_path / "drive"
+    for i in range(3):
+        _npz(drive / f"poses/v1/w{i}.npz", i)
+    conf = tmp_path / "rclone.conf"
+    conf.write_text("[drv]\ntype = local\n")
+
+    def run_in_drive(cmd, **kw):
+        return subprocess.run(cmd, cwd=drive, **kw)
+
+    packed = {"poses/v1": {"loose": "pull"}, "poses/v2": {"loose": "ignore"}}
+
+    def mirror(root):
+        return dm.DriveMirror(shutil.which("rclone"), conf, "drv", root, ["--retries=1"],
+                              ["poses/v1"], runner=run_in_drive, packed=packed)  # fmt: skip
+
+    m = mirror(tmp_path / "a")
+    first = m.pull("poses/v1")  # no packs on Drive: loose once, packed here
+    assert first["state"] == "pulled" and first["packed_now"] == 3 and m.seeded == ["poses/v1"]
+    assert m.pull("poses/v2")["state"].startswith("no packs")
+    with pytest.raises(PermissionError):
+        m.push("poses/v1")  # the loose read-only folder is never written
+    _npz(tmp_path / "a/poses/v2/w5.npz", 5)
+    _age(tmp_path / "a/poses/v2/w5.npz", 100)
+    with m.autosync(["poses/v2"], every_s=60, retry_s=0, packs=m.seeded) as st:
+        pass
+    assert st["final"] == "ok"
+    assert len(list((drive / "packs/poses/v1").glob("*.tar"))) == 1
+    assert not (drive / "poses/v2").exists()  # v2 goes up only as packs
+    assert sorted(p.name for p in (drive / "poses/v1").iterdir()) == ["w0.npz", "w1.npz", "w2.npz"]
+
+    n = mirror(tmp_path / "b")  # next session: packs only, every file checked
+    assert n.pull("poses/v1")["state"] == "unpacked" and n.seeded == []
+    got = n.pull("poses/v2")
+    assert got["state"] == "unpacked" and got["written"] == 1
+    for rel in ("poses/v1/w2.npz", "poses/v2/w5.npz"):
+        assert (tmp_path / "b" / rel).read_bytes() == (tmp_path / "a" / rel).read_bytes()
