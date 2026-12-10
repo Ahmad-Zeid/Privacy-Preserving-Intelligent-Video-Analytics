@@ -272,3 +272,32 @@ def test_window_pose_stats_separates_person_like_and_object_like_poses():
     k[:3, :, 2] = 0.1  # an object crop: RTMPose returns low scores
     s = window_pose_stats({"kpts": k, "person_boxes": boxes}, 0.3, 0.1)
     assert s["confident_joints"] == 0 and np.isnan(s["in_box"])
+
+
+def test_g5_tail_rule_gates_changed_windows_and_reports_the_rest():
+    from behavior.actions.data_gate import g5_g6
+
+    th = {"low_conf": 0.2, "max_low_conf_share": 0.05, "min_class_median_conf": 0.35,
+          "min_class_median_confident_joints": 10, "min_class_median_in_box": 0.95,
+          "low_conf_share_gates": "actor_changed"}  # fmt: skip
+
+    def win(conf):
+        return {"split": "val", "label": "exit", "posed_frames": 8, "mean_conf": conf,
+                "confident_joints": 14, "in_box": 1.0, "box_h_over_w": 2.0}  # fmt: skip
+
+    rep = {f"s{i}": win(0.1 if i < 3 else 0.5) for i in range(10)}  # 3 hard windows, unchanged
+    rep.update({f"c{i}": win(0.5) for i in range(10)})
+    groups = {
+        "actor_changed": {f"c{i}" for i in range(10)},
+        "actor_same": {f"s{i}" for i in range(10)},
+    }
+    out = g5_g6(rep, th, groups)
+    assert out["ok"] and out["fails"] == []
+    assert out["reported"] == ["G5 val/exit: 15.0% windows below 0.2",
+                               "G5 val/exit/actor_same: 30.0% windows below 0.2"]  # fmt: skip
+    assert out["table"]["val/exit"]["windows"] == 20  # every window kept
+    assert out["table"]["val/exit/actor_same"]["low_conf_windows"] == 3
+    rep["c0"] = win(0.1)  # a re-extracted window below 0.2: 10 % > 5 % fails the gate
+    assert g5_g6(rep, th, groups)["fails"] == ["G5 val/exit/actor_changed: 10.0% windows below 0.2"]
+    th.pop("low_conf_share_gates")  # without the amendment the split x class tail gates, as before
+    assert not g5_g6(rep, th, groups)["ok"]

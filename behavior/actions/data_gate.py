@@ -297,43 +297,50 @@ def _q(v) -> dict:
 
 def g5_g6(report: dict, th: dict, groups: dict[str, set[str]] | None = None) -> dict:
     """Per split x class (and per extra `groups` of sample ids, e.g. actor changed / unchanged):
-    distributions and the pass/fail rules of configs/actions/data_gate.yaml `thresholds`."""
+    distributions and the pass/fail rules of configs/actions/data_gate.yaml `thresholds`.
+
+    The median rules gate every split x class. The low-score tail rule (share of windows whose
+    mean keypoint score is below `low_conf`) gates the cells of `th["low_conf_share_gates"]` (a
+    group name) when that group is given; every other cell's tail is reported, never dropped
+    (amendment 2026-12-10, docs/results/p1-audit-2026-12-08.md, G5)."""
     cells: dict[str, list[dict]] = defaultdict(list)
     for sid, s in report.items():
         cells[f"{s['split']}/{s['label']}"].append(s)
         for g, ids in (groups or {}).items():
             if sid in ids:
                 cells[f"{s['split']}/{s['label']}/{g}"].append(s)
-    table, fails = {}, []
+    tail_group = th.get("low_conf_share_gates")
+    tail_group = tail_group if tail_group in (groups or {}) else None
+    table, fails, reported = {}, [], []
     for key, ss in sorted(cells.items()):
         posed = [s for s in ss if s["posed_frames"] > 0]
+        low = sum(s["mean_conf"] < th["low_conf"] for s in posed)
         row = {
             "windows": len(ss),
             "no_pose": len(ss) - len(posed),
             "mean_conf": _q([s["mean_conf"] for s in posed]),
-            "low_conf_share": round(
-                float(np.mean([s["mean_conf"] < th["low_conf"] for s in posed])) if posed else 1.0,
-                4,
-            ),
+            "low_conf_windows": int(low),
+            "low_conf_share": round(low / len(posed), 4) if posed else 1.0,
             "confident_joints": _q([s["confident_joints"] for s in posed]),
             "in_box": _q([s["in_box"] for s in posed]),
             "box_h_over_w": _q([s["box_h_over_w"] for s in posed]),
         }
         table[key] = row
-        if key.count("/") == 1:  # pass/fail on split x class only
-            if row["mean_conf"].get("p50", 0) < th["min_class_median_conf"]:
-                fails.append(f"G5 {key}: median mean-conf {row['mean_conf'].get('p50')}")
-            if row["low_conf_share"] > th["max_low_conf_share"]:
-                fails.append(
-                    f"G5 {key}: {row['low_conf_share']:.1%} windows below {th['low_conf']}"
-                )
-            if row["confident_joints"].get("p50", 0) < th["min_class_median_confident_joints"]:
-                fails.append(
-                    f"G6 {key}: median confident joints {row['confident_joints'].get('p50')}"
-                )
-            if row["in_box"].get("p50", 0) < th["min_class_median_in_box"]:
-                fails.append(f"G6 {key}: median in-box share {row['in_box'].get('p50')}")
-    return {"ok": not fails, "fails": fails, "table": table}
+        tail = f"G5 {key}: {row['low_conf_share']:.1%} windows below {th['low_conf']}"
+        tail_over = row["low_conf_share"] > th["max_low_conf_share"]
+        if key.count("/") == 2:  # a group cell: only the tail rule, only for the gating group
+            if tail_over:
+                (fails if key.endswith("/" + str(tail_group)) else reported).append(tail)
+            continue
+        if row["mean_conf"].get("p50", 0) < th["min_class_median_conf"]:
+            fails.append(f"G5 {key}: median mean-conf {row['mean_conf'].get('p50')}")
+        if tail_over:
+            (reported if tail_group else fails).append(tail)
+        if row["confident_joints"].get("p50", 0) < th["min_class_median_confident_joints"]:
+            fails.append(f"G6 {key}: median confident joints {row['confident_joints'].get('p50')}")
+        if row["in_box"].get("p50", 0) < th["min_class_median_in_box"]:
+            fails.append(f"G6 {key}: median in-box share {row['in_box'].get('p50')}")
+    return {"ok": not fails, "fails": fails, "reported": reported, "table": table}
 
 
 # ---------------------------------------------------------------- shortcuts

@@ -35,6 +35,11 @@ thresholds:
   min_class_median_conf: 0.35
   low_conf: 0.2 # a window whose mean keypoint score is below this is "probably not a person"
   max_low_conf_share: 0.05
+  # Amendment 2026-12-10 (before any v2 model result; audit G5): the tail rule gates the windows
+  # whose pose input v2 changed. Unchanged windows are byte-identical to v1 and their boxes are
+  # the annotated person (G1, G3); their tail (doorway occlusion in enter/exit, furniture in
+  # sit/stand) is reported in gate.json, and every one of them stays in the data.
+  low_conf_share_gates: actor_changed
   min_class_median_confident_joints: 10 # of 17, per posed frame
   min_class_median_in_box: 0.95
 
