@@ -105,12 +105,40 @@ with its class support, not as a pure size effect. One empty-skeleton window (ca
   the resume bug before any epoch).
 - W&B runs are offline (`DATA_ROOT/wandb`); sync with `wandb sync --project faceblind-va`.
 
+## Figures (val only; `behavior/actions/study_report.py`, from the runs' own files)
+
+![Configurations](figures/p1_fig1_configurations.png)
+![Per class, full windows](figures/p1_fig2_full_windows_per_class.png)
+![Person height](figures/p1_fig3_person_height.png)
+![Crop trade-off](figures/p1_fig4_crop_tradeoff.png)
+
+Regenerate: `figures(<study folder>, docs/results/figures)` on a local copy of the study's
+`W*-s*/study_v2.json` files (Drive `runs/study-v2/rtmpose-m-v2`).
+
+## Verification on the real val files (2026-12-11)
+- `study_report.verify_runs` on `W32-s{0,1,2}` (Drive copies of `val_probs.npz`, `metrics.json`,
+  `study_v2.json`): every reported number recomputed from the stored probabilities matches exactly
+  (macro-F1, accuracy, per class, confusion matrix, per height bin, empty-window abstentions);
+  probabilities sum to 1; 5,120 unique val windows; the three seeds scored the same windows with
+  the same labels; no test file and `eval_test: false` in each. Best epochs 36, 33, 54 agree in
+  `metrics.json` and `study_v2.json` for all 11 runs.
+- Event engine with the frozen model (`python -m behavior.run TRACKS --out-dir OUT --actions-model
+  W32-s0/best.pt`): the checkpoint loads in `behavior.actions.predict`, scores every person from the
+  keypoints in `tracks.jsonl`, and its probabilities reach `events.jsonl` evidence
+  (`action:put_down` on `abandoned_object` / `unattended_object`); `tracks`, `ownership` and
+  `events` pass `contracts.validate`. Checked on the contract fixture and on a 30 s synthetic
+  owner-walks-off scene (2 events, both correct). The action scores there are not meaningful (a
+  synthetic person standing still); on real tracks expect put_down ≈ 0 on full windows (Finding 1).
+
 ## What is still open (P1)
-1. Decision 0010 (test eligibility) must be accepted before any test pose is extracted.
+1. Decision 0010: approved by @HananZ29; waiting for @mms161, @Tia-Charaf, @nour-sakr and Team 1
+   (table in the decision). Test poses and scores are refused until its Status is Accepted.
 2. Test, once: `SEQUENCE = "test-poses"`, then `"final-eval"` (`hz-test-poses`, `hz-final-eval`):
    val re-check of the three checkpoints, test per seed and mean ± SD, per class, per height bin,
    per site, without the hand-picked clips, clip-bootstrap 95 % intervals.
-3. Fusion and the four-model table (C1–C3): P2's MViTv2-S (and Qwen3-VL) val/test probabilities on
-   manifest v2.
-4. Event engine on ground-truth and Team 1 tracks (D5, D6), and the detector-box measurement
-   (§7b): golden event labels and Team 1 tracks on MEVA val.
+3. Fusion and the four-model table (C1–C3): set `p2_runs` in `p1_final.yaml` to P2's folders, then
+   `SEQUENCE = "fusion"` (`hz-fusion`): val alignment check at once, fusion on test from the saved
+   probabilities after `final-eval`.
+4. Event results (D5, D6): need golden event truth as `events.jsonl` (Nour), the MEVA val
+   ground-truth tracks run with Tia's scorer (`meva_pairs` → `behavior.run` → `evaluation.team2.score`),
+   and Team 1's system tracks; the detector-box measurement (§7b) needs Team 1 tracks on MEVA val.

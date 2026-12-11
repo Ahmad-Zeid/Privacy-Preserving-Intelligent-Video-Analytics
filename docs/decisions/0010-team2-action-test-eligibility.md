@@ -32,3 +32,15 @@ clips included, under these rules:
   detection and tracking scores on the same footage; the report says so.
 - Must do: keep test extraction out of every development notebook (P1's configs already list only
   train and val), and add the bootstrap to the final evaluation.
+
+## Approvals
+Status becomes **Accepted** only when every row below is approved. Until then test poses and test
+scores are refused by `behavior/actions/final_eval.py`, which reads the Status line above.
+
+| Who | Role | Approval |
+|---|---|---|
+| @HananZ29 | P1 (keypoint model), proposer | **Approved 2026-12-11** |
+| @mms161 | P2 (RGB, VLM; owner of the split) | pending |
+| @Tia-Charaf | P3 (ownership, events, scorer) | pending |
+| @nour-sakr | golden set owner (0008) | pending |
+| Team 1 (@Ahmad-Zeid or @wardhashish for the team) | joint decision; golden clips also serve detection and tracking | pending |
