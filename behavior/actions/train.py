@@ -154,12 +154,14 @@ def rng_state(gen: torch.Generator) -> dict:
 
 
 def restore_rng(s: dict, gen: torch.Generator) -> None:
+    """Generator states must be CPU ByteTensors, whatever device the checkpoint was loaded to.
+    CUDA states are restored for the GPUs present (a run saved on 2 GPUs can resume on 1)."""
     random.setstate(s["python"])
     np.random.set_state(s["numpy"])
-    torch.set_rng_state(s["torch"])
+    torch.set_rng_state(s["torch"].cpu())
     if s["cuda"] and torch.cuda.is_available():
-        torch.cuda.set_rng_state_all(s["cuda"])
-    gen.set_state(s["loader"])
+        torch.cuda.set_rng_state_all([t.cpu() for t in s["cuda"][: torch.cuda.device_count()]])
+    gen.set_state(s["loader"].cpu())
 
 
 def save_last(
@@ -193,7 +195,9 @@ def resume_state(out_dir: Path, cfg: dict, seed: int, data_fp: str, device: str)
     p = Path(out_dir) / "last.pt"
     if not p.exists():
         return None
-    s = torch.load(p, map_location=device, weights_only=False)
+    # loaded to CPU: RNG states must stay there; model and optimizer copy their tensors to the
+    # parameters' device on load_state_dict (map_location="cuda" broke every GPU resume)
+    s = torch.load(p, map_location="cpu", weights_only=False)
     for name, saved, now in (
         ("config", s["config"], cfg),
         ("seed", s["seed"], seed),
