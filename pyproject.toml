@@ -36,6 +36,7 @@ behavior = [
     "Pillow>=10.0",                 # PIL images for VLM input
     "rtmlib>=0.0.13",               # P1 pose extraction: same RTMPose as Team 1's tracks
     "matplotlib>=3.8",              # P1 report figures (behavior/actions/study_report.py)
+    "scikit-learn>=1.5",            # classic ownership baselines (BSD-3)
 ]
 # Team 1: API and end-to-end runner.
 serving = [

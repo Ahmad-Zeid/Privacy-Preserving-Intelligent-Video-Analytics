@@ -1,0 +1,9 @@
+# Scoring detectors on golden A, the 100 hand-labeled test frames (decision 0008). Passed to
+# evaluation/team1/detection_map.py compare(): compare(size, f"{DATA_ROOT}/{dataset}", ..., split=split,
+# rename=rename). Golden A has 4 classes; other predicted classes get no score (guide §8).
+
+dataset: labels/golden_A/ground_truth # under DATA_ROOT (data/README.md, Shared Drive layout)
+split: test
+rename: # golden A's handbag includes briefcases and shopping bags (golden detection guide §2, §8)
+  briefcase: handbag
+  shopping bag: handbag
