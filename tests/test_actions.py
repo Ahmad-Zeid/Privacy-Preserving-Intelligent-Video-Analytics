@@ -600,16 +600,40 @@ def test_abstentions_lower_recall_without_a_false_positive():
     assert abs(macro_f1(y, pred, 2) - (2 / 3 + 1) / 2) < 1e-9
 
 
-def test_interrupted_training_resumes_to_the_same_result(tmp_path, monkeypatch):
-    pytest.importorskip("torch")
+def _cuda_available() -> bool:
+    try:
+        import torch
+    except ImportError:
+        return False
+    return torch.cuda.is_available()
+
+
+DEVICES = [
+    "cpu",
+    pytest.param("cuda", marks=pytest.mark.skipif(not _cuda_available(), reason="needs a GPU")),
+]
+
+
+@pytest.mark.parametrize("device", DEVICES)
+@pytest.mark.parametrize(
+    "thinning", [None, {"mode": "crop", "p": 0.5, "min_points": 8}], ids=["base", "crop"]
+)
+def test_interrupted_training_resumes_to_the_same_result(tmp_path, monkeypatch, thinning, device):
+    torch = pytest.importorskip("torch")
     from behavior.actions import train as tr
 
+    if device == "cuda":  # same kernels in both runs, so the GPU comparison is meaningful
+        monkeypatch.setattr(torch.backends.cudnn, "deterministic", True)
+        monkeypatch.setattr(torch.backends.cudnn, "benchmark", False)
+    atol = 1e-6 if device == "cpu" else 1e-4
     write_synthetic_poses(tmp_path / "poses")
     cfg = tiny_cfg(tmp_path, POSE)
     c = yaml.safe_load(cfg.read_text())
     c["train"]["epochs"] = 4
+    if thinning:  # thinning draws come from the per-sample generator: resumed runs match too
+        c["data"]["augment"]["thinning"] = thinning
     cfg.write_text(yaml.safe_dump(c))
-    full = tr.train(cfg, tmp_path / "poses", tmp_path / "full", seed=0, device="cpu")
+    full = tr.train(cfg, tmp_path / "poses", tmp_path / "full", seed=0, device=device)
 
     real_save = tr.save_last
 
@@ -620,20 +644,92 @@ def test_interrupted_training_resumes_to_the_same_result(tmp_path, monkeypatch):
 
     monkeypatch.setattr(tr, "save_last", crash_after_epoch_1)
     with pytest.raises(KeyboardInterrupt):
-        tr.train(cfg, tmp_path / "poses", tmp_path / "cut", seed=0, device="cpu")
+        tr.train(cfg, tmp_path / "poses", tmp_path / "cut", seed=0, device=device)
     monkeypatch.setattr(tr, "save_last", real_save)
-    resumed = tr.train(cfg, tmp_path / "poses", tmp_path / "cut", seed=0, device="cpu")
+    resumed = tr.train(cfg, tmp_path / "poses", tmp_path / "cut", seed=0, device=device)
 
     a, b = np.load(tmp_path / "full" / "val_probs.npz"), np.load(tmp_path / "cut" / "val_probs.npz")
-    np.testing.assert_allclose(a["probs"], b["probs"], atol=1e-6)
+    np.testing.assert_allclose(a["probs"], b["probs"], atol=atol)
     assert resumed["best_epoch"] == full["best_epoch"]
     log = (tmp_path / "cut" / "train_log.jsonl").read_text().splitlines()
     assert [json.loads(x)["epoch"] for x in log] == [0, 1, 2, 3]
+    full_log = (tmp_path / "full" / "train_log.jsonl").read_text().splitlines()
+    np.testing.assert_allclose(  # epochs 2-3 ran after the resume: same losses as uninterrupted
+        [json.loads(x)["train_loss"] for x in log], [json.loads(x)["train_loss"] for x in full_log],
+        rtol=atol,
+    )  # fmt: skip
 
     c["train"]["lr"] = 0.5  # a changed config never resumes someone else's checkpoint
     cfg.write_text(yaml.safe_dump(c))
     with pytest.raises(ValueError, match="different config"):
-        tr.train(cfg, tmp_path / "poses", tmp_path / "cut", seed=0, device="cpu")
+        tr.train(cfg, tmp_path / "poses", tmp_path / "cut", seed=0, device=device)
+
+
+@pytest.mark.parametrize("device", DEVICES)
+def test_checkpoint_restores_every_state_on_the_training_device(tmp_path, device):
+    """save_last -> resume_state -> load: weights, optimizer, scheduler, epoch and every RNG
+    (python, numpy, torch CPU, CUDA, loader) continue exactly, with tensors on `device`."""
+    torch = pytest.importorskip("torch")
+    import random
+
+    from behavior.actions import train as tr
+
+    def build():
+        torch.manual_seed(0)
+        m = torch.nn.Linear(4, 3).to(device)
+        o = torch.optim.AdamW(m.parameters(), lr=0.01)
+        return m, o, torch.optim.lr_scheduler.CosineAnnealingLR(o, T_max=10)
+
+    def step(m, o, s):
+        x = torch.ones(2, 4, device=device)
+        o.zero_grad()
+        m(x).square().sum().backward()
+        o.step()
+        s.step()
+
+    def draws(gen):
+        out = [random.random(), float(np.random.rand()), torch.rand(1).item()]
+        out += [torch.randint(0, 10**6, (1,), generator=gen).item()]
+        if torch.cuda.is_available():
+            out += [torch.rand(1, device="cuda").item()]
+        return out
+
+    model, opt, sched = build()
+    gen = torch.Generator().manual_seed(5)
+    for _ in range(3):
+        step(model, opt, sched)
+    cfg, fp = {"a": 1}, "fp"
+    tr.save_last(tmp_path, model, opt, sched, gen, 7, 0.5, 6, 0, cfg, fp, None)
+    expected = draws(gen)
+    step(model, opt, sched)  # where the uninterrupted run goes next
+    after_one_more = [p.detach().clone() for p in model.parameters()]
+
+    tr.set_seed(123)  # a fresh process: different RNG states, fresh model and optimizer
+    model2, opt2, sched2 = build()
+    gen2 = torch.Generator().manual_seed(99)
+    state = tr.resume_state(tmp_path, cfg, 0, fp, device)
+    # the Kaggle failure: last.pt was mapped to "cuda", RNG states included. Loading never
+    # depends on the training device (on a CPU-only machine this raised before the fix)
+    for st in (state, tr.resume_state(tmp_path, cfg, 0, fp, "cuda")):
+        assert st["rng"]["torch"].device.type == "cpu" and st["rng"]["loader"].device.type == "cpu"
+        assert all(t.device.type == "cpu" for t in st["rng"]["cuda"])
+    model2.load_state_dict(state["state_dict"])
+    opt2.load_state_dict(state["optimizer"])
+    sched2.load_state_dict(state["scheduler"])
+    tr.restore_rng(state["rng"], gen2)
+    assert (state["epoch"], state["best_f1"], state["best_epoch"]) == (7, 0.5, 6)
+    assert draws(gen2) == expected
+    assert sched2.last_epoch == 3 and sched2.get_last_lr() == pytest.approx(
+        [0.01 * (1 + np.cos(np.pi * 3 / 10)) / 2]
+    )
+    for p in model2.parameters():
+        assert p.device.type == device
+        for k, v in opt2.state[p].items():
+            if k != "step":  # Adam keeps its step counter on the CPU unless capturable
+                assert v.device.type == device, k
+    step(model2, opt2, sched2)
+    for a, b in zip(after_one_more, model2.parameters(), strict=True):
+        torch.testing.assert_close(a, b.detach())
 
 
 def test_count_only_baseline_detects_a_duration_shortcut():
@@ -694,3 +790,122 @@ def test_window_study_reports_every_condition_on_val(tmp_path):
     assert set(r["coverage"]) == set(classes)
     rows = summary_rows({16: {0: r}})
     assert [x["condition"] for x in rows] == list(CONDITIONS)
+
+
+def test_thinning_study_trains_baselines_and_variants_identically_and_reuses_runs(tmp_path):
+    pytest.importorskip("torch")
+    import json
+
+    from behavior.actions.window_study import (
+        CONDITIONS,
+        STUDY_FILE,
+        run_thinning_study,
+        study_rows,
+    )
+
+    poses = tmp_path / "poses"
+    write_synthetic_poses(poses, n_train=6)
+    base = yaml.safe_load(tiny_cfg(tmp_path, POSE).read_text())
+    base["train"]["epochs"] = 1
+    cfg_path = tmp_path / "base.yaml"
+    cfg_path.write_text(yaml.safe_dump(base))
+    plan = {
+        "base": {"sizes": [16], "thinning": None},
+        "crop": {"sizes": [16], "thinning": {"mode": "crop", "p": 1.0, "min_points": 8}},
+    }
+    out = tmp_path / "runs"
+    recs = run_thinning_study(str(cfg_path), str(poses), str(out), plan, seeds=[0], device="cpu")
+    assert [(r["variant"], r["frames"]) for r in recs] == [("base", 16), ("crop", 16)]
+    base_cfg = yaml.safe_load((out / "W16-s0" / "study_config.yaml").read_text())
+    crop_cfg = yaml.safe_load((out / "W16-crop-s0" / "study_config.yaml").read_text())
+    assert "thinning" not in base_cfg["data"]["augment"]
+    assert crop_cfg["data"]["augment"].pop("thinning")["mode"] == "crop"
+    assert crop_cfg == base_cfg  # only the thinning differs
+    r = recs[1]["study"]
+    assert set(r["conditions"]) == set(CONDITIONS) and r["thinning"]["mode"] == "crop"
+    assert "real_full_windows" in r and "by_person_height" in r["conditions"]["pad_full"]
+    assert len(study_rows(recs)) == 2 * len(CONDITIONS)
+    stamp = (out / "W16-s0" / "metrics.json").stat().st_mtime
+    again = run_thinning_study(str(cfg_path), str(poses), str(out), plan, seeds=[0], device="cpu")
+    assert (out / "W16-s0" / "metrics.json").stat().st_mtime == stamp  # reused, not retrained
+    assert json.loads((out / STUDY_FILE).read_text())[0]["seed"] == 0 and len(again) == 2
+    (out / "W16-s0" / STUDY_FILE).unlink()  # re-study a finished run with a changed config
+    changed = {
+        **plan,
+        "base": {"sizes": [16], "thinning": {"mode": "stride", "p": 1.0, "min_points": 8}},
+    }
+    with pytest.raises(ValueError, match="different config"):
+        run_thinning_study(str(cfg_path), str(poses), str(out), changed, seeds=[0], device="cpu")
+
+
+def test_preflight_checks_reproduce_seed0_baselines_and_gate_the_study(tmp_path):
+    pytest.importorskip("torch")
+    import json
+
+    from behavior.actions.thinning_checks import approved_plan, run_checks
+    from behavior.actions.window_study import run_study
+
+    poses = tmp_path / "poses"
+    write_synthetic_poses(poses, n_train=6)
+    base = yaml.safe_load(tiny_cfg(tmp_path, POSE).read_text())
+    base["train"]["epochs"] = 1
+    cfg_path = tmp_path / "base.yaml"
+    cfg_path.write_text(yaml.safe_dump(base))
+    out = tmp_path / "runs"
+    run_study(str(cfg_path), str(poses), str(out), sizes=[16], seeds=[0], device="cpu")
+    (out / "pose_cache.json").write_text(json.dumps({"content_fingerprint": "abc"}))
+    S = {
+        "probe_points": 8,
+        "screen": {"seed": 0, "tolerance": 0.01},
+        "plan": {
+            "base": {"sizes": [16], "thinning": None},
+            "crop": {"sizes": [16], "thinning": {"mode": "crop", "p": 0.5, "min_points": 8}},
+            "stride": {"sizes": [16], "thinning": {"mode": "stride", "p": 0.5, "min_points": 8}},
+        },
+    }
+    r = run_checks(S, base, poses, out, {"content_fingerprint": "abc"}, "cpu")
+    b = r["baselines"]["W16"]
+    assert b["data"]["ok"] and b["rescored"]["ok"] and r["ok"]  # exact reproduction
+    assert all(b["rescored"][c]["same_confusion"] for c in ("original", "central_k", "freeze"))
+    assert "pad_full" in json.loads((out / "W16-s0" / "study_v2.json").read_text())["conditions"]
+    d = r["variants"]["crop"]["W16"]["distortion"]
+    assert set(d["classes"]) == {"pick_up", "put_down"} and "after" in d["classes"]["pick_up"]
+    clean = {**r, "dirty": False}  # the test runs in a working tree with edits
+    plan = approved_plan(S, clean, r["commit"])
+    assert "base" in plan and set(plan) <= {"base", "crop", "stride"}
+    with pytest.raises(RuntimeError, match="rerun"):
+        approved_plan(S, clean, "other-commit")
+    bad = run_checks(S, base, poses, out, {"content_fingerprint": "xyz"}, "cpu")
+    assert not bad["ok"]
+    with pytest.raises(RuntimeError, match="failed"):
+        approved_plan(S, {**bad, "dirty": False}, bad["commit"])
+
+
+def test_preflight_on_a_new_dataset_version_trains_fresh_baselines(tmp_path):
+    pytest.importorskip("torch")
+    import json
+
+    from behavior.actions.thinning_checks import approved_plan, run_checks
+
+    poses = tmp_path / "poses"
+    write_synthetic_poses(poses, n_train=6)
+    base = yaml.safe_load(tiny_cfg(tmp_path, POSE).read_text())
+    out = tmp_path / "runs-v2"  # no study has run here: nothing to reproduce
+    S = {
+        "baselines": "fresh",
+        "probe_points": 8,
+        "screen": {"seed": 0, "tolerance": 0.01},
+        "plan": {
+            "base": {"sizes": [16], "thinning": None},
+            "crop": {"sizes": [16], "thinning": {"mode": "crop", "p": 0.5, "min_points": 8}},
+        },
+    }
+    r = run_checks(S, base, poses, out, {"content_fingerprint": "v2"}, "cpu")
+    assert r["ok"] and r["baselines_mode"] == "fresh"
+    assert r["baselines"]["W16"]["rescored"].startswith("not applicable")
+    assert "screen" in r["variants"]["crop"]["W16"]
+    assert json.loads((out / "pose_cache.json").read_text())["content_fingerprint"] == "v2"
+    assert not list(out.glob("W16-s0"))  # no training in the pre-flight
+    assert "base" in approved_plan(S, {**r, "dirty": False}, r["commit"])
+    moved = run_checks(S, base, poses, out, {"content_fingerprint": "other"}, "cpu")
+    assert not moved["ok"]  # the whole study must run on one pose copy

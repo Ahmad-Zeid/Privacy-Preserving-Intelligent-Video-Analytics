@@ -51,7 +51,7 @@ def _still_runs(
             samples[o.object_track_id].append((fr.t, on))
     out = []
     for obj, s in samples.items():
-        for run in runs(s, scene.max_gap_s):
+        for run in runs(s, scene.max_gap_s, scene.min_off_s):
             for a, b in split_on_motion(scene, obj, run, max_motion_m):
                 out.append((obj, scene.owner(obj, a), a, b))
     return out

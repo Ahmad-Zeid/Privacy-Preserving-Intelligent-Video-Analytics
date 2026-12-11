@@ -15,8 +15,9 @@ agreement from both teams.
 | [0002](0002-one-repo-trunk-based.md) | One repo, PRs into `main`, short-lived branches, no `dev` branch | Accepted |
 | [0003](0003-data-and-experiment-storage.md) | No data/weights in git; Drive for data, W&B for runs and weights | Accepted |
 | [0004](0004-model-and-dataset-licenses.md) | Allowed and forbidden models/datasets (licenses) | Accepted |
-| [0005](0005-contracts-v0-1-and-layout.md) | Contracts draft v0.1; `evaluation/` instead of `eval/` | Proposed — needs both teams |
+| [0005](0005-contracts-v0-1-and-layout.md) | Contracts draft v0.1; `evaluation/` instead of `eval/` | Proposed — approved by @HananZ29; pending @mms161, @Tia-Charaf, @nour-sakr, Team 1 |
 | [0006](0006-agent-instructions.md) | AGENTS.md is the shared source of project context; personal config stays local | Accepted |
 | [0007](0007-team1-work-split.md) | Team 1 work split: two workstreams (detection, identity), four roles P1–P4 | Accepted |
-| [0008](0008-golden-test-set-sampling.md) | Golden test set: seeded sample stratified by site (100 detection frames, 6 tracking windows) + 2 chosen event clips | Proposed — needs both teams |
-| [0009](0009-split-id-lists-size-limit.md) | One 2 MB file limit (pre-commit and CI) so split ID lists fit; amends 0003's 1 MB | Proposed — needs both teams |
+| [0008](0008-golden-test-set-sampling.md) | Golden test set: seeded sample stratified by site (100 detection frames, 6 tracking windows) + 2 chosen event clips | Proposed — approved by @HananZ29; pending @mms161, @Tia-Charaf, @nour-sakr, Team 1 |
+| [0009](0009-split-id-lists-size-limit.md) | One 2 MB file limit (pre-commit and CI) so split ID lists fit; amends 0003's 1 MB | Proposed — approved by @HananZ29; pending @mms161, @Tia-Charaf, @nour-sakr, Team 1 |
+| [0010](0010-team2-action-test-eligibility.md) | Team 2 action models scored once on the full test split (golden clips included) after freezing on val; reported with and without the hand-picked clips | Proposed — approved by @HananZ29; pending @mms161, @Tia-Charaf, @nour-sakr, Team 1 |

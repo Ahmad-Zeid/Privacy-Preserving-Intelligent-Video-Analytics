@@ -410,3 +410,71 @@ def test_zone_resolution_mismatch_warns():
         warnings.simplefilter("always")
         events(scene(2, lambda t: [person(1, 600)]), zones=small)
     assert any("zones were drawn on" in str(x.message) for x in w)
+
+
+# -------------------------------------------- audit fixes: one handoff per exchange, hysteresis
+
+
+def test_runs_hysteresis_bridges_short_false_dips_only():
+    s = [(t / 10, not 1.0 <= t / 10 < 1.2) for t in range(30)]  # False for 0.2 s
+    assert runs(s, max_gap_s=1.0) == [(0.0, 0.9), (1.2, 2.9)]
+    assert runs(s, max_gap_s=1.0, min_off_s=0.5) == [(0.0, 2.9)]
+    long_dip = [(t / 10, not 1.0 <= t / 10 < 2.0) for t in range(30)]  # False for 1 s
+    assert runs(long_dip, max_gap_s=1.0, min_off_s=0.5) == [(0.0, 0.9), (2.0, 2.9)]
+
+
+def two_receivers(t):
+    """Like handover, but two people (3 and 4) stand over the bag and move off with it."""
+    x = 500 if t < 4 else 500 + 50 * (t - 4)
+    tracks = [bag(x), person(1, 500 if t < 4 else 100)]
+    if t >= 2:
+        tracks += [person(3, x + 5), person(4, x - 5)]
+    return tracks
+
+
+def test_one_handoff_per_exchange_and_bystanders_are_not_takers():
+    frames = scene(8, two_receivers)
+    (ev,) = events(frames, owned_by(frames, 1), only="handoff")
+    assert ev.persons[0] == 1 and ev.persons[1] in (3, 4)
+    assert ev.evidence.values["other_candidates"] == [7 - ev.persons[1]]
+    assert events(frames, owned_by(frames, 1), only="taken_by_non_owner") == []
+
+
+def test_ownership_confirmed_receiver_wins_the_exchange():
+    frames = scene(8, two_receivers)
+    (ev,) = events(frames, owner_timeline(frames, lambda t: 4 if t >= 4.5 else 1), only="handoff")
+    assert ev.persons == [1, 4]
+    assert ev.evidence.values["confirmation"] == "ownership_changed_to_receiver"
+
+
+def test_handoff_survives_a_one_frame_contact_dip():
+    def jittery(t):
+        tracks = handover(t)
+        if abs(t - 3.0) < 0.05:  # receiver box jumps away for one frame mid-exchange
+            tracks = [person(3, 900) if tr.track_id == 3 else tr for tr in tracks]
+        return tracks
+
+    frames = scene(8, jittery)
+    (ev,) = events(frames, owned_by(frames, 1), only="handoff")
+    assert ev.persons == [1, 3]
+
+
+def test_one_frame_zone_exit_does_not_split_loitering_or_add_an_entry():
+    min_s = IND["loitering"]["min_duration_s"]
+    frames = scene(2 * min_s, lambda t: [person(1, 600 if abs(t - 30) > 0.05 else 300)])
+    (loit,) = events(frames, zones=ZONE, only="loitering")
+    assert loit.t_start == 0.0 and loit.t_end > 2 * min_s - 1
+    assert len(events(frames, zones=ZONE, only="restricted_zone_entry")) == 1
+
+
+def test_one_frame_attended_dip_keeps_one_unattended_event():
+    # The ownership stream flips to "attended" for one sample (e.g. a passer-by mis-linked as
+    # owner); the unattended stretch must not split. (The placeholder ownership model itself
+    # holds a real owner sighting for owner_grace_s, so a genuine return still ends it.)
+    frames = scene(40, owner_walks_off)
+    own = compute_ownership(frames, CFG, IND)
+    for fr in own:
+        if abs(fr.t - 20) < 0.05:
+            fr.objects[0].state = "attended"
+    assert len(events(frames, own, only="unattended_object")) == 1
+    assert len(events(frames, own, only="abandoned_object")) == 1

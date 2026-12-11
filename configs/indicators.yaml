@@ -12,6 +12,7 @@ defaults:
   sample_fps: 10
   event_match_tolerance_s: 2.0 # used by evaluation when matching predicted to true events
   max_gap_s: 1.0 # a condition missing from the tracks for less than this (detector flicker) does not end it
+  min_off_s: 1.0 # a condition observed False for less than this (box jitter at a zone edge, a one-frame overlap dip) does not end it; 0 = any False sample ends it
   # Action-model support: each indicator's `supporting_actions` (class names from
   # configs/actions/stgcn_pose.yaml) are looked up for the event's persons from this long before t_start
   # to t_end, and the highest probability is written to evidence.model_scores as action:<class>.

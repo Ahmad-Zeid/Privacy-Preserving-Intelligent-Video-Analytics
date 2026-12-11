@@ -54,6 +54,10 @@ class Scene:
     def max_gap_s(self) -> float:
         return float(self.defaults["max_gap_s"])
 
+    @property
+    def min_off_s(self) -> float:
+        return float(self.defaults["min_off_s"])
+
     def owner(self, object_id: int, t: float) -> int | None:
         o = self.owner_at.get(t, {}).get(object_id)
         return o.owner_track_id if o is not None else None
@@ -84,35 +88,40 @@ class Scene:
         return tr.bbox if tr is not None else None
 
 
-def runs(samples: Iterable[tuple[float, bool]], max_gap_s: float) -> list[tuple[float, float]]:
+def runs(
+    samples: Iterable[tuple[float, bool]], max_gap_s: float, min_off_s: float = 0.0
+) -> list[tuple[float, float]]:
     """Turn time-sorted (t, condition) samples into [(t_start, t_end)] stretches where it held.
 
-    A False sample ends a stretch. A *missing* stretch of samples (the track flickered out) ends it
-    only if the gap is longer than `max_gap_s`.
+    Between two True samples, the stretch continues if the time between them is at most
+    `max_gap_s` when only samples are *missing* (the track flickered out), or at most `min_off_s`
+    when the condition was observed False in between (a transient dip: box jitter at a polygon
+    edge, an overlap ratio dipping for one frame). `min_off_s` = 0 makes any False sample end it.
     """
     out: list[tuple[float, float]] = []
     cur: list[float] | None = None
+    saw_false = False
     for t, on in samples:
-        if on:
-            if cur is not None and t - cur[1] <= max_gap_s:
-                cur[1] = t
-            else:
-                if cur is not None:
-                    out.append((cur[0], cur[1]))
-                cur = [t, t]
-        elif cur is not None:
-            out.append((cur[0], cur[1]))
-            cur = None
+        if not on:
+            saw_false = cur is not None
+            continue
+        if cur is not None and t - cur[1] <= (min_off_s if saw_false else max_gap_s):
+            cur[1] = t
+        else:
+            if cur is not None:
+                out.append((cur[0], cur[1]))
+            cur = [t, t]
+        saw_false = False
     if cur is not None:
         out.append((cur[0], cur[1]))
     return out
 
 
 def long_runs(
-    samples: Iterable[tuple[float, bool]], min_s: float, max_gap_s: float
+    samples: Iterable[tuple[float, bool]], min_s: float, max_gap_s: float, min_off_s: float = 0.0
 ) -> list[tuple[float, float]]:
     """`runs` that last at least `min_s` seconds."""
-    return [(a, b) for a, b in runs(samples, max_gap_s) if b - a >= min_s - 1e-9]
+    return [(a, b) for a, b in runs(samples, max_gap_s, min_off_s) if b - a >= min_s - 1e-9]
 
 
 def point_in_polygon(pt: np.ndarray, polygon: np.ndarray) -> bool:
