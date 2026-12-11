@@ -43,18 +43,29 @@ def _check_probs(p: np.ndarray, name: str) -> None:
         raise ValueError(f"{name}: expected class probabilities (rows >= 0 summing to 1)")
 
 
+def _load(path: Path) -> dict:
+    """A probs file as a dict; P2's mvit_train.py names the keys sample_id / label."""
+    z = np.load(path)
+    d = {k: z[k] for k in z.files}
+    for ours, theirs in (("sample_ids", "sample_id"), ("labels", "label")):
+        if ours not in d and theirs in d:
+            d[ours] = d.pop(theirs)
+    d["files"] = list(d)
+    return d
+
+
 def load_aligned(dir_a: Path, dir_b: Path, split: str, window_tol_s: float = 0.05):
-    a, b = np.load(dir_a / f"{split}_probs.npz"), np.load(dir_b / f"{split}_probs.npz")
-    if list(a["classes"]) != list(b["classes"]):
+    a, b = _load(dir_a / f"{split}_probs.npz"), _load(dir_b / f"{split}_probs.npz")
+    if [str(c) for c in a["classes"]] != [str(c) for c in b["classes"]]:
         raise ValueError("the two models use different class lists (names or order)")
     _check_probs(a["probs"], f"{dir_a}/{split}")
     _check_probs(b["probs"], f"{dir_b}/{split}")
-    ib = {s: i for i, s in enumerate(b["sample_ids"].tolist())}
-    keep = [i for i, s in enumerate(a["sample_ids"].tolist()) if s in ib]
-    idx_b = [ib[a["sample_ids"][i]] for i in keep]
+    ib = {str(s): i for i, s in enumerate(b["sample_ids"].tolist())}
+    keep = [i for i, s in enumerate(a["sample_ids"].tolist()) if str(s) in ib]
+    idx_b = [ib[str(a["sample_ids"][i])] for i in keep]
     if not np.array_equal(a["labels"][keep], b["labels"][idx_b]):
         raise ValueError("the two models disagree on the true label of a matched sample")
-    if "window_ends" in a.files and "window_ends" in b.files:
+    if "window_ends" in a["files"] and "window_ends" in b["files"]:
         gap = np.abs(a["window_ends"][keep] - b["window_ends"][idx_b])
         if (gap > window_tol_s).any():
             raise ValueError(f"models scored different windows (max gap {gap.max():.2f} s)")
@@ -64,7 +75,7 @@ def load_aligned(dir_a: Path, dir_b: Path, split: str, window_tol_s: float = 0.0
     }
     classes = [str(c) for c in a["classes"]]
     empty = [
-        z["empty"][i] if "empty" in z.files else np.zeros(len(i), bool)
+        z["empty"][i] if "empty" in z["files"] else np.zeros(len(i), bool)
         for z, i in ((a, keep), (b, idx_b))
     ]
     return a["probs"][keep], b["probs"][idx_b], a["labels"][keep], classes, empty, dropped

@@ -38,7 +38,8 @@ and training (Work Plan p. 5). Reviewer: P3 (@Tia-Charaf) reviews action work (W
 
 ## Decisions and their grounding (2026-12-06)
 Approved: full CPU extraction, `min_pose_points: 0`, height bins `[50, 100, 200]`, count-only
-baseline. Open: window length. Each consequential decision below separates **[lit]** what a
+baseline, the clean window study as preliminary val results (2026-12-07). Open: window length
+(D-W4, D-W5). Each consequential decision below separates **[lit]** what a
 peer-reviewed source supports from **[hyp]** what is a project-specific hypothesis or choice.
 Data evidence: `p1.0-meva-action-data.md` §5–6 (train/val only).
 
@@ -53,6 +54,18 @@ Data evidence: `p1.0-meva-action-data.md` §5–6 (train/val only).
   Recognition, *AAAI* 2018. doi:10.1609/aaai.v32i1.12328
 - [GE17] Geifman & El-Yaniv, Selective Classification for Deep Neural Networks, *NeurIPS* 2017.
   https://papers.nips.cc/paper/2017/hash/4a8423d5e91fda00bb7e46540e2b0cf1-Abstract.html
+- [W16] Wang et al., Temporal Segment Networks: Towards Good Practices for Deep Action
+  Recognition, *ECCV* 2016. doi:10.1007/978-3-319-46484-8_2
+- [L18] Li, Li & Vasconcelos, RESOUND: Towards Action Recognition without Representation Bias,
+  *ECCV* 2018.
+- [LV19] Li & Vasconcelos, REPAIR: Removing Representation Bias by Dataset Resampling, *CVPR* 2019.
+- [S20] Sagawa et al., Distributionally Robust Neural Networks for Group Shifts: On the Importance
+  of Regularization for Worst-Case Generalization, *ICLR* 2020.
+- [B21] Bouthillier et al., Accounting for Variance in Machine Learning Benchmarks, *MLSys* 2021.
+- [BF84] Breiman, Friedman, Olshen & Stone, *Classification and Regression Trees*, Wadsworth 1984
+  (one-standard-error rule, ch. 3).
+- [H09] Hastie, Tibshirani & Friedman, *The Elements of Statistical Learning*, 2nd ed., Springer
+  2009, §7.10 (cross-validation and the one-standard-error rule).
 
 **D-W1. Treat the posed-point count as a candidate shortcut and test for it out of distribution.**
 - [lit] [G20]: shortcuts are decision rules that do well on the standard (i.i.d.) test but fail to
@@ -97,6 +110,103 @@ Data evidence: `p1.0-meva-action-data.md` §5–6 (train/val only).
   alternatives are drop augmentation or a heatmap model. [D22] tests keypoints, not missing
   frames, and uses trimmed clips.
 
+**Window study, preliminary result (approved 2026-12-07; val, seed 0, `runs/window-study-r2`).**
+**Superseded (audit 2026-12-08, C1):** trained on split v1, where 20 % of the actor boxes are
+objects; kept for the record, not reported. The design below stays; the numbers are recomputed on v2.
+Val macro-F1 `original` / `central_k` / `freeze`, count-only baseline: W8 0.566 / 0.566 / 0.155,
+0.144; W16 0.658 / 0.342 / 0.178, 0.199; W32 0.684 / 0.336 / 0.199, 0.277. Under `central_k` the
+W16/W32 models lose carry (0.012 / 0.002) and transfer (0.0) while pick_up, put_down, sit_down
+and stand_up hold; the W8 model, trained on 8 points, keeps carry 0.435 and transfer 0.617. W32 by
+person height: < 50 px 0.31, 50–100 0.62, 100–200 0.74, ≥ 200 px 0.78 macro-F1. Read with D-W3's
+rule: the count (fill-pattern) reliance of the long-window models is suggested, not proven; one
+seed, so the 0.026 gap between W32 and W16 is not yet interpretable. The window is not chosen
+from these numbers (D-W5).
+
+**D-W4. Temporal thinning: a training-only intervention against the fill-pattern cue.**
+- [lit] [G20]: a shortcut is removed by changing what the training data rewards, then checked
+  out of distribution. [L18] define the representation bias of a dataset as how well a classifier
+  on one representation alone does above chance, and [LV19] reduce it by changing the training
+  distribution (resampling) so that the biased representation predicts the label less well.
+- Our representation is the fill pattern of a window (which grid points are posed): count, span,
+  start, gaps. Its bias is measured exactly as in [L18], with the plug-in rule "most frequent
+  train label per pattern" scored on val (`thinning.pattern_screen`); for W32 the count alone
+  gives 0.277 macro-F1 (chance 0.125).
+- Intervention [hyp]: with probability p = 0.5, independent of the label, a training window keeps
+  m ~ U{8..W} of its posed points (W = window length); the rest are emptied as MEVA leaves
+  unboxed frames. Two forms: **crop**, m consecutive posed points (random temporal cropping:
+  count and span shrink together, local motion at native tempo, no gaps); **stride**, one random
+  point per equal segment ([D22]'s uniform sampling, in the spirit of [W16]'s sparse sampling:
+  span and coarse global motion kept, regular gaps). p = 0.5 keeps half of the training windows
+  as they are, so the model still sees long, full windows (motion is not removed everywhere).
+- Why not deterministic or class-aware: the transform only shortens windows; short activities
+  cannot be lengthened without context MEVA does not have, so the cue can be reduced, not
+  removed. A label-dependent rule would itself be a label leak.
+- **No new artifact (pre-registered gate, before training):** a variant is trained only if, at
+  every window length, the pattern-only rule is not better with thinning than without (count;
+  count + span; full pattern), and "has a gap" alone does not become predictive
+  (`screen_verdict`, tolerance 0.01 for the randomness of one draw per window). Stride thinning
+  creates gaps only in windows longer than m, i.e. mostly long activities, so it is expected to
+  fail this gate; it is screened, not assumed.
+- Deployment compatibility: thinning changes training only. Evaluation windows, `build_window`
+  and `predict.py` are untouched, so continuous deployment tracks are processed exactly as for
+  the baselines (unlike D-W2's resampling, which needs activity boundaries).
+- Identical evaluation: every model (baselines included) is scored on the same val windows under
+  `original`, `central_k`, `freeze` and **`pad_full`**: each empty grid point gets the nearest
+  posed frame, so every window is full, as on a continuous track, with the activity's motion
+  unchanged. No model trains on `pad_full`. Also reported: accuracy on the val windows that are
+  really full in MEVA (only long classes have them), per class, and per person-size bin for every
+  condition. Without thinning the training draws no extra random number, so the baselines train
+  bit-identically for a given seed (tested).
+- **Pre-flight checks (`thinning_checks.py`, `hz-thinning-checks.ipynb`; before any training):**
+  (1) same data as the seed-0 baselines: pose-copy content fingerprint, dataset fingerprint
+  (sample id, split, label) and sizes equal the stored ones; (2) same preprocessing, architecture
+  and evaluation: each seed-0 baseline checkpoint loads strictly into the current model and its
+  re-scoring reproduces the stored `original`, `central_k` and `freeze` results exactly (macro-F1
+  and confusion matrix); (3) per class, on the real training windows, posed count and span
+  (mean, p10/p50/p90) before and after thinning, share of windows altered, share of posed points
+  removed and share with gaps (`thinning.distortion_report`), plus the artifact screen. A variant
+  is approved only if it adds no gaps in any class and passes the screen at every window length.
+  Thinning only shortens, so long classes are altered more by design; that is the intended
+  effect on the cue (class-wise median counts move closer), not a new artifact. The study trains
+  only the approved plan, and only on the commit the checks ran on (`approved_plan`).
+- Interruptions: each run (window × variant × seed) resumes on its own: `last.pt` resumes
+  training to the same result (tested with and without thinning), `best.pt`, `metrics.json` and
+  study files are written atomically, a finished run is only re-scored, a finished study is read
+  back, and a run whose saved config differs from the plan is refused.
+- Limits: `pad_full` holds the person still before and after the activity; a real track shows
+  walking or standing, so it is a proxy for deployment, not a copy. Crop-trained models see
+  short crops in training, so `central_k` is less out of distribution for them (the ROAR caveat
+  of [H19]); their shortcut sensitivity is read from `pad_full`, the count-rule agreement and the
+  `freeze` gap (motion still used) rather than from `central_k` alone.
+
+**D-W5. Seeds and the window choice (pre-registered 2026-12-07, before any thinned model;
+revised the same day, before any training, from a worst-case rule).**
+- [lit] [B21]: seed-to-seed variance can be as large as the differences between methods, so
+  comparisons need several runs. Every configuration gets seeds 0, 1, 2; results are mean ± SD,
+  and each variant is compared with its baseline at the same seed (same initialisation and batch
+  order; thinning draws from the per-sample generator, not torch's), reported as paired
+  differences.
+- Rule (`window_study.select_config`): (1) **realistic performance decides**: mean over seeds of
+  val macro-F1 on the `original` windows; every configuration (window length × thinning) within
+  one standard error of the best is kept. (2) Only among those, `pad_full` (the deployment proxy)
+  breaks the tie, with the same margin. (3) Remaining ties go to the simpler configuration:
+  shorter window (less latency, less exposure to the fill cue), then no thinning. `central_k` and
+  `freeze` are reported as diagnostics and never select.
+- [lit] [BF84], [H09] §7.10: the one-standard-error rule picks the simplest model whose estimated
+  error is within one standard error of the best, because differences smaller than the
+  estimate's own noise are not evidence. The SE of a mean over seeds is SD/√n, the noise of the
+  quantity being compared; an SD margin would describe single runs and treat up to √3 ≈ 1.7 SE as
+  ties. We use the best configuration's SE, as [H09] do.
+- Why not the worst case [S20] (the first version of this rule): [S20] evaluate worst-group
+  accuracy over real subpopulations of the data. Our probes are synthetic interventions:
+  `central_k` also removes real motion, and `pad_full` is an imperfect proxy (D-W4). A worst case
+  over them would let an artificial condition outweigh a real recognition difference, so the
+  probes now act only inside the margin of the realistic metric. Real subgroups (classes, person
+  size, really full windows) are reported, not optimised.
+- Limits: with three seeds the SE is itself imprecise, and seeds do not capture the variance of
+  the val sample [B21]; the one-SE margin is a convention, not a test. The choice is made on val;
+  test is scored once, after it (`--eval-test`).
+
 **D-E. Empty skeleton sequences: never trained on; in evaluation, abstain and count as wrong.**
 - [hyp] project rule, chosen to keep metrics at full coverage and rows aligned for fusion; it
   mirrors deployment, which skips windows below `inference.min_pose_frames`.
@@ -108,6 +218,13 @@ Data evidence: `p1.0-meva-action-data.md` §5–6 (train/val only).
   uniform probabilities, so P2 decides, and scores single models with the abstentions.
 
 **Model** [lit] ST-GCN [Y18], trained from scratch on 17 COCO keypoints (architecture source only).
+
+## Run integrity (2026-12-07)
+The first window-study launch is excluded: two processes (an orphaned kernel of an interrupted
+driver and a relaunch) wrote the same run folders, so its W8/W16 numbers are not reported. The
+rerun (`runs/window-study-r2`) uses the same design; only execution changed: the driver kills its
+kernel on interrupt, each run folder has one writer (`runlock.py`), and poses are read from a local
+copy verified by hash and against the extraction manifest (`pose_cache.py`).
 
 ## Resolved in code (2026-12-06)
 - **Window position:** `pose_extract` saves `activity_t` (from `activity_span`) and
@@ -134,3 +251,10 @@ Data evidence: `p1.0-meva-action-data.md` §5–6 (train/val only).
   skipped).
 - **Training:** about 14k windows, small model; estimated well under 1 GPU-hour per seed on a T4.
 - **Fusion:** CPU, seconds.
+
+## Result of D-W5 (2026-12-11)
+W32 base selected on val (0.7235 ± 0.0031, 3 seeds) and frozen (`configs/actions/p1_final.yaml`).
+The study ran the staged plan of the audit (§5: screening with seeds 0–1, seed 2 only for
+configurations within 2 pooled SE), which supersedes the "every configuration gets seeds 0, 1, 2"
+wording above; only W32 base reached the final stage. Numbers, the full-window degradation, the
+crop trade-off and person size: [p1-thinning-study-v2.md](p1-thinning-study-v2.md).

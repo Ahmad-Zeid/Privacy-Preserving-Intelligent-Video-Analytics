@@ -80,3 +80,32 @@ Team 2 reads every non-person class as an object someone can own.
 
 **Speed:** measure it, don't assume it: the dashboard shows frames per second for every video. On 2 CPUs,
 expect a minute of video to take several minutes.
+
+## GPU computer for labeling and training (P1)
+
+An NVIDIA L40S (48 GB, `g6e.xlarge`, about $2.33 an hour in Frankfurt) that VS Code works on directly.
+It has no open port: VS Code reaches it over SSH carried by Session Manager. It shares the GPU quota
+with the server (4 vCPUs = one GPU machine), so only one of them runs at a time.
+
+Once, on your computer:
+
+```bash
+ssh-keygen -t ed25519 -N "" -f ~/.ssh/faceblind-train          # the key VS Code logs in with
+brew install --cask session-manager-plugin                      # or AWS's bundle installer, no sudo
+tofu -chdir=serving/deploy/terraform apply -var train_instance_type=g6e.xlarge \
+  -var train_ssh_key="$(cat ~/.ssh/faceblind-train.pub)"
+serving/deploy/aws.sh train-ssh                                 # adds "faceblind-train" to ~/.ssh/config
+```
+
+Pass the same two `-var`s to every later `tofu apply`, or the computer is deleted with its files.
+The code goes to `~/faceblind` (clone it there), its packages to `~/faceblind/.venv`:
+`uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e ".[perception]" "rfdetr[train]" ipykernel`,
+then PyTorch's CUDA 12.6 build (the newest default build fails in cuDNN on this image):
+`uv pip install --python .venv/bin/python --reinstall-package torch --reinstall-package torchvision torch torchvision --index-url https://download.pytorch.org/whl/cu126`.
+
+Each time: `serving/deploy/aws.sh stop` (the server, if running), `serving/deploy/aws.sh train-start`,
+then VS Code → Remote-SSH: Connect to Host → `faceblind-train`, open `~/faceblind`, run the notebook
+`notebooks/team1/wh-rfdetr-pseudolabel.ipynb` with the `.venv` kernel. A notebook stops when VS Code
+loses the connection for long (laptop asleep): for hours-long steps, run the same command in a `tmux`
+terminal on the computer instead, which keeps going. The computer stops itself after an idle hour (`train-stop` stops it now); its disk
+(150 GB, about $15 a month) keeps the files.

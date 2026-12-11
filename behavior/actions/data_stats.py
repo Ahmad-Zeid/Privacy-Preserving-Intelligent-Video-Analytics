@@ -454,14 +454,15 @@ def scene_context(
     persons, max_iou, near_obj = [], 0.0, 0
     for f, b in zip(rec["frames"], rec["person_boxes"], strict=True):
         others = [(t, bx) for t, bx in per_frame.get(f, []) if t != actor]
-        persons.append(1 + sum(1 for t, _ in others if types.get(t) == "Person"))
+        persons.append(1 + sum(1 for t, _ in others if str(types.get(t, "")).lower() == "person"))
         if b is None:
             continue
         for t, bx in others:
-            if types.get(t) == "Person":
+            if str(types.get(t, "")).lower() == "person":
                 max_iou = max(max_iou, iou(b, bx))
         near_obj += any(
-            types.get(t) != "Person" and gap_px(b, bx) <= near_object_px for t, bx in others
+            str(types.get(t, "")).lower() != "person" and gap_px(b, bx) <= near_object_px
+            for t, bx in others
         )
     return {
         "max_persons": max(persons) if persons else 0,

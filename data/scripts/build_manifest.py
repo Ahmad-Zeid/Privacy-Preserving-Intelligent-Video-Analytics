@@ -121,6 +121,11 @@ def main():
             per_track, per_frame, last_frame = read_geom(geom)
             for r in clip_rows:
                 actor = int(r["actor_id"]) if r["actor_id"] else None
+                if types.get(actor, "").lower() != "person":
+                    # 2 split rows whose activity lists no person (MEVA annotation errors: a
+                    # vehicle as the actor); a person window cannot be built from them
+                    stats["skipped_actor_not_person"] += 1
+                    continue
                 track = per_track.get(actor, {})
                 if not track:
                     stats["skipped_no_person_track"] += 1

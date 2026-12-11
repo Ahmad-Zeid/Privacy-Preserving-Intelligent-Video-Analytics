@@ -1,0 +1,3 @@
+# P1 figures are kept on Drive and locally, not in this repository: its CI blocks .png
+# (decision 0003). Manifest and regeneration: README.md in this folder.
+*.png

@@ -16,6 +16,12 @@ Interactions are classified as:
   A to P before;
 - anything else (joint contact without confirmation, brief touches, unknown owner) is uncertain and
   produces no event.
+One exchange gives one handoff: when several people qualify as receivers of the same object from the
+same giver at overlapping times (bystanders whose boxes also cover the object), the receiver is the
+one the ownership model switched to, else the one holding the larger share of the object's box
+after the joint contact; the others are listed as `other_candidates` and are not reported as
+taken_by_non_owner for that exchange. Contact and joint-contact stretches tolerate dips shorter than
+`defaults.min_off_s`.
 These are visual descriptions only: the engine cannot tell consent, theft or intent.
 """
 
@@ -25,7 +31,15 @@ from typing import Any
 
 import numpy as np
 
-from behavior.events.common import Scene, duration_confidence, foot, long_runs, make_event, runs
+from behavior.events.common import (
+    Scene,
+    duration_confidence,
+    foot,
+    inside_fraction,
+    long_runs,
+    make_event,
+    runs,
+)
 from contracts.schemas import Event
 
 
@@ -62,7 +76,9 @@ def _contact_runs(scene: Scene, oid: int, overlap: float) -> list[tuple[int, flo
             samples.setdefault(p, [])
         for p, s in samples.items():
             s.append((t, p in touching))
-    return [(p, a, b) for p, s in samples.items() for a, b in runs(s, scene.max_gap_s)]
+    return [
+        (p, a, b) for p, s in samples.items() for a, b in runs(s, scene.max_gap_s, scene.min_off_s)
+    ]
 
 
 def _samples_in(scene: Scene, oid: int, t_a: float, t_b: float, cond) -> list[tuple[float, bool]]:
@@ -73,8 +89,55 @@ def _samples_in(scene: Scene, oid: int, t_a: float, t_b: float, cond) -> list[tu
     ]
 
 
+def _hold(scene: Scene, oid: int, p: int, t_a: float, t_b: float) -> float:
+    """Mean share of the object's box inside person p's box over [t_a, t_b] (0 when absent)."""
+    vals = [
+        inside_fraction(scene.objects[i][oid].bbox, scene.persons[i][p].bbox)
+        if p in scene.persons[i]
+        else 0.0
+        for i, t in enumerate(scene.times)
+        if t_a <= t <= t_b and oid in scene.objects[i]
+    ]
+    return float(sum(vals) / len(vals)) if vals else 0.0
+
+
+def _one_per_exchange(scene: Scene, cands: list[dict], win: float) -> list[dict]:
+    """Keep one receiver per exchange (same object and giver, overlapping times); see module doc."""
+    out: list[dict] = []
+    groups: list[list[dict]] = []
+    for c in sorted(cands, key=lambda c: (c["object"], c["giver"], c["t_start"])):
+        g = groups[-1] if groups else None
+        if (
+            g
+            and g[0]["object"] == c["object"]
+            and g[0]["giver"] == c["giver"]
+            and c["t_start"] <= max(x["t_end"] for x in g)
+        ):
+            g.append(c)
+        else:
+            groups.append([c])
+    for g in groups:
+        for c in g:
+            c["hold_after"] = _hold(
+                scene, c["object"], c["receiver"], c["t_end"] - win, c["t_end"] + win
+            )
+        best = max(
+            g,
+            key=lambda c: (
+                c["confirmation"] == "ownership_changed_to_receiver",
+                c["hold_after"],
+                c["joint_contact_s"],
+                -c["receiver"],
+            ),
+        )
+        best["other_candidates"] = sorted(c["receiver"] for c in g if c is not best)
+        out.append(best)
+    return out
+
+
 def handoffs(scene: Scene, spec: dict[str, Any]) -> list[dict]:
-    """Confirmed handoffs: dicts with object, giver, receiver, t_start, t_end, confirmation."""
+    """Confirmed handoffs, one per exchange: dicts with object, giver, receiver, t_start, t_end,
+    confirmation, other_candidates."""
     ov, win = spec["contact_overlap"], spec["confirm_window_s"]
     out = []
     for oid in _object_ids(scene):
@@ -90,6 +153,7 @@ def handoffs(scene: Scene, spec: dict[str, Any]) -> list[dict]:
                 _samples_in(scene, oid, a, b, both_touch),
                 spec["min_contact_overlap_s"],
                 scene.max_gap_s,
+                scene.min_off_s,
             )
             if not joint:
                 continue
@@ -118,7 +182,7 @@ def handoffs(scene: Scene, spec: dict[str, Any]) -> list[dict]:
                         "confirmation": confirmation,
                     }
                 )
-    return out
+    return _one_per_exchange(scene, out, win)
 
 
 def handoff(scene: Scene, spec: dict[str, Any]) -> list[Event]:
@@ -138,6 +202,7 @@ def handoff(scene: Scene, spec: dict[str, Any]) -> list[Event]:
                 "receiver": h["receiver"],
                 "joint_contact_s": round(h["joint_contact_s"], 2),
                 "confirmation": h["confirmation"],
+                "other_candidates": h["other_candidates"],
                 "min_contact_overlap_s": min_s,
                 "confirm_window_s": spec["confirm_window_s"],
             },
@@ -158,18 +223,21 @@ def taken_by_non_owner(scene: Scene, spec: dict[str, Any]) -> list[Event]:
                 continue  # unknown ownership: no claim about who should hold it
             if any(
                 h["object"] == oid
-                and h["receiver"] == p
+                and p in (h["receiver"], *h["other_candidates"])
                 and h["giver"] == owner
                 and h["t_start"] <= b
                 for h in received
             ):
-                continue  # the owner handed it over
+                continue  # the owner handed it over (to p, or in an exchange p was part of)
 
             def alone(i, p=p, owner=owner, oid=oid):
                 touch = scene.touching(i, oid, ov)
                 return p in touch and owner not in touch
 
-            for ta, tb in long_runs(_samples_in(scene, oid, a, b, alone), min_s, scene.max_gap_s):
+            alone_runs = long_runs(
+                _samples_in(scene, oid, a, b, alone), min_s, scene.max_gap_s, scene.min_off_s
+            )
+            for ta, tb in alone_runs:
                 moved = _moved_m(scene, oid, ta, tb)
                 if moved < spec["min_object_motion_m"]:
                     continue
