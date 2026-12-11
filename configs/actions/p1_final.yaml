@@ -1,0 +1,26 @@
+# P1 final model and its one test evaluation (docs/results/p1-thinning-study-v2.md).
+# Frozen 2026-12-11 by the pre-registered D-W5 rule on val (runs/study-v2, Kaggle run
+# 20261211-113443): window 32 points, no thinning. Nothing here is tuned further.
+# Logic: behavior/actions/final_eval.py. Driver sequences: test-poses, final-eval
+# (configs/actions/p1_driver.yaml). Paths are relative to $DATA_ROOT unless they start with
+# configs/, data/ or docs/.
+selected:
+  frames: 32
+  variant: base
+  study: runs/study-v2/rtmpose-m-v2
+  runs: [W32-s0, W32-s1, W32-s2] # best.pt of each = the three reported seeds; never retrained
+  selection_file: runs/study-v2/rtmpose-m-v2/thinning_study_selection.json
+  val_macro_f1: {mean: 0.7235, sd: 0.0031, n_seeds: 3} # what the val re-check must reproduce
+# Test is read only after the team accepts decision 0010 (golden clips in P2's test split).
+decision: docs/decisions/0010-team2-action-test-eligibility.md
+manifest: manifests/meva_windows_v2.jsonl # sha256 pinned in configs/actions/data_gate.yaml
+val_pose_dir: poses/rtmpose-m-v2
+test_pose_dir: poses/rtmpose-m-v2-test # kept apart: train/val folder and its fingerprints unchanged
+golden_events: data/splits/golden_events.csv # the hand-picked event clips (selection: deliberate)
+bootstrap: {n: 2000, seed: 0, level: 0.95} # clip-level bootstrap (windows of a clip are not independent)
+val_recheck_atol: 0.001 # re-scored val probabilities vs the study's val_probs.npz
+# P2's MViTv2-S run folder on Drive (val_probs.npz + test_probs.npz on manifest v2, her
+# mvit_train.py format); set to runs/p2-mvitv2-v2 once Mariam's files are there. While null,
+# fusion is skipped and reported as skipped.
+p2_run: null
+out_dir: results/p1-final # one subfolder per launch

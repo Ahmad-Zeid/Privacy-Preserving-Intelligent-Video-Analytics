@@ -251,3 +251,10 @@ copy verified by hash and against the extraction manifest (`pose_cache.py`).
   skipped).
 - **Training:** about 14k windows, small model; estimated well under 1 GPU-hour per seed on a T4.
 - **Fusion:** CPU, seconds.
+
+## Result of D-W5 (2026-12-11)
+W32 base selected on val (0.7235 ± 0.0031, 3 seeds) and frozen (`configs/actions/p1_final.yaml`).
+The study ran the staged plan of the audit (§5: screening with seeds 0–1, seed 2 only for
+configurations within 2 pooled SE), which supersedes the "every configuration gets seeds 0, 1, 2"
+wording above; only W32 base reached the final stage. Numbers, the full-window degradation, the
+crop trade-off and person size: [p1-thinning-study-v2.md](p1-thinning-study-v2.md).
