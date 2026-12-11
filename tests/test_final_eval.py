@@ -36,6 +36,8 @@ def _study(tmp_path, seeds=(0, 1)):
         "bootstrap": {"n": 50, "seed": 0, "level": 0.95},
         "val_recheck_atol": 1e-5,
         "p2_runs": {"mvitv2_s": None, "qwen3_vl": None},
+        "fuse_with": "mvitv2_s",
+        "frozen_fusion_weights": {"mvitv2_s": {f"W32-s{s}": 0.5 for s in seeds}},
     }
 
 
@@ -50,8 +52,37 @@ def test_test_is_refused_until_decision_0010_is_accepted(tmp_path):
     (tmp_path / "bad.md").write_text("no status here")
     with pytest.raises(ValueError, match="Status"):
         fe.decision_status(tmp_path / "bad.md")
-    real = yaml.safe_load(open("configs/actions/p1_final.yaml"))["decision"]  # must exist
-    assert fe.decision_status(real) in {"Proposed", "Accepted"}
+    real = yaml.safe_load(open("configs/actions/p1_final.yaml"))
+    assert fe.decision_status(real["decision"]) in {"Proposed", "Accepted"}  # the file exists
+    assert (
+        real["frozen_fusion_weights"] is None or real["fuse_with"] in real["frozen_fusion_weights"]
+    )
+
+
+def test_rule_1_blocks_test_poses_until_the_fusion_weight_is_frozen(tmp_path):
+    from behavior.actions import final_eval as fe
+
+    cfg = {
+        "decision": _decision(tmp_path / "0010.md", "Accepted"),
+        "selected": {"runs": ["W32-s0", "W32-s1"]},
+        "fuse_with": "mvitv2_s",
+        "frozen_fusion_weights": None,
+    }
+    for fn in (
+        lambda: fe.extract_test_poses(cfg, tmp_path),
+        lambda: fe.run_final(cfg, tmp_path, tmp_path),
+    ):
+        with pytest.raises(PermissionError, match="rule 1"):
+            fn()
+    cfg["frozen_fusion_weights"] = {"mvitv2_s": {"W32-s0": 0.55}}  # one seed missing
+    with pytest.raises(PermissionError, match="W32-s1"):
+        fe.require_frozen(cfg)
+    cfg["frozen_fusion_weights"]["mvitv2_s"]["W32-s1"] = 0.6
+    fe.require_frozen(cfg)
+    check = {"mvitv2_s": {"W32-s0": {"weight_keypoint": 0.55}, "W32-s1": {"weight_keypoint": 0.6}}}
+    assert yaml.safe_load(fe.frozen_weights_yaml(check, "mvitv2_s")) == {
+        "frozen_fusion_weights": {"mvitv2_s": {"W32-s0": 0.55, "W32-s1": 0.6}}
+    }
 
 
 def test_clip_helpers_and_bootstrap():
@@ -111,6 +142,11 @@ def test_final_eval_rechecks_val_scores_test_and_fuses_p2_format(tmp_path):
     assert f["n_test_matched"] == 8 and f["dropped"]["test"] == {"only_a": 0, "only_b": 0}
     assert f["a"]["macro_f1"] == 1.0 and f["fused"]["macro_f1"] == 1.0
     assert fus["mvitv2_s"]["summary"]["fused_macro_f1"]["n_seeds"] == 2
+    assert v["weight_keypoint"] == 0.5  # the weight frozen in the config
+    cfg["frozen_fusion_weights"]["mvitv2_s"]["W32-s1"] = 0.7  # val no longer chooses the frozen one
+    with pytest.raises(ValueError, match="changed after freezing"):
+        fe.run_fusion(cfg, root, tmp_path / "out")
+    cfg["frozen_fusion_weights"]["mvitv2_s"]["W32-s1"] = 0.5
     assert json.loads((tmp_path / "out" / "fusion.json").read_text())["mvitv2_s"]
     cfg["decision"] = _decision(tmp_path / "p.md", "Proposed")
     with pytest.raises(PermissionError):

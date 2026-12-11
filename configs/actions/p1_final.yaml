@@ -25,4 +25,9 @@ val_recheck_atol: 0.001 # re-scored val probabilities vs the study's val_probs.n
 p2_runs:
   mvitv2_s: null # e.g. runs/p2-mvitv2-v2
   qwen3_vl: null # e.g. runs/p2-qwen3vl-v2
+# Decision 0010 rule 1: the fusion weight is chosen on val and committed before test poses are
+# extracted. Run SEQUENCE fusion (val check only, no test), paste the block it prints here, commit.
+# test-poses, final-eval and fusion on test refuse while this is null.
+fuse_with: mvitv2_s # C1: keypoint + RGB; Qwen3-VL is reported alone (C2)
+frozen_fusion_weights: null
 out_dir: results/p1-final # one subfolder per launch

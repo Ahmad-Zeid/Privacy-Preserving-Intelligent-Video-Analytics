@@ -43,6 +43,23 @@ def require_accepted(path: str | Path) -> None:
         )
 
 
+def require_frozen(cfg: dict) -> None:
+    """Decision 0010 rule 1: model, window, fusion weight and thresholds are chosen on val and
+    committed before test poses are extracted or test is scored. The model, window and thresholds
+    are in this config and its model config; the fusion weight is `frozen_fusion_weights`, one per
+    keypoint seed, copied from `check_p2_val` (val only) into p1_final.yaml and committed."""
+    require_accepted(cfg["decision"])
+    name = cfg["fuse_with"]
+    w = (cfg.get("frozen_fusion_weights") or {}).get(name) or {}
+    missing = [r for r in cfg["selected"]["runs"] if not isinstance(w.get(r), int | float)]
+    if missing:
+        raise PermissionError(
+            f"decision rule 1: the fusion weight with {name} is not frozen for {missing}. Run the "
+            "val check (SEQUENCE fusion), copy its weights into frozen_fusion_weights in "
+            "configs/actions/p1_final.yaml and commit, before any test pose or test score"
+        )
+
+
 def clip_of(video: str) -> str:
     """meva/<clip>.r13.avi -> <clip> (the clip_id of data/splits)."""
     return re.sub(r"\.r\d+\.avi$", "", Path(video).name)
@@ -71,7 +88,7 @@ def extract_test_poses(cfg: dict, root: str | Path, device: str = "cpu", fetch: 
     from behavior.actions.pose_extract import extract, rtmpose_fn
     from behavior.actions.pose_migrate import verify
 
-    require_accepted(cfg["decision"])
+    require_frozen(cfg)
     root = Path(root)
     out = root / cfg["test_pose_dir"]
     sub = out / "manifest_test.jsonl"
@@ -173,7 +190,7 @@ def run_final(
     Pose folders default to the config's under `root`; pass verified local copies (pose_cache)."""
     from behavior.actions.train import git_state
 
-    require_accepted(cfg["decision"])
+    require_frozen(cfg)
     root, out = Path(root), Path(out)
     study = root / cfg["selected"]["study"]
     excluded = deliberate_clips(cfg["golden_events"])
@@ -255,27 +272,43 @@ def check_p2_val(cfg: dict, root: str | Path) -> dict:
     return out
 
 
+def frozen_weights_yaml(check: dict, fuse_with: str) -> str:
+    """The `frozen_fusion_weights` block to commit in p1_final.yaml, from check_p2_val."""
+    rows = check[fuse_with]
+    body = "".join(f"    {r}: {v['weight_keypoint']}\n" for r, v in rows.items())
+    return f"frozen_fusion_weights:\n  {fuse_with}:\n{body}"
+
+
 def run_fusion(cfg: dict, root: str | Path, final_dir: str | Path) -> dict:
-    """Fusion with each delivered P2 model, from the keypoint probabilities a finished final
-    evaluation saved (no re-scoring): weight chosen on val per seed, fused model on the matched
-    test windows. Writes fusion.json next to final.json."""
+    """From the keypoint probabilities a finished final evaluation saved (no re-scoring): every
+    delivered P2 model alone on the matched test windows, and the fusion with `fuse_with` at the
+    weight frozen before test (re-chosen on val here and required to be the same). Writes
+    fusion.json next to final.json."""
     from behavior.actions import fusion
 
-    require_accepted(cfg["decision"])
+    require_frozen(cfg)
     final_dir = Path(final_dir)
+    frozen = cfg["frozen_fusion_weights"][cfg["fuse_with"]]
     res: dict = {}
     for name, d in delivered(cfg, root).items():
         per_seed = {
             run: fusion.run(final_dir / run, d, final_dir / run / f"fusion-{name}")
             for run in cfg["selected"]["runs"]
         }
+        models = ("a", "b")
+        if name == cfg["fuse_with"]:
+            for run, r in per_seed.items():
+                if abs(r["weight_a"] - frozen[run]) > 1e-9:
+                    msg = f"val now chooses {r['weight_a']}, frozen {frozen[run]}"
+                    raise ValueError(f"{run}: {msg}: P2's val file changed after freezing")
+            models = ("a", "b", "fused")
+        else:
+            for r in per_seed.values():
+                r.pop("fused"), r.pop("weight_a"), r.pop("weight_chosen_on")  # not in the protocol
         s = per_seed.values()
         res[name] = {
             "seeds": per_seed,
-            "summary": {
-                f"{m}_macro_f1": mean_sd([r[m]["macro_f1"] for r in s]) for m in ("a", "b", "fused")
-            }
-            | {"weight_keypoint": mean_sd([r["weight_a"] for r in s])},
+            "summary": {f"{m}_macro_f1": mean_sd([r[m]["macro_f1"] for r in s]) for m in models},
         }
     (final_dir / "fusion.json").write_text(json.dumps(res, indent=1, default=str))
     return res
