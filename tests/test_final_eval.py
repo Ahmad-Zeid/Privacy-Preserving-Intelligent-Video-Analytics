@@ -5,6 +5,7 @@ import json
 
 import numpy as np
 import pytest
+import yaml
 from test_actions import POSE, tiny_cfg, write_synthetic_poses
 
 pytest.importorskip("torch")
@@ -49,7 +50,7 @@ def test_test_is_refused_until_decision_0010_is_accepted(tmp_path):
     (tmp_path / "bad.md").write_text("no status here")
     with pytest.raises(ValueError, match="Status"):
         fe.decision_status(tmp_path / "bad.md")
-    real = "docs/decisions/0010-team2-action-test-eligibility.md"
+    real = yaml.safe_load(open("configs/actions/p1_final.yaml"))["decision"]  # must exist
     assert fe.decision_status(real) in {"Proposed", "Accepted"}
 
 
