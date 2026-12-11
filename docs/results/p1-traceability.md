@@ -15,6 +15,35 @@ Status values:
 - **reported**: final seeds, test split
 - **blocked**
 
+## Current status (2026-12-11; supersedes the per-row Status column below, kept as history)
+
+"Real" = run on MEVA data (dataset v2, split df71769) with results on Drive; "synthetic" = code and
+CPU tests on generated data only. Test numbers wait for decision 0010 (approved by P1 only) and its
+rule 1 (fusion weight frozen on val first), enforced by `final_eval.require_frozen`.
+
+| ID | Real evidence | Synthetic only / not yet | Waiting on |
+|---|---|---|---|
+| A1 pose extraction | train + val, 27,436 windows (`poses/rtmpose-m-v2`, data-v2 gate passed) | test poses not extracted | 0010 accepted + fusion weight frozen |
+| A2 same pose model as Team 1 | RTMPose-m via rtmlib, settings read from `configs/perception.yaml` | parity on Team 1's real `tracks.jsonl` not measured | Team 1 tracks |
+| A3 keypoint model from scratch | 11 full runs; W32 base selected and frozen (val 0.7235 ± 0.0031) | — | — |
+| A4 P2 split and classes | split v2, manifest v2 (sha 69ff8212…), 8 classes | — | — |
+| A5 shared loader / script | P2's manifest and split read as is | separate training entry points (by design, documented) | — |
+| A6 test macro-F1, per class | — | `final_eval.py` (synthetic tests) | 0010 + rule 1 |
+| A7 keypoint vs RGB table | keypoint side on val | table not filled; Dec 6 gate missed | Mariam's v2 probabilities |
+| A8 three seeds | W32 base seeds 0, 1, 2 (val) | test per seed | 0010 + rule 1 |
+| B1 person size | val, bins fixed on train (< 50 px: 0.24 … ≥ 200 px: 0.78) | test per bin | 0010 + rule 1 |
+| C1 late fusion | — | `fusion.py`, `run_fusion`, `check_p2_val` (synthetic tests) | Mariam's val/test probabilities |
+| C2 four-model table | — | `run_fusion` reports each P2 model on matched windows (synthetic) | Mariam (MViTv2-S, Qwen3-VL) |
+| C3 privacy gap | — | — | C2 |
+| D1–D4 event engine | frozen checkpoint runs inside `behavior.run`; outputs pass `contracts.validate` | events checked on fixtures and a synthetic scene only | real tracks |
+| D5 rules on ground truth | — | `meva_pairs.py` + scorer exist (Tia's) | golden events (Nour), Tia's run |
+| D6 event F1, GT and Team 1 tracks | — | — | Team 1 tracks, golden events |
+| X1 no tuning on test/golden | no test file read by any run (`eval_test: false`, verified) | — | — |
+| X2 design doc + review | doc written and updated with results | teammate comment not recorded | Tia |
+| X3 W&B logging | every run logged offline with commit, config, dataset, seed (13 offline runs on Drive) | **not synced to W&B** | a working W&B key |
+| X7 "why" note | `behavior/actions/README.md` | — | — |
+| X8 privacy | person crops shown only in the interactive session, never saved | — | — |
+
 "Old branch" = `hanan/event-engine` @ `679c3a5`: the earlier P1 implementation, preserved and not merged. The restart branch `hanan/p1-restart` starts from P2's `7ac7470`.
 
 ## A. Keypoint-only action recognition
@@ -88,3 +117,4 @@ Status values:
 - 2026-12-08 (one dataset): P2's corrected split (df71769) equals P1's independent rebuild in all 32,903 rows; merged as the one split v2 for P1 and P2, P1's copy removed (history 9af4f98); `build_manifest.py` skips the 2 no-person rows (d2f97af, for P2's review); golden overlap denominators reconciled (94.8 % of 6-class test windows, 77.7 % of all); closed-set recognition and detector-box shift documented as separate limitations; screening seeds 0–1 exploratory, seed 2 for contenders final; Colab steps in the audit §9. Nothing retrained, test untouched.
 - 2026-12-11: thinning study on v2 complete (Kaggle `20261211-113443`, 11 runs): **W32 base selected and frozen** by D-W5 (val macro-F1 0.7235 ± 0.0031, 3 seeds; `configs/actions/p1_final.yaml`). A3 and A8 reach **full run, 3 seeds (val)**; B1 has val numbers per height bin (< 50 px: 0.24). Crop thinning dropped at screening (−0.013 original, no gain on full windows); full-window proxy drops the model to 0.40 (pick_up/put_down ≈ 0). Results: `p1-thinning-study-v2.md`. Test evaluation prepared, not run: `final_eval.py`, `hz-test-poses` / `hz-final-eval` (driver sequences `test-poses`, `final-eval`), refused until decision 0010 is accepted; fusion reads P2's `mvit_train.py` probs format. GPU resume fix `db6824c`.
 - 2026-12-11 (later): decision 0010 approved by @HananZ29 (approvals table in the decision; others pending). Real val files of W32-s{0,1,2} verified (`study_report.verify_runs`: every number recomputed from `val_probs.npz`). Report figures in `docs/results/figures/`. Event engine checked with the frozen checkpoint (loads, scores, evidence, contract-valid outputs). Fusion split into its own step (`run_fusion`, from saved test probabilities; `check_p2_val` on val any time) for both P2 models (`p2_runs`: MViTv2-S, Qwen3-VL); driver sequence `fusion` (`hz-fusion`). matplotlib added to the `behavior` extra for the figures.
+- 2026-12-11 (night): "Current status" table added (real vs synthetic per requirement). Test-pose extraction and test scoring now also require decision 0010 rule 1: the fusion weight with MViTv2-S chosen on val and committed (`frozen_fusion_weights` in `p1_final.yaml`, block printed by `hz-fusion`). W&B: 13 offline runs on Drive, not synced.

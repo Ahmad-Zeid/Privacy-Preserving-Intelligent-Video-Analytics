@@ -132,7 +132,9 @@ Regenerate: `figures(<study folder>, docs/results/figures)` on a local copy of t
 
 ## What is still open (P1)
 1. Decision 0010: approved by @HananZ29; waiting for @mms161, @Tia-Charaf, @nour-sakr and Team 1
-   (table in the decision). Test poses and scores are refused until its Status is Accepted.
+   (table in the decision). Its rule 1 also requires the fusion weight to be chosen on val and
+   committed before test poses are extracted: run `SEQUENCE = "fusion"` on Mariam's val files, commit
+   the printed `frozen_fusion_weights` block. Test poses and scores are refused until both hold.
 2. Test, once: `SEQUENCE = "test-poses"`, then `"final-eval"` (`hz-test-poses`, `hz-final-eval`):
    val re-check of the three checkpoints, test per seed and mean ± SD, per class, per height bin,
    per site, without the hand-picked clips, clip-bootstrap 95 % intervals.
