@@ -1,0 +1,29 @@
+# Ownership model evaluation (evaluation/team2/ownership_eval.py).
+# Pick models and tune settings on these validation sets only; test / golden only for the final score.
+
+max_offset_s: 0.5 # a true moment is compared with the predicted frame nearest in time, within this
+
+meva:
+  # MEVA has no owner labels, only who took part in each object activity (pairs.jsonl from
+  # behavior/ownership/meva_pairs.py). Owner agreement: at the end of the activity, is the predicted
+  # owner of the object one of its people? (Transfer: either party, MEVA does not say who receives.)
+  # MEVA boxes an object only during its activities, so "end" = the last moment of the activity
+  # where the object is in the predictions.
+  at: end # end | start of the activity
+
+synthetic:
+  # Exact owner labels. Validation scenes use a seed no training run uses (training: seed 0).
+  # Test scenes (test_seed) are scored once, for the final table, at the threshold picked on
+  # validation (--synthetic-test); never used to pick models or settings.
+  config: configs/ownership/synthetic_realistic.yaml # generator settings (closer to real tracks)
+  val_seed: 1
+  val_n: 200
+  test_seed: 2
+  test_n: 200
+
+tune:
+  # Learned models only: the owner threshold (inference.min_prob) is swept over these on the
+  # validation sets above, and the best one is reported. criterion: mean (of MEVA agreement and
+  # synthetic owner accuracy) | meva | meva_bag (MEVA agreement on bags) | synthetic.
+  thresholds: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
+  criterion: mean

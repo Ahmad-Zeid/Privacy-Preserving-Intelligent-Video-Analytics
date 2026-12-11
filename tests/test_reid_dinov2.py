@@ -85,3 +85,24 @@ def test_eval_dinov2_writes_metrics_for_every_mode(tmp_path):
     assert set(saved["scores"]) == {"standard", "same_outfit", "changed_outfit"}
     # the gallery holds only true matches, so every mode scores perfectly
     assert all(s["mAP"] == pytest.approx(1.0) for s in saved["scores"].values())
+
+
+def test_load_finetuned_keeps_only_the_backbone(tmp_path):
+    from perception.reid.dinov2 import load_finetuned
+
+    trained = FakeDINOv2()
+    state = {f"backbone.{k}": v for k, v in trained.state_dict().items()}
+    state["classifier.weight"] = torch.zeros(104, 8)  # training-only head: must be dropped
+    torch.save(state, tmp_path / "model.pth")
+
+    model = load_finetuned(tmp_path / "model.pth", backbone=FakeDINOv2())
+    for k, v in trained.state_dict().items():
+        assert torch.equal(model.state_dict()[k], v)
+
+
+def test_load_finetuned_rejects_a_file_without_backbone_tensors(tmp_path):
+    from perception.reid.dinov2 import load_finetuned
+
+    torch.save(FakeDINOv2().state_dict(), tmp_path / "model.pth")  # no "backbone." prefix
+    with pytest.raises(ValueError, match="not a train_dinov2.py model.pth"):
+        load_finetuned(tmp_path / "model.pth", backbone=FakeDINOv2())

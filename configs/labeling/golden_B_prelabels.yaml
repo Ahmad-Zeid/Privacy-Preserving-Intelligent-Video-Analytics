@@ -1,0 +1,31 @@
+# P2: SAM 3 draft tracks for the golden tracking windows (B), corrected by hand in CVAT.
+# Used by perception/labeling/golden_tracking.py. The output folder is given when it runs (Drive:
+# faceblind-va/data/labels/golden_B).
+#
+# Self-contained and frozen once B is pre-labeled, like golden_A_prelabels.yaml: it states its own
+# settings instead of pointing at files that change. A new golden set gets a new config and folder.
+
+sam3: # exactly golden A's settings (a test checks it), so A and B drafts come from the same model
+  model: facebook/sam3
+  classes: [person, backpack, handbag, suitcase] # the pipeline's classes (configs/perception.yaml)
+  score_threshold: 0.5 # drop boxes SAM 3 is less sure about
+  duplicate_iou: 0.7 # same bag found as backpack AND handbag: keep the surer one
+  max_width: 1280 # SAM 3 sees the full frame; the saved picture is shrunk to this width
+
+# Draft IDs: the pipeline's ByteTrack (perception/tracking/grouped_bytetrack.py), with the values
+# of configs/perception.yaml `tracking` on 2026-12-05, copied here so B doesn't change with it.
+# It only proposes IDs: labelers fix them in CVAT. A box it doesn't confirm keeps its own track.
+tracking:
+  groups: # one ByteTrack per group: a person ID never jumps onto a bag
+    person: [person]
+    bag: [backpack, handbag, suitcase]
+  lost_track_seconds: 3.0 # 15 frames at 5 fps
+  track_activation_threshold: 0.5
+  high_conf_det_threshold: 0.5
+  minimum_consecutive_frames: 2
+# ByteTrack (trackers 2.7) returns a track's first box without an ID; it is given back to the track
+# if it overlaps the track's next box by more than this IoU (ByteTrack's own matching threshold).
+first_box_iou: 0.1
+
+windows: data/splits/golden_tracking_windows.csv # clip, start_s, end_s, sample_fps (decision 0008)
+download_workers: 2 # windows downloaded ahead while the GPU labels (50 full frames each in memory)

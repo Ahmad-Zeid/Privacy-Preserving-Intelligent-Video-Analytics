@@ -24,9 +24,9 @@ class ReidRelinker:
         """`min_lost_seconds`: ByteTrack's `lost_track_seconds`. `embedder`: anything with
         `embed(list of BGR crops) -> (N, D)` unit vectors."""
         if embedder is None:
-            from perception.reid.dinov2 import DINOv2Embedder
+            from perception.reid.dinov2 import embedder_from_config
 
-            embedder = DINOv2Embedder(name=cfg["model"], image_size=tuple(cfg["image_size"]))
+            embedder = embedder_from_config(cfg)
         self.embedder = embedder
         self.classes = set(cfg["classes"])
         self.threshold = cfg["similarity_threshold"]

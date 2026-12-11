@@ -121,20 +121,25 @@ def grab_frame(video: Path, frame: int, time_s: float) -> np.ndarray:
         cap.release()
 
 
+def download_clip(clip: str, video: Path) -> None:
+    """Download a MEVA clip to `video` (3 tries)."""
+    for attempt in range(3):
+        try:
+            urllib.request.urlretrieve(clip_url(clip), video)
+            return
+        except OSError:
+            if attempt == 2:
+                raise
+            time.sleep(5)
+
+
 def fetch_frame(row: dict[str, Any]) -> np.ndarray:
-    """Download the row's clip (3 tries) and return its frame. The video (up to ~300 MB) is
-    deleted before this returns, even after an error, so the disk never holds more videos than
-    there are download workers."""
+    """Download the row's clip and return its frame. The video (up to ~300 MB) is deleted
+    before this returns, even after an error, so the disk never holds more videos than there
+    are download workers."""
     with tempfile.TemporaryDirectory() as tmp:
         video = Path(tmp) / "clip.avi"
-        for attempt in range(3):
-            try:
-                urllib.request.urlretrieve(clip_url(row["clip"]), video)
-                break
-            except OSError:
-                if attempt == 2:
-                    raise
-                time.sleep(5)
+        download_clip(row["clip"], video)
         return grab_frame(video, row["frame"], row["time_s"])
 
 

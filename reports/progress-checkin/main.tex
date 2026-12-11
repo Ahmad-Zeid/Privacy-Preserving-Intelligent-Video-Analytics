@@ -1,0 +1,259 @@
+% =====================================================================
+%  CMPS 364 - Project Progress Check-in (at most two pages, PDF)
+%  Team 1 - Video AI & System Integration (Airbus proof of concept)
+%
+%  Layout: the course report template (two columns, 10 pt, Times).
+%  Compile: Overleaf (pdfLaTeX), or `tectonic -X compile main.tex` locally.
+%  Open items are marked \todo{...} (red). Search for "\todo" and fill
+%  yours, then delete the \todo. The PDF must stay within two pages.
+% =====================================================================
+\documentclass[10pt,a4paper,twocolumn]{article}
+
+% ---------- Layout (course template, do not modify) ----------
+\usepackage[a4paper,top=2.2cm,bottom=2.5cm,left=1.8cm,right=1.8cm,columnsep=0.8cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{times}
+\usepackage{microtype}
+\usepackage{titlesec}
+\titleformat{\section}{\normalfont\large\bfseries}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{1.2ex plus .4ex}{0.8ex}
+\titlespacing*{\subsection}{0pt}{1.0ex plus .3ex}{0.5ex}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small CMPS 364 -- Deep Learning -- Project Progress Check-in}
+\fancyhead[R]{\small American University of Beirut}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ---------- Packages ----------
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=*}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage{url}
+
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[#1]}}}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\setlength{\tabcolsep}{4pt}
+
+% ---------- Title information ----------
+\newcommand{\projecttitle}{Face-Blind Video Analytics for Unattended Objects:\\Progress Check-in, Team 1}
+\newcommand{\projectgroup}{Airbus proof of concept -- Team 1, Video AI \& System Integration}
+\newcommand{\repolink}{\href{https://github.com/Ahmad-Zeid/Privacy-Preserving-Intelligent-Video-Analytics}{github.com/Ahmad-Zeid/Privacy-Preserving-Intelligent-Video-Analytics}}
+
+\title{\vspace{-0.9cm}\Large\bfseries \projecttitle}
+\author{
+  Ward Hashish \quad Nour Sakr \quad Rozan Wehbe \quad Ahmad Zeid\\[2pt]
+  {\small Department of Computer Science, American University of Beirut}\\
+  {\small \projectgroup}\\
+  {\small Code: \repolink}
+}
+\date{\vspace{-0.6cm}}
+
+\begin{document}
+
+\twocolumn[{%
+  \maketitle
+  \vspace{-0.5cm}
+  \begin{center}
+  \begin{tikzpicture}[
+      node distance=0.45cm,
+      box/.style={draw, rounded corners=2pt, align=center, font=\small, minimum height=0.95cm, inner sep=3pt},
+      io/.style={box, fill=black!6},
+      arr/.style={-{Latex[length=2mm]}, thick}]
+    \node[io]  (v)   {Video clip\\\footnotesize 10 frames/s};
+    \node[box, right=of v]   (d) {Detect\\\footnotesize RF-DETR (P1, P2)};
+    \node[box, right=of d]   (p) {Body keypoints\\\footnotesize RTMPose};
+    \node[box, right=of p, fill=red!8] (b) {Blur heads\\\footnotesize (P3)};
+    \node[box, right=of b]   (t) {Track + re-ID\\\footnotesize ByteTrack, DINOv2 (P4)};
+    \node[io,  right=of t]   (o) {\texttt{tracks.jsonl}\\\footnotesize $\rightarrow$ Team 2};
+    \foreach \a/\b in {v/d, d/p, p/b, b/t, t/o} \draw[arr] (\a) -- (\b);
+  \end{tikzpicture}\\[3pt]
+  \parbox{\textwidth}{\small\textbf{Figure 1:} Team~1 pipeline, in a fixed order: every model after the
+  blur sees only blurred frames. It runs on AWS behind an upload API and dashboard (P1) and an
+  end-to-end runner (P4).}
+  \end{center}
+  \vspace{0.15cm}
+  {\footnotesize
+  \captionof{table}{Proposed goals, measured on held-out data no model trains on. Golden sets A and B are
+  our hand-labeled test sets (Section~\ref{sec:data}).}\label{tab:goals}
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}p{5.2cm}L>{\raggedright\arraybackslash}p{4.3cm}@{}}
+    \toprule
+    & \textbf{Goal} & \textbf{Measure} & \textbf{Target} \\
+    \midrule
+    G1 & Detector trained on MEVA beats the off-the-shelf one & mAP on golden A, bootstrap 95\% range of the gain & Range above 0 \\
+    G2 & Label-efficient detection & mAP vs.\ number of labeled frames & 3 selection strategies vs.\ random \\
+    G3 & Re-identify people with heads blurred & MEVID mAP and rank-1, CNN vs.\ transformer & Both above untrained baselines \\
+    G4 & One ID per person and per bag & IDF1 and HOTA on golden B, with and without appearance & People IDF1 $\geq$ 85; bags reported \\
+    G5 & Blur every head & Missed-head rate on golden A, with 95\% interval & Lower than at the check-in \\
+    G6 & Working system & Upload on AWS $\rightarrow$ blurred annotated video; frames/s, cost per video-minute & Measured on AWS \\
+    G7 & Demo scenario (MEVA G331): owner leaves her bag and returns & Owner keeps one ID; abandoned-bag alert raised & Pass \\
+    \bottomrule
+  \end{tabularx}}
+  \vspace{0.3cm}
+}]
+\thispagestyle{fancy}
+
+% =====================================================================
+\noindent Our system turns a recorded surveillance clip into a video with every head blurred, a track
+for every person and bag, and events such as an abandoned bag. Team~1 builds the face-blind tracks
+(\texttt{tracks.jsonl}); Team~2 builds ownership and events on them. No facial recognition is used.
+
+
+\begin{table*}[t]
+  \centering\footnotesize
+  \caption{Results so far (one seed). Golden A/B: our held-out test sets. Bold: our main approach.}
+  \label{tab:results}
+  \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}p{4.6cm}L l@{}}
+    \toprule
+    \textbf{Part} & \textbf{Baseline} & \textbf{Our approach} & \textbf{Data, commit} \\
+    \midrule
+    Detection (G1, G2) & COCO RF-DETR-M: person AP 0.44 & 13 controlled fine-tunes: \textbf{person 0.50 (+14\%)}; objects below COCO; golden A next & SAM~3, 20 clips \\
+    Re-ID, heads blurred (G3) & Frozen DINOv2: 2.7 mAP; untrained OSNet: 4.0 & \textbf{DINOv2: 20.6 mAP, 47.5\% rank-1, 29.9 same-outfit mAP}; OSNet: 15.8 mAP, 36.7\% rank-1 & MEVID, \texttt{3e4c352}, \texttt{ac423c9} \\
+    Cost of head blur (G3) & OSNet, heads visible: 23.1 mAP & OSNet, heads blurred: 15.8 mAP (same 9 epochs) & MEVID, \texttt{ac423c9} \\
+    Tracking people (G4) & ByteTrack: IDF1 86.5, HOTA 73.3 & \textbf{Same} (IDF1 86.5, HOTA 73.3, MOTA 76.9, 3 ID switches) & Golden B, \texttt{3bb557c} \\
+    Tracking bags (G4) & ByteTrack, one 0.5 bar: IDF1 4.0, recall 2\%, precision 42\% & \textbf{Bag settings: IDF1 37.5, HOTA 33.2, precision 90\%, 1 ID switch} & Golden B, \texttt{3bb557c} \\
+    Head blur (G5) & -- & Heads missed: 11.6\% of detected people; 28.9\% of all people & Golden A, \texttt{6dfcd63} \\
+    Demo (G7) & ByteTrack: owner gets 3 IDs; bag stays ``abandoned'' after she returns & \textbf{Stitching: one owner ID, alert raised; no wrong join in a crowded clip (G423)} & G331, G423 \\
+    System (G6) & -- & Upload API, dashboard, AWS GPU: \textbf{4.8 frames/s} (5.5$\times$ CPU), \$0.04/video-min & -- \\
+    \bottomrule
+  \end{tabularx}
+\end{table*}
+
+% =====================================================================
+\section{Goals}
+Table~\ref{tab:goals} lists the goals we propose for agreement at the check-in. G1--G6 follow our
+work split: each member trains and compares models (G1--G3) and owns one systems piece (G4--G6).
+
+
+% =====================================================================
+\section{Data}\label{sec:data}
+All data is public (CC BY 4.0); videos, labels and weights stay on a private drive, never in git.
+\begin{itemize}
+  \item \textbf{MEVA}~\cite{corona2021meva}: 584 five-minute clips of a school, a bus stop and a hospital.
+  Split by date and hour, so cameras filming the same moment stay together: 324 train, 149 validation,
+  111 test clips. \textbf{SAM~3 pseudo-labels}~\cite{carion2025sam3} for detector training:
+  180 clips (5.6k frames) done; the rest on an AWS L40S, 2.8$\times$ faster than Colab.
+  \item \textbf{MEVID}~\cite{davila2023mevid}: re-ID on MEVA people. Train: 104 people, 6,338 tracklets;
+  test: 54 people, 316 query tracklets.
+  \item \textbf{Golden set A} (detection): 100 frames, one per test clip, drawn at random and
+  stratified by site; 750 people with hand-corrected boxes for person, backpack, handbag, suitcase.
+  Labeled and frozen.
+  \item \textbf{Golden set B} (tracking): 6 test windows of 10\,s at 5\,fps, boxes with identities:
+  25 people (1,040 boxes) and 18 bags (761 boxes). Labeled; in review.
+  \item \textbf{Golden set C} (demo): 2 abandoned-bag test clips chosen by hand (G330, G331), scored apart.
+\end{itemize}
+All golden sets come from the 111 test clips, which the training code refuses to use.
+
+% =====================================================================
+\section{Approach and Evaluation Plan}
+\textbf{Detection.} RF-DETR~\cite{robinson2025rfdetr} (sizes S/M, Apache 2.0) is fine-tuned in two
+regimes: on SAM~3 pseudo-labels with no human labels (P1), and on human-corrected frames chosen by
+active learning (P2): random, least-confident and teacher--student disagreement over 3 rounds.
+
+\textbf{Privacy.} RTMPose~\cite{jiang2023rtmpose} finds head keypoints in each detected person; the head
+region is blurred in place before tracking (P3).
+
+\textbf{Re-ID.} OSNet~\cite{zhou2019osnet} (CNN, P3) and DINOv2 ViT-S/14~\cite{oquab2024dinov2}
+(transformer, P4) are fine-tuned on MEVID with heads blurred in training and testing. DINOv2 trains its
+last 4 of 12 blocks (7.1M of 22.1M parameters), softmax loss with label smoothing 0.1, 12 epochs,
+P16$\times$K4 batches, $252{\times}126$ crops, learning rate $3.5{\times}10^{-5}$ ($10\times$ for the
+classifier), on a free Colab T4, with the same training loop as OSNet.
+
+\textbf{Tracking (P4).} ByteTrack~\cite{zhang2022bytetrack} runs once per class group (people, bags),
+so a person box can never take over a bag's track. Bags get their own settings: tracks start at the
+detector's 0.2 threshold, a bag must be seen for 0.5\,s before it gets an ID, and two bag boxes
+overlapping at IoU $\geq 0.5$ are one bag. After the clip, \emph{tracklet stitching} joins the pieces of
+one person. Each piece $A$ gets $f_A$, the mean DINOv2 embedding of its crops not cut by the frame edge;
+$s(A,B)=\cos(f_A,f_B)$. Piece $A$ joins a later piece $B$ only if they never appear together, $B$ starts
+within 60\,s of $A$'s end, and
+\begin{equation}
+  s(A,B) \geq 0.75 \quad\text{and}\quad s(A,B) - \max(m_A, m_B) \geq 0.20,
+  \label{eq:stitch}
+\end{equation}
+where $m_X$ is the highest similarity of $X$ to any piece on screen at the same time as $X$: someone it
+surely is not. The second test makes the bar rise by itself in crowds of similar-looking blurred people.
+
+\textbf{Metrics.} Detection: COCO mAP with a bootstrap 95\% range over test videos. Re-ID: MEVID mAP and
+rank-1, same-camera matches ignored. Tracking: IDF1~\cite{ristani2016idf1} and
+HOTA~\cite{luiten2021hota} (TrackEval-equivalent code). Privacy: share of heads less than 50\% blurred.
+Runs log commit, config, data version and seed.
+
+
+% =====================================================================
+\section{Progress So Far}
+The full pipeline runs end to end, from an uploaded clip to a blurred, annotated video, and is
+deployed on AWS (Frankfurt) with an upload API and dashboard. 24 Team~1 pull requests are merged.
+Table~\ref{tab:results} gives the results so far: one seed, on held-out data, each with its commit.
+
+
+\textbf{Findings.}
+(i) With heads blurred, the fine-tuned transformer beats the CNN by 4.8 mAP and 10.8 rank-1 points, so
+DINOv2 is the re-ID model in the tracker. Frozen DINOv2 is not a re-ID model (2.7 mAP).
+(ii) Blurring heads costs OSNet about 7 mAP points, but it still re-identifies people about 4 times
+better than untrained.
+(iii) The detector sees MEVA's small bags (10--30\,px) at 10--30\% confidence, so one 0.5 bar tracked
+almost no bags; per-group settings give 9 times the bag IDF1.
+(iv) Re-ID adds nothing on golden B by construction: in 10\,s windows nobody leaves and comes back, and
+longer clips have no identity labels. On the G331 case study, the online re-linker missed the owner (it judges one crop, cut by the frame edge:
+similarity 0.76 vs.\ a 0.80 bar), while stitching joins her three pieces (0.87--0.95, strangers $\leq$ 0.66).
+
+% =====================================================================
+\section{Problems and Plan}
+\textbf{Problems met.}
+\begin{itemize}
+  \item \emph{The detector limits bags and privacy.} The blur hides 88\% of heads of people the
+  detector finds, but it misses 27\% of people (they get no blur) and 76\% of bag boxes. A detector trained on MEVA (G1, G2) is the main lever for G4 and G5.
+  \item \emph{A better score once broke the demo}: letting weak bags in split the G331 bag into 7 IDs and
+  its alert vanished; the overlap rule and the 0.5\,s wait fixed it. Tracker changes are now checked on
+  golden B \emph{and} the demo clips.
+  \item \emph{Outfit changes} stay near-unsolved (2.8--5.3 mAP, as in MEVID): re-ID is scoped to one video.
+  \item \emph{Domain shift}: all data is MEVA; Airbus footage will differ (a stated limit).
+\end{itemize}
+
+\textbf{Plan.} No new methods. Dec 8--13: seeds, integration with Team~2, report, poster; Dec 14--16:
+buffer; report due Dec 16; Airbus demo in late December.
+
+{\footnotesize\noindent\begin{tabularx}{\columnwidth}{@{}lL@{}}
+  \toprule
+  \textbf{Member} & \textbf{Responsibilities until Dec 16} \\
+  \midrule
+  Ward (P1) & Label all clips; train the best class set; golden A mAP vs.\ COCO with 95\% range; deploy \\
+  Nour (P2) & \todo{Nour: confirm} Active-learning rounds and the mAP-vs-labels curve; labeling time; golden B merged \\
+  Rozan (P3) & \todo{Rozan: confirm} OSNet heads-blurred run to 12 epochs (to match DINOv2); missed-head rate with the new detector \\
+  Ahmad (P4) & Two more DINOv2 seeds; re-score the tracker with the new detector; fine-tuned re-ID on AWS \\
+  All & End-to-end run on the golden clips with Team~2; report; poster \\
+  \bottomrule
+\end{tabularx}}
+
+\medskip
+\noindent\textbf{Use of generative AI.} \todo{Ahmad: AI use statement}
+
+% =====================================================================
+{\scriptsize
+\setlength{\bibsep}{0pt}
+\begin{thebibliography}{10}
+\bibitem{carion2025sam3} N.~Carion et al. SAM~3: Segment anything with concepts. arXiv:2511.16719, 2025.
+\bibitem{corona2021meva} K.~Corona, K.~Osterdahl, R.~Collins, A.~Hoogs. MEVA: A large-scale multiview, multimodal video dataset for activity detection. WACV, 2021.
+\bibitem{davila2023mevid} D.~Davila et al. MEVID: Multi-view extended videos with identities for video person re-identification. WACV, 2023.
+\bibitem{jiang2023rtmpose} T.~Jiang et al. RTMPose: Real-time multi-person pose estimation based on MMPose. arXiv:2303.07399, 2023.
+\bibitem{luiten2021hota} J.~Luiten et al. HOTA: A higher order metric for evaluating multi-object tracking. IJCV, 2021.
+\bibitem{oquab2024dinov2} M.~Oquab et al. DINOv2: Learning robust visual features without supervision. TMLR, 2024.
+\bibitem{ristani2016idf1} E.~Ristani et al. Performance measures and a data set for multi-target, multi-camera tracking. ECCV Workshops, 2016.
+\bibitem{robinson2025rfdetr} Roboflow. RF-DETR: Real-time detection transformer. \url{https://github.com/roboflow/rf-detr}, 2025.
+\bibitem{zhang2022bytetrack} Y.~Zhang et al. ByteTrack: Multi-object tracking by associating every detection box. ECCV, 2022.
+\bibitem{zhou2019osnet} K.~Zhou, Y.~Yang, A.~Cavallaro, T.~Xiang. Omni-scale feature learning for person re-identification. ICCV, 2019.
+\end{thebibliography}}
+
+\end{document}

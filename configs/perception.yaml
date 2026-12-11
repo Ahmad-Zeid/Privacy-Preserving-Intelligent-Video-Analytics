@@ -18,11 +18,32 @@ tracking:
   track_activation_threshold: 0.5 # min confidence to START a track (default 0.7 missed bags)
   high_conf_det_threshold: 0.5 # boxes above this are matched first; weaker ones only extend tracks
   minimum_consecutive_frames: 2 # frames a new track must be seen before it gets an ID
+  # Per-group values that replace the ones above (and `duplicate_iou` below). Bags: the COCO detector
+  # finds MEVA's small bags (10-30 px) at confidence ~0.1-0.3, so a 0.5 bar started almost no bag
+  # track (golden B, Dec 7: bag IDF1 4.0, recall 2%). At 0.2 (= detector.threshold, no extra bar) bags
+  # are found (IDF1 ~37), but one bag is often boxed twice as two kinds (handbag + suitcase, IoU
+  # 0.5-0.9) and flickers: on MEVA G331 the abandoned bag broke into 7 IDs and its alert was lost.
+  # Bags never sit inside each other, so overlap >= 0.5 is one bag; and a bag must be seen 5 sampled
+  # frames (0.5 s) before it gets an ID. Golden B: IDF1 37.5, precision 90%, 1 ID switch; G331: the
+  # bag keeps one ID. People keep 0.5 / 0.9 / 2 (IDF1 86.5).
+  group_overrides:
+    bag:
+      track_activation_threshold: 0.2
+      high_conf_det_threshold: 0.2
+      minimum_consecutive_frames: 5
+      duplicate_iou: 0.5
+  # Two boxes of one group overlapping at least this much are one object drawn twice (G331: one bag got
+  # two IDs, IoU 0.98, for 14 s); the less confident one is dropped. Real people in a crowd overlap up
+  # to ~0.8 (MEVA G423), so stay well above that. null: keep every box.
+  duplicate_iou: 0.9
   # Appearance re-linking (perception/tracking/reid_relink.py): when ByteTrack starts a new person id,
   # compare its head-blurred crop with people lost recently and give back the old id if it matches.
   reid:
-    enabled: false # off until it is shown to help on test clips
-    model: dinov2_vits14 # frozen DINOv2 ViT-S/14 (torch.hub, Apache 2.0)
+    enabled: false # online re-linking (first crop only); off: replaced by `stitch` below
+    model: dinov2_vits14 # DINOv2 ViT-S/14 (torch.hub, Apache 2.0)
+    # model.pth from a MEVID fine-tuning run (train_dinov2.py, heads blurred); null: Meta's frozen weights.
+    # Fine-tuned run: shared Drive runs/dinov2-vits14-mevid-blur-s0/model.pth (never in git).
+    weights: null
     image_size: [252, 126] # height, width (multiples of 14)
     classes: [person]
     # Cosine similarity needed to re-link. Measured on MEVA G331 (Dec 4, 17 people): same person median
@@ -33,6 +54,22 @@ tracking:
     update_every_frames: 5 # refresh every person's appearance this often (sampled frames)
     momentum: 0.9 # appearance = 0.9 x old + 0.1 x new crop
     min_box_height_px: 40 # smaller crops are too blurry to compare
+  # Offline tracklet stitching (perception/tracking/stitch.py): after the whole clip, join the track
+  # pieces ("tracklets") of one person, using the re-ID model, classes and min_box_height_px above.
+  # Needs the whole clip (fine for uploaded recordings; a live camera would use `reid` instead).
+  stitch:
+    enabled: true
+    # Join earlier piece A to later piece B only if they are never on screen together, and
+    # similarity(A, B) >= min_similarity, and similarity(A, B) - (how alike A or B looks to anyone on
+    # screen at the same time as it, i.e. a sure stranger in this video) >= min_margin.
+    # Set on MEVA G331 (one woman, 3 pieces: 0.86-0.95, strangers <= 0.58) and G423 (crowd: blurred
+    # strangers up to 0.90, so nothing joins). Check on unseen clips before trusting them.
+    min_similarity: 0.75
+    min_margin: 0.20
+    max_gap_seconds: 60.0 # B must start at most this long after A ends
+    sample_every_frames: 3 # embed every 3rd sighting of a piece (sampled frames)
+    edge_margin_px: 4 # a crop this close to the picture's edge is cut off: not used if enough others
+    min_good_crops: 2 # fewer uncut crops than this: average all crops instead
 
 privacy:
   pose_model: https://download.openmmlab.com/mmpose/v1/projects/rtmposev1/onnx_sdk/rtmpose-m_simcc-body7_pt-body7_420e-256x192-e48f03d0_20230504.zip
