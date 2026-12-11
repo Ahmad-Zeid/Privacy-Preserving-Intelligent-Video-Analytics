@@ -23,6 +23,7 @@ packed: # Drive accepts a few new files per second: 22k loose pose files took ~4
   meva-data-repo: {loose: pull} # same
   poses/rtmpose-m-v2: {loose: ignore} # loose files on Drive are a partial upload: data-v2 rebuilds
   # them (migration ~2 min, extraction resumes from the packs); later sequences pull the packs
+  poses/rtmpose-m-v2-test: {loose: ignore} # written by test-poses (after decision 0010) as packs
 # Kaggle Secrets (Add-ons > Secrets, attached to the notebook). Never printed or written to output.
 secrets:
   drive_token: RCLONE_DRIVE_TOKEN # JSON printed by `rclone authorize drive`
@@ -70,5 +71,18 @@ sequences: # pull: Drive -> local before the run; push: local -> Drive during an
   thinning:
     pull: [poses/rtmpose-m-v2, results/data-v2, runs/study-v2]
     push: [runs/study-v2, results/p1-driver, wandb]
+    min_free_gb: 10
+    gpu: true
+  # Final evaluation (configs/actions/p1_final.yaml); both refuse to start before decision 0010 is
+  # accepted. test-poses has no resume pull (its folder has no packs before its first push): an
+  # interrupted run re-extracts from the start (~1 h CPU).
+  test-poses:
+    pull: [manifests]
+    push: [poses/rtmpose-m-v2-test, results/p1-driver]
+    min_free_gb: 10
+    gpu: false
+  final-eval: # GPU optional (inference only, minutes); runs/p2-mvitv2-v2 = P2's probs once delivered
+    pull: [poses/rtmpose-m-v2, poses/rtmpose-m-v2-test, runs/study-v2, runs/p2-mvitv2-v2, results/p1-final]
+    push: [results/p1-final, results/p1-driver]
     min_free_gb: 10
     gpu: true
