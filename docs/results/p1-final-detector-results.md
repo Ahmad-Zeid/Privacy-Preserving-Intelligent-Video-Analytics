@@ -1,5 +1,12 @@
 # P1: four-class RF-DETR Medium results
 
+**Bottom line.** RF-DETR Medium fine-tuned on SAM 3 pseudo-labels (no human training labels) beats the
+original COCO detector on golden A, the hand-labeled test set: mean AP 0.437 → 0.521
+(+0.085, 95% range +0.034 to +0.131) on clean frames and +0.097 (+0.043 to +0.154) on damaged
+frames. That meets goal G1 ("range of the gain above 0"). Same model size and speed as before.
+Status (Dec 11): **not deployed yet**; the server and `configs/perception.yaml` still use the
+original COCO weights.
+
 Recorded from the completed notebook saved on December 8, 2026. Run directory:
 `faceblind-va/runs/rfdetr-m-pipeline-final-v1-s0/` on the private Drive.
 The notebook records initial code snapshot `4da9f7e` and preparation repair `fb3164b`.
@@ -52,6 +59,26 @@ AP change is small. Overall intervals do not establish per-class significance.
 | Handbag | 0.51 → 0.57 | 0.43 → 0.49 |
 | Suitcase | 0.68 → 0.75 | 0.61 → 0.73 |
 
+## A bug that invalidated the earlier small tests
+
+Before this run, a dozen small fine-tunes (20 videos each, Dec 6-7) all made bags, bottles and books
+worse than the original. That conclusion was wrong. RF-DETR 1.12 numbers a custom dataset's classes
+from **0** (person = 0, backpack = 1, ...), but `coco_start.py` copied the COCO rows into slots
+numbered from **1**, so every class started from the wrong COCO row (person from an empty row,
+backpack from person, ...). The preparation check caught it: before training, person AP was 0.00 with
+the old indexing and 0.60 (same as the original model) with the fix. `coco_start.py` now writes
+zero-based slots, and `final_run.py` refuses to train if the remapped model scores below the original
+before training. The old small-test results were dropped for that reason; only the numbers on this
+page are valid.
+
+## Next steps
+
+1. Deploy: download `checkpoint_best_total.pth` from the run folder, `serving/deploy/aws.sh weights
+   <file>`, and set `detector.weights` for local runs. Then re-measure server speed (704 px input).
+2. Re-score with the new detector: missed-head rate on golden A (P3) and tracking on golden B (P4).
+3. Optional, if GPU time allows: higher input resolution for small bags (median bag is 13-15 px at
+   model size), the prepared learning-rate search (`configs/detector/pipeline_lr_search.yaml`), more seeds.
+
 ## Artifacts and limits
 
 The saved notebook reads `scores_test.json` and `scores_golden_A.json` from the run
@@ -59,4 +86,5 @@ folder. Keep those files, `run.json`, audit/initialization records, W&B logs and
 checkpoints on Drive. This summary transcribes existing results; publishing it did
 not rerun training or evaluation. Model weights, footage, labels and raw notebook
 outputs are excluded from Git under the repository rules. Detection results alone
-do not establish tracking, event-detection or end-to-end deployment performance.
+do not establish tracking, event-detection or end-to-end deployment performance. All test
+videos come from MEVA's three sites; transfer to new cameras (e.g. Airbus footage) is untested.
