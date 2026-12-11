@@ -226,6 +226,7 @@ def label(
     max_clips: int | None = None,
     labeler=None,
     shard: tuple[int, int] | None = None,
+    splits: tuple[str, ...] | None = None,
 ) -> Path:
     """Label the config's clips, return the dataset folder. `max_clips` per split: for a trial.
 
@@ -235,6 +236,8 @@ def label(
     cfg = yaml.safe_load(Path(config).read_text())
     clips = {s: (REPO / f).read_text().split() for s, f in cfg["clips"].items()}
     check_clips(clips)
+    if splits is not None and set(splits) - clips.keys():
+        raise ValueError(f"unknown splits: {set(splits) - clips.keys()}")
     out = Path(data_root) / cfg["output"]
     (out / "clips").mkdir(parents=True, exist_ok=True)
     saved = Path(backup) / cfg["output"] if backup else out
@@ -246,6 +249,8 @@ def label(
         cfg_file.write_text(json.dumps(cfg, indent=2) + "\n")
 
     for split, ids in clips.items():
+        if splits is not None and split not in splits:
+            continue
         random.Random(0).shuffle(ids)  # so a part of the list is already a varied dataset
         ids = ids[:max_clips]
         if shard:
