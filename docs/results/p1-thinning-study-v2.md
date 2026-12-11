@@ -107,13 +107,10 @@ with its class support, not as a pure size effect. One empty-skeleton window (ca
 
 ## Figures (val only; `behavior/actions/study_report.py`, from the runs' own files)
 
-![Configurations](figures/p1_fig1_configurations.png)
-![Per class, full windows](figures/p1_fig2_full_windows_per_class.png)
-![Person height](figures/p1_fig3_person_height.png)
-![Crop trade-off](figures/p1_fig4_crop_tradeoff.png)
-
-Regenerate: `figures(<study folder>, docs/results/figures)` on a local copy of the study's
-`W*-s*/study_v2.json` files (Drive `runs/study-v2/rtmpose-m-v2`).
+Four charts: configurations (annotated vs full windows), per-class accuracy on full windows,
+person height, crop trade-off. In this repository they are kept out of git (CI blocks `.png`); the
+files, their SHA-256, where they are kept (personal Drive `results/p1-figures/`, local
+`outputs/p1-figures/`) and how to regenerate them: [figures/README.md](figures/README.md).
 
 ## Verification on the real val files (2026-12-11)
 - `study_report.verify_runs` on `W32-s{0,1,2}` (Drive copies of `val_probs.npz`, `metrics.json`,
