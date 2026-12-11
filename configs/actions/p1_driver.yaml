@@ -22,6 +22,8 @@ sequences:
     - notebooks/team2/hz-test-poses.ipynb
   final-eval: # final evaluation, step 2 (minutes): frozen W32 base, 3 seeds, test once (+ fusion)
     - notebooks/team2/hz-final-eval.ipynb
+  fusion: # P2's val check any time; fusion on test after final-eval (CPU, minutes)
+    - notebooks/team2/hz-fusion.ipynb
   data-v2: # P1 audit recovery: split v2, manifest v2, selective pose migration + extraction and the
     # real-data gate (no training; CPU ok; ~3-5 h). The visual crop check needs an interactive run.
     - notebooks/team2/hz-data-v2.ipynb

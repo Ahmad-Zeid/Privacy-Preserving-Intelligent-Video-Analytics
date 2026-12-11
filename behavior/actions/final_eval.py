@@ -7,8 +7,10 @@ team accepts decision 0010 (`require_accepted`).
 
 Reported per seed and as mean ± SD over the seeds: macro-F1, accuracy, per class, per person-height
 bin, per site, without the hand-picked event clips, and a clip-level bootstrap interval (windows of
-one clip are not independent). With P2's run folder (`p2_run`), the fusion weight is chosen on val
-per seed (`fusion.run`) and the fused model is reported on the same matched test windows.
+one clip are not independent). With P2's run folders (`p2_runs`: MViTv2-S, Qwen3-VL), each model is
+reported on the same matched test windows and fused with the keypoint model, the weight chosen on
+val per seed (`run_fusion`, from the saved keypoint probabilities, so test is scored once).
+`check_p2_val` checks P2's val files against ours before any test is read.
 Driver: notebooks/team2/hz-final-eval.ipynb (sequences test-poses and final-eval).
 """
 
@@ -167,16 +169,14 @@ def run_final(
     val_pose_dir: str | Path | None = None,
     test_pose_dir: str | Path | None = None,
 ) -> dict:
-    """Val re-check, then test once, for every selected seed; fusion when P2's run is given.
+    """Val re-check, then test once, for every selected seed; then fusion if P2's runs are there.
     Pose folders default to the config's under `root`; pass verified local copies (pose_cache)."""
-    from behavior.actions import fusion
     from behavior.actions.train import git_state
 
     require_accepted(cfg["decision"])
     root, out = Path(root), Path(out)
     study = root / cfg["selected"]["study"]
     excluded = deliberate_clips(cfg["golden_events"])
-    p2 = root / cfg["p2_run"] if cfg.get("p2_run") else None
     val_dir = Path(val_pose_dir or root / cfg["val_pose_dir"])
     test_dir = Path(test_pose_dir or root / cfg["test_pose_dir"])
     res: dict = {"code": git_state(), "config": cfg, "seeds": {}}
@@ -206,8 +206,6 @@ def run_final(
                 cfg["bootstrap"],
             ),  # fmt: skip
         }
-        if p2 is not None:
-            seed_res["fusion"] = fusion.run(od, p2, od / "fusion")
         res["seeds"][run] = seed_res
         (out / "final.json").write_text(json.dumps(res, indent=1, default=str))
     s = res["seeds"].values()
@@ -218,10 +216,66 @@ def run_final(
             [r["test"]["without_deliberate_clips"]["macro_f1"] for r in s]
         ),
     }
-    if p2 is not None:
-        for m in ("a", "b", "fused"):
-            res["summary"][f"fusion_{m}_macro_f1"] = mean_sd(
-                [r["fusion"][m]["macro_f1"] for r in s]
-            )
     (out / "final.json").write_text(json.dumps(res, indent=1, default=str))
+    if delivered(cfg, root):
+        res["fusion"] = run_fusion(cfg, root, out)
+    return res
+
+
+def delivered(cfg: dict, root: str | Path) -> dict[str, Path]:
+    """P2's models whose run folder is set in the config and exists: name -> folder."""
+    return {
+        name: Path(root) / d
+        for name, d in (cfg.get("p2_runs") or {}).items()
+        if d and (Path(root) / d).is_dir()
+    }
+
+
+def check_p2_val(cfg: dict, root: str | Path) -> dict:
+    """Before any test: do P2's val probabilities line up with ours (same windows, labels and
+    class order)? Uses the study's val_probs.npz of every selected seed; never reads test."""
+    from behavior.actions.fusion import choose_weight, load_aligned
+
+    root = Path(root)
+    study = root / cfg["selected"]["study"]
+    out = {}
+    for name, d in delivered(cfg, root).items():
+        rows = {}
+        for run in cfg["selected"]["runs"]:
+            pa, pb, y, classes, (ea, eb), dropped = load_aligned(study / run, d, "val")
+            k = len(classes)
+            rows[run] = {
+                "n_matched": int(len(y)),
+                "dropped": dropped,
+                "keypoint_macro_f1": macro_f1(y, np.where(ea, -1, pa.argmax(1)), k),
+                "p2_macro_f1": macro_f1(y, np.where(eb, -1, pb.argmax(1)), k),
+                "weight_keypoint": choose_weight(pa, pb, y),
+            }
+        out[name] = rows
+    return out
+
+
+def run_fusion(cfg: dict, root: str | Path, final_dir: str | Path) -> dict:
+    """Fusion with each delivered P2 model, from the keypoint probabilities a finished final
+    evaluation saved (no re-scoring): weight chosen on val per seed, fused model on the matched
+    test windows. Writes fusion.json next to final.json."""
+    from behavior.actions import fusion
+
+    require_accepted(cfg["decision"])
+    final_dir = Path(final_dir)
+    res: dict = {}
+    for name, d in delivered(cfg, root).items():
+        per_seed = {
+            run: fusion.run(final_dir / run, d, final_dir / run / f"fusion-{name}")
+            for run in cfg["selected"]["runs"]
+        }
+        s = per_seed.values()
+        res[name] = {
+            "seeds": per_seed,
+            "summary": {
+                f"{m}_macro_f1": mean_sd([r[m]["macro_f1"] for r in s]) for m in ("a", "b", "fused")
+            }
+            | {"weight_keypoint": mean_sd([r["weight_a"] for r in s])},
+        }
+    (final_dir / "fusion.json").write_text(json.dumps(res, indent=1, default=str))
     return res

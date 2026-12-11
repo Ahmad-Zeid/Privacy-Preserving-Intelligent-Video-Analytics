@@ -34,7 +34,7 @@ def _study(tmp_path, seeds=(0, 1)):
         "golden_events": str(golden),
         "bootstrap": {"n": 50, "seed": 0, "level": 0.95},
         "val_recheck_atol": 1e-5,
-        "p2_run": None,
+        "p2_runs": {"mvitv2_s": None, "qwen3_vl": None},
     }
 
 
@@ -101,12 +101,20 @@ def test_final_eval_rechecks_val_scores_test_and_fuses_p2_format(tmp_path):
         z = np.load(tmp_path / "out" / "W32-s0" / f"{split}_probs.npz")
         np.savez(p2 / f"{split}_probs.npz", sample_id=z["sample_ids"], label=z["labels"],
                  probs=np.full_like(z["probs"], 0.5), classes=z["classes"])  # fmt: skip
-    cfg["p2_run"] = "p2"
-    res = fe.run_final(cfg, root, tmp_path / "out2")
-    f = res["seeds"]["W32-s0"]["fusion"]
+    cfg["p2_runs"] = {"mvitv2_s": "p2", "qwen3_vl": "not-delivered"}
+    assert list(fe.delivered(cfg, root)) == ["mvitv2_s"]
+    v = fe.check_p2_val(cfg, root)["mvitv2_s"]["W32-s0"]  # val only, against the study's files
+    assert v["n_matched"] == 8 and v["keypoint_macro_f1"] == 1.0 and v["dropped"]["only_b"] == 0
+    fus = fe.run_fusion(cfg, root, tmp_path / "out")  # from the saved probabilities, no re-scoring
+    f = fus["mvitv2_s"]["seeds"]["W32-s0"]
     assert f["n_test_matched"] == 8 and f["dropped"]["test"] == {"only_a": 0, "only_b": 0}
     assert f["a"]["macro_f1"] == 1.0 and f["fused"]["macro_f1"] == 1.0
-    assert res["summary"]["fusion_fused_macro_f1"]["n_seeds"] == 2
+    assert fus["mvitv2_s"]["summary"]["fused_macro_f1"]["n_seeds"] == 2
+    assert json.loads((tmp_path / "out" / "fusion.json").read_text())["mvitv2_s"]
+    cfg["decision"] = _decision(tmp_path / "p.md", "Proposed")
+    with pytest.raises(PermissionError):
+        fe.run_fusion(cfg, root, tmp_path / "out")
+    assert fe.check_p2_val(cfg, root)  # the val check needs no decision
 
 
 def test_val_recheck_refuses_a_checkpoint_that_does_not_reproduce_the_study(tmp_path):

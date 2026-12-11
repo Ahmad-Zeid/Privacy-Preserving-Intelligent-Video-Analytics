@@ -81,8 +81,13 @@ sequences: # pull: Drive -> local before the run; push: local -> Drive during an
     push: [poses/rtmpose-m-v2-test, results/p1-driver]
     min_free_gb: 10
     gpu: false
-  final-eval: # GPU optional (inference only, minutes); runs/p2-mvitv2-v2 = P2's probs once delivered
-    pull: [poses/rtmpose-m-v2, poses/rtmpose-m-v2-test, runs/study-v2, runs/p2-mvitv2-v2, results/p1-final]
+  final-eval: # GPU optional (inference only, minutes); fuses too if p2_runs is set (p1_final.yaml)
+    pull: [poses/rtmpose-m-v2, poses/rtmpose-m-v2-test, runs/study-v2, runs/p2-mvitv2-v2, runs/p2-qwen3vl-v2, results/p1-final]
     push: [results/p1-final, results/p1-driver]
     min_free_gb: 10
     gpu: true
+  fusion: # P2's val check (any time), then fusion on test from final-eval's saved probabilities
+    pull: [runs/study-v2, runs/p2-mvitv2-v2, runs/p2-qwen3vl-v2, results/p1-final]
+    push: [results/p1-final, results/p1-driver]
+    min_free_gb: 5
+    gpu: false
