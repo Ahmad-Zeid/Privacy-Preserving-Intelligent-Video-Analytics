@@ -291,6 +291,23 @@ def epoch_score(res: dict, select: str) -> float:
     raise SystemExit(f"train.select must be loss or accuracy, not {select!r}")
 
 
+def apply_override(cfg: dict, item: str) -> None:
+    """ "section.key=value" (nested keys with more dots) -> cfg, value parsed as YAML. Only
+    existing keys, so a typo fails instead of being silently ignored."""
+    path, sep, raw = item.partition("=")
+    if not sep:
+        raise SystemExit(f"--set needs SECTION.KEY=VALUE, got {item!r}")
+    *parents, key = path.split(".")
+    sec = cfg
+    for p in parents:
+        if not isinstance(sec.get(p), dict):
+            raise SystemExit(f"--set: no section {p!r} in learned.yaml ({item!r})")
+        sec = sec[p]
+    if key not in sec:
+        raise SystemExit(f"--set: no setting {path!r} in learned.yaml")
+    sec[key] = yaml.safe_load(raw)
+
+
 def training_data(a, cfg: dict, rules_cfg: dict, eval_cfg: dict):
     """(train [(episode, weight)], val {"synthetic": ..., "meva": ...}). `a`: parsed arguments with
     meva_train / meva_val."""
@@ -322,9 +339,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--synthetic-n", type=int, help="override data.synthetic_train_n")
     ap.add_argument("--meva-weight", type=float, help="override train.meva_weight")
     ap.add_argument("--seed", type=int, help="override train.seed")
+    ap.add_argument("--set", action="append", default=[], metavar="SECTION.KEY=VALUE",
+                    help="override any learned.yaml setting, e.g. --set train.meva_share=0.3 "
+                    "(repeatable; recorded in run.json)")  # fmt: skip
     ap.add_argument("--wandb", action="store_true", help="log to W&B project faceblind-va")
     a = ap.parse_args(argv)
     cfg, rules_cfg, eval_cfg = load_configs()
+    for item in a.set:
+        apply_override(cfg, item)
     tc, dc = cfg["train"], cfg["data"]
     for key, sec, val in (("epochs", tc, a.epochs), ("synthetic_train_n", dc, a.synthetic_n),
                           ("meva_weight", tc, a.meva_weight), ("seed", tc, a.seed)):  # fmt: skip
