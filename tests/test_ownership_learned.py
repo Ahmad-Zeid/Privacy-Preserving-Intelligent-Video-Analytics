@@ -344,3 +344,156 @@ def test_set_overrides_existing_settings_only():
     for bad in ("train.meva_shar=0.3", "trian.lr=1", "train.lr"):
         with pytest.raises(SystemExit):
             apply_override(cfg, bad)
+
+
+FIXTURE = ROOT / "contracts" / "fixtures" / "tracks.sample.jsonl"
+
+
+def _owners(path):
+    from contracts.validate import iter_records
+
+    return [(f.t, o.object_track_id, o.owner_track_id, o.owner_score, o.state)
+            for f in iter_records("ownership", path) for o in f.objects]  # fmt: skip
+
+
+@pytest.mark.parametrize("kind", ["gru", "transformer", "logreg"])
+def test_pipeline_runs_a_trained_ownership_model(tmp_path, kind):
+    torch = pytest.importorskip("torch")
+    from behavior.ownership import learned
+    from behavior.run import run as run_behavior
+    from contracts.validate import iter_records, validate_file
+
+    if kind == "logreg":
+        pytest.importorskip("sklearn")
+        import joblib
+
+        from behavior.ownership import classic
+
+        stats = classic.PairStats(CFG["classic"], n_f=NF)
+        x = np.vstack([np.zeros(stats.n_out), np.ones(stats.n_out)])
+        model = classic.fit(classic.make_model("logreg", CFG["classic"], 0), x,
+                            np.array([0, 1]), np.ones(2))  # fmt: skip
+        path = tmp_path / "m.joblib"
+        joblib.dump({"kind": "logreg", "model": model, "config": CFG}, path)
+    else:
+        torch.manual_seed(0)
+        path = tmp_path / "m.pt"
+        learned.save_checkpoint(path, learned.OwnershipNet(kind, CFG["model"], NF), CFG, {})
+
+    frames = list(iter_records("tracks", FIXTURE))
+    scorer, cfg = learned.load_scorer(path)
+    cfg["inference"]["min_prob"] = 0.0
+    direct = learned.compute_ownership(frames, scorer, cfg, RULES, IND["indicators"])
+
+    run_behavior(FIXTURE, tmp_path / "a", ownership_model=path, ownership_threshold=0.0)
+    validate_file("ownership", tmp_path / "a" / "ownership.jsonl")
+    validate_file("events", tmp_path / "a" / "events.jsonl")
+    got = _owners(tmp_path / "a" / "ownership.jsonl")
+    assert got == [(f.t, o.object_track_id, o.owner_track_id, o.owner_score, o.state)
+                   for f in direct for o in f.objects]  # fmt: skip
+    assert any(owner is not None for _, _, owner, _, _ in got)
+
+    # a threshold no probability reaches: nobody owns anything
+    run_behavior(FIXTURE, tmp_path / "b", ownership_model=path, ownership_threshold=1.01)
+    assert all(owner is None for _, _, owner, _, _ in _owners(tmp_path / "b" / "ownership.jsonl"))
+
+
+def test_pipeline_rules_with_a_threshold_or_hold_is_refused(tmp_path):
+    from behavior.run import main, run
+
+    with pytest.raises(ValueError):
+        run(FIXTURE, tmp_path, ownership_model="rules", ownership_threshold=0.5)
+    with pytest.raises(ValueError):
+        run(FIXTURE, tmp_path, ownership_model="rules", ownership_switch_hold_s=1.0)
+    with pytest.raises(SystemExit):
+        main([str(FIXTURE), "--out-dir", str(tmp_path), "--ownership-model", "rules",
+              "--ownership-threshold", "0.5"])  # fmt: skip
+
+
+def _pipeline_yaml(tmp_path, model, **kw):
+    path = tmp_path / "pipeline.yaml"
+    path.write_text(yaml.safe_dump({"model": str(model), **kw}))
+    return path
+
+
+def test_pipeline_default_comes_from_the_config_with_its_threshold_and_hold(tmp_path):
+    torch = pytest.importorskip("torch")
+
+    from behavior.ownership import learned
+    from behavior.run import run as run_behavior
+
+    torch.manual_seed(0)
+    ckpt = tmp_path / "model.pt"
+    learned.save_checkpoint(ckpt, learned.OwnershipNet("transformer", CFG["model"], NF), CFG, {})
+    pc = _pipeline_yaml(tmp_path, ckpt, min_prob=0.0, switch_hold_s=2.0)
+    run_behavior(FIXTURE, tmp_path / "cfg", pipeline_cfg=pc)
+    run_behavior(FIXTURE, tmp_path / "flags", ownership_model=ckpt, ownership_threshold=0.0,
+                 ownership_switch_hold_s=2.0)  # fmt: skip
+    own = tmp_path / "cfg" / "ownership.jsonl"
+    assert _owners(own) == _owners(tmp_path / "flags" / "ownership.jsonl")
+    run_behavior(FIXTURE, tmp_path / "rules", ownership_model="rules")
+    assert _owners(own) != _owners(tmp_path / "rules" / "ownership.jsonl")
+
+
+def test_pipeline_falls_back_to_the_rules_when_the_configured_model_is_missing(tmp_path):
+    from behavior.run import run as run_behavior
+    from contracts.validate import validate_file
+
+    pc = _pipeline_yaml(tmp_path, tmp_path / "missing.pt", min_prob=0.3, switch_hold_s=0.5)
+    with pytest.warns(UserWarning, match="using the rules"):
+        run_behavior(FIXTURE, tmp_path / "fallback", pipeline_cfg=pc)
+    run_behavior(FIXTURE, tmp_path / "rules", ownership_model="rules")
+    fallback, rules = (tmp_path / d / "ownership.jsonl" for d in ("fallback", "rules"))
+    assert _owners(fallback) == _owners(rules)
+    validate_file("events", tmp_path / "fallback" / "events.jsonl")
+
+
+def test_the_explicit_model_flag_fails_loudly_when_the_file_is_missing(tmp_path):
+    pytest.importorskip("torch")
+    from behavior.run import run as run_behavior
+
+    with pytest.raises(FileNotFoundError):
+        run_behavior(FIXTURE, tmp_path, ownership_model=tmp_path / "missing.pt")
+
+
+def test_switch_hold_keeps_the_owner_until_a_new_top_person_lasts():
+    pytest.importorskip("torch")
+    from behavior.ownership.learned import _held_column
+
+    ids, hd = [7, 8], {"held": None, "cand": None, "since": 0.0}
+    seq = [(0, 0.0), (1, 0.2), (0, 0.4), (1, 0.6), (1, 0.8), (1, 1.0), (1, 1.6), (0, 1.8)]
+    got = [ids[_held_column(hd, ids, best, t, 1.0)] for best, t in seq]
+    # 8 on top at 0.2 is a wobble; from 0.6 it must last 1 s (switch at 1.6); 7 back at 1.8 waits
+    assert got == [7, 7, 7, 7, 7, 7, 8, 8]
+    hd = {"held": None, "cand": None, "since": 0.0}
+    assert [ids[_held_column(hd, ids, b, t, 0.0)] for b, t in seq] == [ids[b] for b, _ in seq]
+
+
+def test_switch_hold_zero_is_the_old_behaviour_and_a_hold_removes_switches():
+    torch = pytest.importorskip("torch")
+
+    from behavior.ownership import learned
+
+    torch.manual_seed(0)
+    net = learned.OwnershipNet("transformer", CFG["model"], NF).eval()
+    s = generate_scene(0, 1, SYN, IND)
+    old = copy.deepcopy(CFG)
+    old["inference"].pop("switch_hold_s", None)
+
+    def owners(cfg):
+        frs = learned.compute_ownership(
+            s.tracks, net, cfg, RULES, IND["indicators"], thresholds=[0.0]
+        )[0.0]
+        return [(f.t, o.object_track_id, o.owner_track_id) for f in frs for o in f.objects]
+
+    def switches(rows):
+        last, n = {}, 0
+        for _, obj, own in rows:
+            n += obj in last and own is not None and last[obj] not in (None, own)
+            last[obj] = own if own is not None else last.get(obj)
+        return n
+
+    zero, held = copy.deepcopy(CFG), copy.deepcopy(CFG)
+    zero["inference"]["switch_hold_s"], held["inference"]["switch_hold_s"] = 0.0, 2.0
+    assert owners(zero) == owners(old)
+    assert switches(owners(held)) < switches(owners(zero))  # 6 vs 41 on this scene

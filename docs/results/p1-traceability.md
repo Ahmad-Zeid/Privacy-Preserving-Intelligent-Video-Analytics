@@ -35,7 +35,7 @@ rule 1 (fusion weight frozen on val first), enforced by `final_eval.require_froz
 | C1 late fusion | — | `fusion.py`, `run_fusion`, `check_p2_val` (synthetic tests) | Mariam's val/test probabilities |
 | C2 four-model table | — | `run_fusion` reports each P2 model on matched windows (synthetic) | Mariam (MViTv2-S, Qwen3-VL) |
 | C3 privacy gap | — | — | C2 |
-| D1–D4 event engine | frozen checkpoint runs inside `behavior.run`; outputs pass `contracts.validate` | events checked on fixtures and a synthetic scene only | real tracks |
+| D1–D4 event engine | frozen checkpoint runs inside `behavior.run`; outputs pass `contracts.validate`; `--ownership-model` runs P3's learned/classic ownership in place of the rules (2026-12-12) | events checked on fixtures and a synthetic scene only | real tracks; P3's selected ownership checkpoint |
 | D5 rules on ground truth | — | `meva_pairs.py` + scorer exist (Tia's) | golden events (Nour), Tia's run |
 | D6 event F1, GT and Team 1 tracks | — | — | Team 1 tracks, golden events |
 | X1 no tuning on test/golden | no test file read by any run (`eval_test: false`, verified) | — | — |

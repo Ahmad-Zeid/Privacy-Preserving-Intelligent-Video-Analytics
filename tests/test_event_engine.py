@@ -1,9 +1,11 @@
 """Event engine: one firing and one non-firing synthetic scene per indicator (CPU, no data)."""
 
+import json
 import warnings
 from pathlib import Path
 
 import numpy as np
+import pytest
 import yaml
 
 from behavior.events.common import point_in_polygon, runs
@@ -478,3 +480,22 @@ def test_one_frame_attended_dip_keeps_one_unattended_event():
             fr.objects[0].state = "attended"
     assert len(events(frames, own, only="unattended_object")) == 1
     assert len(events(frames, own, only="abandoned_object")) == 1
+
+
+def test_cli_runs_a_learned_ownership_model(tmp_path):
+    pytest.importorskip("torch")
+    from behavior.ownership import learned
+    from behavior.ownership.pair_inputs import n_features
+
+    cfg = yaml.safe_load((ROOT / "configs/ownership/learned.yaml").read_text())
+    ckpt = tmp_path / "model.pt"
+    net = learned.OwnershipNet("gru", cfg["model"], n_features(cfg))
+    learned.save_checkpoint(ckpt, net, cfg, {})
+    tracks = ROOT / "contracts/fixtures/tracks.sample.jsonl"
+    run_behavior(tracks, tmp_path / "a", ownership_model=ckpt)
+    validate_file("ownership", tmp_path / "a/ownership.jsonl")
+    validate_file("events", tmp_path / "a/events.jsonl")
+    run_behavior(tracks, tmp_path / "b", ownership_model=ckpt, ownership_threshold=1.01)
+    lines = (tmp_path / "b/ownership.jsonl").read_text().splitlines()
+    owners = [o["owner_track_id"] for line in lines for o in json.loads(line)["objects"]]
+    assert owners and all(o is None for o in owners)  # no probability reaches 1.01
