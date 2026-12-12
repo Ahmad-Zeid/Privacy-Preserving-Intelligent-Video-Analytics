@@ -101,6 +101,32 @@ No identity labels exist for this minute, so this is a checked case, not a score
   IDF1 86.5 / HOTA 73.3, bags IDF1 37.5 / HOTA 33.2, the Dec 7 numbers reproduced exactly. In 10 s
   windows the labeled people are all on screen far longer than 0.5 s.
 
+## Dec 12: golden B with P1's fine-tuned detector (commit `133f92b`)
+
+Same tracker, same golden B, only the detector changed: P1's RF-DETR-M fine-tuned on SAM 3
+pseudo-labels (`checkpoint_best_total.pth`, sha256 `5c7b1b2d3b02...`, 704 px) instead of COCO
+RF-DETR-M. All six golden B clips are in `detector_test.txt`, so the detector never trained on them.
+Re-ID: fine-tuned DINOv2. Full pipeline tracker (`+drop_ghosts`):
+
+| | IDF1 | HOTA | MOTA | recall | precision | IDSW |
+|---|---|---|---|---|---|---|
+| People, COCO detector | 86.5 | 73.3 | 76.9 | 78.5 | 98.4 | 3 |
+| People, fine-tuned detector | **91.6** | **80.4** | **83.8** | 90.1 | 93.6 | 1 |
+| Bags, COCO detector | 37.5 | 33.2 | – | 24.1 | 89.7 | 1 |
+| Bags, fine-tuned detector | **72.8** | **65.3** | 49.4 | 70.7 | 77.3 | 4 |
+
+- **The detector was the bottleneck for bags.** The COCO model found one labeled bag box in four;
+  the fine-tuned one finds seven in ten, and bag IDF1 almost doubles (37.5 -> 72.8). Precision drops
+  (89.7 -> 77.3): it also boxes more things that are not labeled bags.
+- **The bag tweaks matter less now.** They were tuned (Dec 7) to help a detector that kept losing
+  bags. With the new detector, plain ByteTrack already gives bags IDF1 72.1 / HOTA 66.1; the full
+  tracker gives 72.8 / 65.3 (better identity, slightly worse HOTA). Not re-tuned: golden B is a
+  test set, and the difference is within noise for 300 labeled frames.
+- **People:** recall 78.5 -> 90.1 (fewer missed people), precision 98.4 -> 93.6. Re-ID stitching
+  and relinking change nothing on golden B with either detector (10 s windows have no long gaps to
+  bridge); their effect shows on long footage (G331 above).
+- Outputs: `$DATA_ROOT/golden_B/dec12_finetuned/`.
+
 ## Limits
 
 - 6 windows, 25 people, 18 bags: differences of a few points are noise; bag scores come from 4
