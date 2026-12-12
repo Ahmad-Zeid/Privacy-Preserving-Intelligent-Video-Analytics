@@ -1,0 +1,67 @@
+# P2: active learning for RF-DETR. Used by perception/active_learning/.
+# Each round, every strategy picks frames from the pool; Nour corrects their SAM 3 drafts in CVAT; RF-DETR
+# is fine-tuned on that strategy's corrected frames so far and scored on golden A.
+# Changed something that affects picks or training? Change `name` too, so runs never mix.
+
+name: al-v1 # run folder: <runs>/<name>/
+seed: 0
+
+# The 4 pipeline classes. SAM 3's briefcase and shopping bag boxes count as handbag (golden A's rule,
+# golden detection guide §2); SAM 3's other classes are dropped. Drafts, corrections, training,
+# validation and the disagreement score all use these 4.
+classes: [person, backpack, handbag, suitcase]
+merge: {briefcase: handbag, shopping bag: handbag}
+
+# Pool: training frames that SAM 3 already labeled. Never rerun SAM 3 for this.
+pseudo_labels: labels/sam3_pseudo_v4 # under data_root; its train/ split is the pool
+train_clips: data/splits/detector_train.txt # in the repo; every pool frame's clip must be listed here
+valid_clips: data/splits/detector_valid.txt # SAM 3 valid: monitoring during training, never golden A
+pool_every: 1 # keep every n-th frame of each clip (2 halves the pool if scoring is too slow)
+
+student:
+  model: medium # RF-DETR size (N-L only: license)
+  checkpoint: null # null: plain COCO RF-DETR. Fixed for the whole experiment
+
+strategies: [random, least_confident, disagreement] # also the CVAT job order: a shared frame goes in the first
+rounds: 3
+frames_per_round: 20 # per strategy per round
+max_per_clip: 1 # per strategy per round; a frame never comes back for the same strategy
+# experiment: a strategy uses each clip at most once over all rounds (other strategies may still
+# pick it). round: a clip may come back for the same strategy in a later round (a frame never).
+clip_once: experiment
+
+least_confident:
+  min_score: 0.05 # RF-DETR boxes below this are not counted (u = min(p, 1 - p) is near 0 there anyway)
+disagreement:
+  iou: 0.5 # a SAM 3 box and an RF-DETR box match at IoU >= this, same class
+  # RF-DETR boxes below their class's bar count as "not found". The pipeline tracker's bars to start a
+  # track (configs/perception.yaml on main, Dec 7: person 0.5, bags 0.2), copied here so this experiment
+  # stays fixed if the tracker changes. SAM 3's own threshold is 0.5 for every class.
+  student_threshold: {person: 0.5, backpack: 0.2, handbag: 0.2, suitcase: 0.2}
+
+golden: configs/detector/golden_A_scoring.yaml # in the repo: golden A's folder, split and class renames
+
+recipe: configs/active_learning/recipe_v1.yaml # in the repo: how every model is trained
+checkpoint_file: last_ema.pth # the final (averaged) weights of a run; never best-on-validation
+
+# Rounds (perception/active_learning/rounds.py). Every model, every round, starts from plain COCO
+# RF-DETR (student.model, recipe's coco_start: {}), never from the previous round's model.
+training:
+  freeze_encoder: true # true / false: the recipe trial's winner. Set before round 1 (section e stops if null)
+  epochs: 10 # where the trial's validation levels off. Set before round 1 (section e stops if null)
+  eval_every: null # SAM 3 valid (monitoring only) every N epochs; null = epochs: only after the last one.
+  # Must divide epochs. The recipe trial is not affected: it scores SAM 3 valid after every epoch
+  seeds: [0, 1, 2] # every point is trained once per seed on the same frames. Only the FIRST seed's
+  # model selects the next round's frames; the others only measure training variance
+  keep_weights: [0] # seeds whose last_ema.pth is copied to Drive (the selectors need seed 0)
+control_frames: random # the control: this strategy's frames with their raw SAM 3 labels, same recipe and seeds
+predict_batch: 8 # pool pictures per RF-DETR call when scoring least_confident / disagreement
+
+# Recipe trial: fixes freezing and the number of epochs once, before round 1. 20 random pool frames
+# with their raw SAM 3 labels, trained with and without a frozen backbone; validation (SAM 3 valid,
+# 4 classes) after every epoch. Golden A is never used here.
+trial:
+  frames: 20
+  freeze_encoder: [false, true]
+  start_check: 0.8 # epoch 0: the starting model (coco_start, untrained) must score >= this x plain COCO
+  # on the same 300 SAM 3-valid frames, or the trial stops (a wrong class-row layout scores near 0)

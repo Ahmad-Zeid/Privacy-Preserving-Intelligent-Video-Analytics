@@ -1,0 +1,26 @@
+# P2: the one training recipe for every active-learning run (every strategy, round and control), in the
+# format of perception/detector/train.py. Based on Ward's best measured settings
+# (docs/results/p1-detector-finetuning.md); changes for tiny training sets are marked "AL".
+# `name`, `dataset` and `model_options` are filled in per run by perception/active_learning/.
+
+name: null
+model: medium # nano | small | medium | base | large (never XL/2XL: license)
+coco_start: {} # each of the 4 classes starts from its own COCO row (all 4 are COCO classes)
+dataset: null # under data_root: train/ = corrected frames, valid/ = SAM 3 valid (4 classes)
+model_options: {} # the recipe trial sets freeze_encoder: true / false here; the winner is fixed for all runs
+
+labels:
+  damaged_train: 0.4 # share of pictures made to look like a bad camera (Ward)
+  damaged_valid: 0.4
+  valid_images: 300 # AL: validation is for monitoring only; 300 frames keep each epoch short
+
+train: # passed as-is to RF-DETR's train()
+  epochs: 40 # AL: trial value. The final number comes from the recipe trial (where validation levels off)
+  batch_size: auto # as many as the GPU holds (train.py fit_batch)
+  images_per_update: 8 # AL: Ward uses 16; 20 frames would give ~1 update per epoch
+  lr: 0.0001 # Ward
+  lr_encoder: 0.00015 # RF-DETR's default, which Ward's runs used
+  early_stopping: false # AL: always the final model (last_ema.pth), never best-on-validation
+  num_workers: 4
+  checkpoint_interval: 100 # only the latest and best checkpoints are kept
+  tensorboard: false
