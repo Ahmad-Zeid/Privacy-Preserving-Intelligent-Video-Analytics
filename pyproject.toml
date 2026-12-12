@@ -26,6 +26,7 @@ perception = [
     # ByteTrack moved out of supervision (removed in 0.31) into Roboflow's `trackers` (Apache 2.0).
     "trackers>=2.7",
     "scipy>=1.11",
+    "matplotlib>=3.8", # active-learning figures and recipe-trial curves (perception/active_learning/)
 ]
 # Team 2: action recognition and ownership models.
 behavior = [
