@@ -1,0 +1,15 @@
+# Zones for the synthetic scenes of behavior/ownership/synthetic.py (pinhole camera, 1920x1080,
+# floor from image row 300 down). Used only by evaluation/team2/event_scenarios.py so that the zone
+# indicators (object left in zone, restricted-zone entry, loitering) are exercised too.
+camera_id: synthetic
+image_size: [1920, 1080]
+zones:
+  restricted_right:
+    kind: restricted
+    polygon: [[1300, 300], [1920, 300], [1920, 1080], [1300, 1080]]
+  tool_left:
+    kind: tool_control
+    polygon: [[0, 300], [960, 300], [960, 1080], [0, 1080]]
+  floor: # the whole floor in view; only loitering reads it (no restricted / tool kind)
+    kind: monitored
+    polygon: [[0, 300], [1920, 300], [1920, 1080], [0, 1080]]
