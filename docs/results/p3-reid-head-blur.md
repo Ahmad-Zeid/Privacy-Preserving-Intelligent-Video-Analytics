@@ -25,18 +25,21 @@ the way our pipeline blurs it? How much accuracy does blurring cost?
 | ImageNet OSNet, no MEVID training | visible | 0 | 4.0 | 10.4 | 5.8 | 1.1 |
 | OSNet fine-tuned | visible | 12 | 24.1 | 45.9 | 33.3 | 5.3 |
 | OSNet fine-tuned | visible | 9 | 23.1 | 43.7 | 31.7 | – |
-| OSNet fine-tuned | **blurred** | 9 | **15.8** | **36.7** | **23.1** | – |
+| OSNet fine-tuned | **blurred** | 9 | 15.8 | 36.7 | 23.1 | – |
+| OSNet fine-tuned | **blurred** | 12 | **16.7** | **39.6** | **24.7** | **2.0** |
 
 Epoch-9 rows are the test scores logged every 3 epochs (monitoring only, no model was selected on
-them). The blurred run was stopped by Colab after epoch 9, so the fair comparison is epoch 9 vs 9;
-the visible run gained only 1 mAP point from epoch 9 to 12.
+them). The blurred run stopped after epoch 9 and was resumed from its epoch-9 checkpoint on Dec 12
+(same code `ac423c9`, same config, optimizer and schedule state restored) to finish all 12 epochs, so
+the 12 vs 12 comparison is now complete.
 
 ## What it shows
 
 - Fine-tuning on MEVID multiplies mAP by 6 (4.0 → 24.1).
-- **Blurring heads costs about 7 mAP points (23.1 → 15.8) and 7 Rank-1 points**, but the blurred model
-  is still about 4 times the untrained baseline: it re-identifies people without faces.
-- Changed outfit stays near the floor (5.3% mAP), as in the MEVID paper: re-ID is for reconnecting a
+- **Blurring heads costs about 7 mAP points** after full training (24.1 → 16.7 at 12 epochs; 23.1 →
+  15.8 at 9) and about 6 Rank-1 points (45.9 → 39.6), but the blurred model is still about 4 times the
+  untrained baseline: it re-identifies people without faces.
+- Changed outfit stays near the floor (5.3% mAP visible, 2.0% blurred), as in the MEVID paper: re-ID is for reconnecting a
   person within one video, not across outfit changes.
 
 ## Findings on the way
@@ -84,9 +87,38 @@ common detection practice; the size split above allows both readings.
 differs from the blur box, which is why the strict 80% rule counts many found people as missed. One
 detector setting, one pass over 100 frames.
 
+## Small-person blur (Dec 12)
+
+**Problem found above:** most missed heads are tiny (< 10 px). On small people the pose model often
+finds "head" joints in the wrong place, so the existing fallback (blur the top of the box when no head
+joint is found) never triggers and the blur lands beside the head.
+
+**Change:** for a person box shorter than `small_person_height_px: 100` (head under ~15 px), the blur
+box is the union of the pose head box and the top 30% of the person box (`fallback_top_fraction`).
+Taller people are unchanged. Code `perception/privacy/head_box.py`, config `configs/perception.yaml`,
+tests in `tests/test_perception.py`. The 100 px cut is a fixed rule from head size, not tuned on golden A.
+
+Same evaluation, same detector (COCO RF-DETR medium), commit `70ee27b`:
+
+| Missed heads | Before (`6dfcd63`) | After (`70ee27b`) |
+|---|---|---|
+| Found by the detector, ≥ 50% rule (544) | 11.6% (9.2–14.5) | **7.4%** (5.4–9.9) |
+| Found by the detector, ≥ 80% rule (544) | 39.0% (35.0–43.1) | **18.9%** (15.9–22.4) |
+| All people, ≥ 50% rule (750) | 28.9% (25.8–32.3) | 25.5% (22.5–28.7) |
+| Never found by the detector (206) | 74.8% | 73.3% |
+
+By head size (≥ 50% rule): under 10 px 38.6% → 35.0%, 10–20 px 18.6% → 13.2%, 20 px and over
+18.1% → 17.4%.
+
+**Caveat:** the reference head is the top 15% of the person box and the new blur covers the top 30% of
+small people's boxes, so part of the gain comes from the blur matching the reference's shape. Hand-drawn
+head boxes would remove this doubt. People the detector never finds still get no blur, so detection
+recall stays the main lever.
+
 ## Next
 
 - Ahmad (P4): DINOv2 fine-tuned with heads blurred reaches 20.6% mAP vs OSNet's 15.8% (PR #29), on
   the same loader and scoring.
 - Detection recall on small people is the main lever for privacy (P1/P2).
+- Rerun the missed-head rate with the fine-tuned detector (P1) once its weights are shared.
 - Optional: OSNet with a 15% blur band, to separate over-blurring from the face's own value.
