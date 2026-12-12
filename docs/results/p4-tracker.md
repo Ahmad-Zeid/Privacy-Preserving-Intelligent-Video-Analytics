@@ -84,6 +84,23 @@ No identity labels exist for this minute, so this is a checked case, not a score
 - **Frozen vs. fine-tuned with stitching:** the frozen model also stays safe in the crowd but misses
   her. The fine-tuned model is what makes stitching work.
 
+## Dec 12: ghost person tracks (found in the end-to-end run)
+
+- **What happened:** the first end-to-end run with every trained model (fine-tuned DINOv2 stitching,
+  Team 2's ownership transformer) on MEVA G331 3:00-4:00. While the woman bent to put her bag down,
+  the detector drew a second, partial box on her for 0.2 s (IoU 0.35 with her real box). ByteTrack
+  gave it its own id (28), seen in one sampled frame. The ownership transformer made 28 the bag's
+  owner; since 28 never came back, the bag was "unattended / abandoned" under a person who does not
+  exist. (The rules baseline kept her as owner.)
+- **Fix:** after stitching, a person id seen for less than `tracking.min_track_seconds.person: 0.5`
+  in the whole clip is removed from tracks.jsonl (`perception/tracking/short_tracks.py`). Not tuned:
+  the shortest event timer is 10 s, so nobody on screen under half a second can matter to an event.
+  On G331 it removed 3 of 16 person ids (25, 28, 29). Afterwards the transformer keeps her as owner:
+  abandoned 191.4-204.1 s, unattended 206.5-238.4 s, attended when she is back at 238.5 s.
+- **Golden B:** no change at all (variant `+drop_ghosts`, same detections, COCO detector): people
+  IDF1 86.5 / HOTA 73.3, bags IDF1 37.5 / HOTA 33.2, the Dec 7 numbers reproduced exactly. In 10 s
+  windows the labeled people are all on screen far longer than 0.5 s.
+
 ## Limits
 
 - 6 windows, 25 people, 18 bags: differences of a few points are noise; bag scores come from 4
