@@ -69,12 +69,7 @@ def load_model(name: str, ckpt: Path | None = None, thresholds: list[float] | No
             raise ValueError("--ckpt is required for --model learned")
         from behavior.ownership import learned
 
-        if ckpt.suffix == ".joblib":
-            from behavior.ownership import classic
-
-            net, cfg = classic.load(ckpt)
-        else:
-            net, cfg = learned.load_checkpoint(ckpt)
+        net, cfg = learned.load_scorer(ckpt)
         rules_cfg = yaml.safe_load((CONFIGS / "ownership" / "rules.yaml").read_text())
         ths = thresholds or [cfg["inference"]["min_prob"]]
         return lambda frames: learned.compute_ownership(
