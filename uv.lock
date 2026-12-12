@@ -656,6 +656,7 @@ dependencies = [
 [package.optional-dependencies]
 behavior = [
     { name = "accelerate" },
+    { name = "matplotlib" },
     { name = "opencv-python-headless" },
     { name = "pillow" },
     { name = "rtmlib" },
@@ -700,6 +701,7 @@ requires-dist = [
     { name = "accelerate", marker = "extra == 'behavior'", specifier = ">=0.26" },
     { name = "boto3", marker = "extra == 'serving'", specifier = ">=1.34" },
     { name = "fastapi", marker = "extra == 'serving'", specifier = ">=0.115" },
+    { name = "matplotlib", marker = "extra == 'behavior'", specifier = ">=3.8" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "opencv-python-headless", marker = "extra == 'behavior'", specifier = ">=4.9" },
     { name = "opencv-python-headless", marker = "extra == 'perception'", specifier = ">=4.9" },

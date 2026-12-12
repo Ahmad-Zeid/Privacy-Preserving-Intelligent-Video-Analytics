@@ -110,6 +110,16 @@ def load_checkpoint(path: Path) -> tuple[OwnershipNet, dict]:
     return model.eval(), ck["config"]
 
 
+def load_scorer(path: Path) -> tuple[Any, dict]:
+    """Any trained ownership model and its learned.yaml config, ready for compute_ownership:
+    a .joblib file is a classic model (classic.py), anything else a torch checkpoint."""
+    if Path(path).suffix == ".joblib":
+        from behavior.ownership import classic  # needs scikit-learn only for classic models
+
+        return classic.load(path)
+    return load_checkpoint(path)
+
+
 class NetScorer:
     """Scorer interface of compute_ownership for an OwnershipNet. Per object it keeps the state of
     every person seen with it. Another scorer (classic.py) only needs new / update / probs."""
@@ -144,6 +154,23 @@ class NetScorer:
         return self.model.probs(self.model.scores(st["s"][None], vis, gap, seen), seen)[0].numpy()
 
 
+def _held_column(hd: dict, ids: list[int], best: int, t: float, hold_s: float) -> int:
+    """Column of the owner to report. The top person `best` is reported at once when there is no
+    earlier owner, when it is that owner, or with no hold. A different person must stay on top for
+    `hold_s` first; until then the earlier owner is kept, so a short wobble of the model is not an
+    owner switch (and not a handoff in the event engine). `hd` keeps held / cand / since."""
+    top = ids[best]
+    if hold_s <= 0 or hd["held"] in (None, top):
+        hd["held"], hd["cand"] = top, None
+        return best
+    if hd["cand"] != top:
+        hd["cand"], hd["since"] = top, t
+    if t - hd["since"] >= hold_s:
+        hd["held"], hd["cand"] = top, None
+        return best
+    return ids.index(hd["held"])
+
+
 @torch.no_grad()
 def compute_ownership(
     frames: list[TracksFrame],
@@ -158,7 +185,9 @@ def compute_ownership(
     `cfg` = learned.yaml, `rules_cfg` = rules.yaml (features, state settings),
     `indicators` = the `indicators` section of configs/indicators.yaml.
     With `thresholds`, the model runs once and each threshold (in place of `inference.min_prob`)
-    gets its own owners and states: returns {threshold: frames}. Used to tune the threshold."""
+    gets its own owners and states: returns {threshold: frames}. Used to tune the threshold.
+    `inference.switch_hold_s` (default 0: no hold): a new top person replaces an earlier owner only
+    after staying on top for that long; until then the earlier owner is kept (see _held_column)."""
     if isinstance(scorer, OwnershipNet):
         scorer = NetScorer(scorer)
     r, h_m = rules_cfg["rules"], rules_cfg["person_height_m"]
@@ -169,6 +198,8 @@ def compute_ownership(
     inputs, n_f = PairInputs(rules_cfg, cfg), n_features(cfg)
     pairs: dict[int, dict] = {}  # object -> {"ids", "last_t", "last_box", "scorer": state}
     objs: list[dict[int, _Object]] = [{} for _ in ths]  # per threshold
+    hold_s = float(cfg["inference"].get("switch_hold_s", 0.0))
+    holds: list[dict[int, dict]] = [{} for _ in ths]  # per threshold: object -> switch hold state
     out: list[list[OwnershipFrame]] = [[] for _ in ths]
     for fr in frames:
         persons, objects, feats, xs = inputs(fr)
@@ -195,23 +226,25 @@ def compute_ownership(
                 p_best = float(p[best])
             for k, th in enumerate(ths):
                 st = objs[k].setdefault(oid, _Object())
+                hd = holds[k].setdefault(oid, {"held": None, "cand": None, "since": 0.0})
                 if best is None or p_best < th:
-                    st.owner = None
+                    st.owner, hd["cand"] = None, None
                     rec = ObjectOwnership(object_track_id=oid, owner_track_id=None,
                                           owner_score=0.0, state="unknown")  # fmt: skip
                     records[k].append(rec)
                     continue
-                owner = pp["ids"][best]
+                c = _held_column(hd, pp["ids"], best, fr.t, hold_s)
+                owner = pp["ids"][c]
                 if owner != st.owner:
                     st.owner, st.away_since, st.state = owner, None, "unknown"
-                st.owner_box, st.owner_last_t = pp["last_box"][best], pp["last_t"][best]
+                st.owner_box, st.owner_last_t = pp["last_box"][c], pp["last_t"][c]
                 if owner in persons or fr.t - st.owner_last_t > r["owner_grace_s"]:
                     st.state = _state(
                         st, obj.bbox, feats.get((oid, owner)), fr.t, r, h_m, near_m, far_m, min_s
                     )
+                score = round(min(max(float(p[c]), 0.0), 1.0), 3)
                 records[k].append(ObjectOwnership(object_track_id=oid, owner_track_id=owner,
-                                                  owner_score=round(min(max(p_best, 0.0), 1.0), 3),
-                                                  state=st.state))  # fmt: skip
+                                                  owner_score=score, state=st.state))  # fmt: skip
         for k in range(len(ths)):
             out[k].append(OwnershipFrame(video_id=fr.video_id, t=fr.t, objects=records[k]))
     return out[0] if thresholds is None else dict(zip(ths, out, strict=True))

@@ -44,11 +44,12 @@ pipeline = video path + config → `tracks.jsonl`.
 - MEVA types many bags as `other`, not `bag`, and writes types in lowercase (`person`, `bag`, `other`).
 - No test clip has a MEVA abandon activity; the only `person_abandons_package` clip is in `detector_valid.txt`.
 - Golden set A lives on the shared Drive; see data/README.md → Shared Drive layout.
-- RF-DETR fine-tuned on fewer classes keeps COCO's *first* class rows, so no class starts from its own.
-  Set `coco_start` in the detector config so each class starts from its own COCO row.
-- RF-DETR remaps a Roboflow COCO folder's category ids to 0-based labels (`remap_category_ids=True`):
-  label k (k-th category by id) trains class-layer row k; COCO's pretrained rows are COCO ids (person = 1).
-  `coco_start` before Dec 9 2026 was off by one (each class started from the previous class's row).
+- RF-DETR fine-tuned on fewer classes keeps COCO's *first* class rows (our backpack started as bicycle).
+  Set `coco_start` in the detector config so each class starts from its own COCO row. RF-DETR 1.12
+  numbers custom classes from 0 (person = 0): an off-by-one here ruined every Dec 6-7 fine-tune.
+  Always check that the remapped model scores like the original BEFORE training (`final_run.py prepare`).
+- P1 detector result (Dec 8): fine-tuned RF-DETR-M beats COCO on golden A, mAP 0.437 -> 0.521
+  (+0.085, 95% range +0.034 to +0.131). Details and next steps: docs/results/p1-final-detector-results.md.
 - onnxruntime-gpu 1.32 needs CUDA 13 and silently runs on the CPU next to PyTorch cu126: the server pins 1.22.
 - Re-ID across outfit changes is effectively unsolved (MEVID best ≈ 4% mAP changed-clothes). Scope:
   reconnect a person within one video, same outfit.

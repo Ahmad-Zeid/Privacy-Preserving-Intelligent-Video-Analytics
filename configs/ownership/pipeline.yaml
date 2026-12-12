@@ -1,0 +1,9 @@
+# Ownership model used by `python -m behavior.run` and the end-to-end pipeline (serving/pipeline).
+# Weights are never in git: the checkpoint is a local file (path relative to the repo root, or
+# absolute). If it is missing, or torch (the `behavior` extra) is not installed, the pipeline warns
+# and uses the rules baseline. `model: rules` always uses the rules.
+model: outputs/ownership_models/transformer-s0/model.pt # pair transformer, seed 0 (trained at 56fe897)
+# Picked on validation only (MEVA val handoffs vs transfers + MEVA val owner agreement + synthetic
+# val; docs/results/team2-ownership.md section 6), never on test:
+min_prob: 0.3 # owner threshold
+switch_hold_s: 0.5 # a new top person must stay on top this long before replacing the owner
