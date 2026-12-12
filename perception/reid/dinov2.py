@@ -8,6 +8,7 @@ Weights: Meta's official DINOv2 release via torch.hub (Apache 2.0). No extra pip
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import numpy as np
@@ -43,12 +44,19 @@ def load_finetuned(
     return model
 
 
+def reid_weights(cfg: dict) -> str | None:
+    """Fine-tuned re-ID weights to use: `weights` in the config, else FACEBLIND_REID_WEIGHTS."""
+    return cfg.get("weights") or os.environ.get("FACEBLIND_REID_WEIGHTS") or None
+
+
 def embedder_from_config(cfg: dict) -> DINOv2Embedder:
     """The tracker's re-ID model from `tracking.reid` in configs/perception.yaml: fine-tuned weights
-    if `weights` is set, else Meta's frozen ones."""
+    if `weights` (or the FACEBLIND_REID_WEIGHTS environment variable, as on the server) is set, else
+    Meta's frozen ones."""
     size = tuple(cfg["image_size"])
-    if cfg.get("weights"):
-        return DINOv2Embedder(image_size=size, model=load_finetuned(cfg["weights"], cfg["model"]))
+    weights = reid_weights(cfg)
+    if weights:
+        return DINOv2Embedder(image_size=size, model=load_finetuned(weights, cfg["model"]))
     return DINOv2Embedder(name=cfg["model"], image_size=size)
 
 
