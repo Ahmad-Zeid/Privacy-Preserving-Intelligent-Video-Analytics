@@ -147,7 +147,26 @@ The gain over the rules on handoffs is modest: 96 true events, one seed, and the
 among 15 on the same validation data, so 0.43 is optimistic. Fair summary: at least as good as the
 rules on handoffs, clearly better on ownership.
 
-## 7. Limitations
+## 7. Files (not in git)
+
+Weights and results are never in git. Copies are on the private team Drive under
+`faceblind-va/runs/ownership/`, in the same layout as `outputs/` in the repo:
+
+| Drive folder | Files | What |
+|---|---|---|
+| `ownership_models/transformer-s0/` | `model.pt`, `run.json` | **Pipeline model** (`configs/ownership/pipeline.yaml`) |
+| `ownership_models/{gru,lstm,mlp}-s0/` | `model.pt`, `run.json` | Section 2 and 3 models |
+| `ownership_models/{logreg,gbm}-s0/` | `model.joblib`, `run.json` | Section 2 and 3 models |
+| `ownership_eval/` | `*_val.json`, `*_test.json` | Sections 2 and 3 (each file records its commit) |
+| `ownership_eval/` | `ft-*_val.json` | Section 4 |
+| `ownership_eval/` | `handoffs_meva_val.json`, `switch_hold_sweep_val.json`, `scripts/` | Sections 5 and 6, and the scripts that made them |
+
+`run.json` records the training commit, config, data and epoch. To use the pipeline model, put
+`model.pt` at `outputs/ownership_models/transformer-s0/model.pt` (or set an absolute path in
+`configs/ownership/pipeline.yaml`); without it the pipeline warns and uses the rules. Check the copy:
+SHA-256 of the pipeline `model.pt` = `cc3e8fd14c22ebc73c542bf8af77c665ebbf795416e64c52a995da4989a16dd3`.
+
+## 8. Limitations
 
 - One seed per model, no confidence intervals; differences of a point or two are within noise.
 - MEVA agreement is not accuracy: MEVA does not label owners, and boxes objects only during an
