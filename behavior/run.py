@@ -4,6 +4,7 @@ python -m behavior.run TRACKS --out-dir OUT_DIR [--zones configs/zones/<camera_i
                        [--actions-model best.pt]
                        [--ownership-model rules|model.pt|model.joblib]
                        [--ownership-threshold P] [--ownership-switch-hold S]
+                       [--rgb-scores rgb_scores.jsonl [--fusion-run W32-s0]]
 
 Ownership: by default the model in configs/ownership/pipeline.yaml (the pair transformer, with the
 owner threshold and switch hold picked on validation), run by behavior/ownership/learned.py with the
@@ -16,7 +17,10 @@ model, its values; for a model given by path, the ones stored in its checkpoint)
 Events: the config-driven engine (behavior/events/engine.py; person_height_m from
 configs/behavior_skeleton.yaml). Without --zones, the zone indicators produce no events. With
 --actions-model (needs the `behavior` extra), the keypoint action model scores every person from
-the keypoints in tracks.jsonl and its probabilities are added to each event's evidence.
+the keypoints in tracks.jsonl and its probabilities are added to each event's evidence. With
+--rgb-scores (P2's RGB model's per-person scores, JSONL; behavior/actions/fusion.py), those are
+late-fused with the keypoint scores at the weight frozen on val for --fusion-run in
+configs/actions/p1_final.yaml (refused while no weight is frozen).
 """
 
 from __future__ import annotations
@@ -58,6 +62,20 @@ def learned_ownership(
     if switch_hold_s is not None:
         cfg["inference"]["switch_hold_s"] = float(switch_hold_s)
     return learned.compute_ownership(frames, scorer, cfg, rules_cfg, indicators)
+
+
+def fused_actions(keypoint: dict | None, rgb_path: Path, run: str | None) -> dict:
+    """Keypoint scores late-fused with P2's RGB scores at the weight frozen on val."""
+    from behavior.actions import fusion
+
+    if keypoint is None:
+        raise ValueError("--rgb-scores needs --actions-model (late fusion of the two models)")
+    final = yaml.safe_load((CONFIGS / "actions" / "p1_final.yaml").read_text())
+    run = run or final["selected"]["runs"][0]
+    w = fusion.pipeline_weight(final, run)
+    tol = 0.5 * yaml.safe_load((CONFIGS / "actions" / "stgcn_pose.yaml").read_text())[
+        "inference"]["stride_s"]  # fmt: skip
+    return fusion.fuse_action_scores(keypoint, fusion.read_action_scores(rgb_path), w, tol)
 
 
 def ownership_choice(
@@ -102,6 +120,8 @@ def run(
     ownership_threshold: float | None = None,
     ownership_switch_hold_s: float | None = None,
     pipeline_cfg: Path = PIPELINE_CFG,
+    rgb_scores: Path | None = None,
+    fusion_run: str | None = None,
 ) -> tuple[int, int]:
     """`ownership_model`: None = configs/ownership/pipeline.yaml, "rules", or a model path."""
     model_path, min_prob, hold = ownership_choice(
@@ -118,6 +138,8 @@ def run(
         from behavior.actions.predict import ActionModel, score_tracks  # torch only when asked
 
         actions = score_tracks(frames, ActionModel.load(actions_model))
+    if rgb_scores is not None:
+        actions = fused_actions(actions, rgb_scores, fusion_run)
 
     if model_path is None:
         ownership = compute_ownership(frames, ownership_cfg, indicators)
@@ -147,13 +169,17 @@ def main(argv: list[str] | None = None) -> None:
                    help="owner threshold (default: pipeline.yaml or the checkpoint)")  # fmt: skip
     p.add_argument("--ownership-switch-hold", type=float, default=None,
                    help="owner switch hold, s (default: pipeline.yaml or checkpoint)")  # fmt: skip
+    p.add_argument("--rgb-scores", type=Path, default=None,
+                   help="P2 per-person RGB scores (JSONL) to fuse")  # fmt: skip
+    p.add_argument("--fusion-run", default=None,
+                   help="frozen weight of this run (default: first)")  # fmt: skip
     a = p.parse_args(argv)
     if a.ownership_model == "rules" and (
         a.ownership_threshold is not None or a.ownership_switch_hold is not None
     ):
         p.error("the rules have no owner threshold or switch hold")
     run(a.tracks, a.out_dir, a.zones, a.actions_model, a.ownership_model, a.ownership_threshold,
-        a.ownership_switch_hold)  # fmt: skip
+        a.ownership_switch_hold, rgb_scores=a.rgb_scores, fusion_run=a.fusion_run)  # fmt: skip
 
 
 if __name__ == "__main__":
