@@ -402,7 +402,7 @@ def _pipeline_yaml(tmp_path, model, **kw):
 
 
 def test_pipeline_default_comes_from_the_config_with_its_threshold_and_hold(tmp_path):
-    import torch
+    torch = pytest.importorskip("torch")
 
     from behavior.ownership import learned
     from behavior.run import run as run_behavior
@@ -434,6 +434,7 @@ def test_pipeline_falls_back_to_the_rules_when_the_configured_model_is_missing(t
 
 
 def test_the_explicit_model_flag_fails_loudly_when_the_file_is_missing(tmp_path):
+    pytest.importorskip("torch")
     from behavior.run import run as run_behavior
 
     with pytest.raises(FileNotFoundError):
@@ -441,6 +442,7 @@ def test_the_explicit_model_flag_fails_loudly_when_the_file_is_missing(tmp_path)
 
 
 def test_switch_hold_keeps_the_owner_until_a_new_top_person_lasts():
+    pytest.importorskip("torch")
     from behavior.ownership.learned import _held_column
 
     ids, hd = [7, 8], {"held": None, "cand": None, "since": 0.0}
@@ -453,7 +455,7 @@ def test_switch_hold_keeps_the_owner_until_a_new_top_person_lasts():
 
 
 def test_switch_hold_zero_is_the_old_behaviour_and_a_hold_removes_switches():
-    import torch
+    torch = pytest.importorskip("torch")
 
     from behavior.ownership import learned
 
