@@ -370,7 +370,7 @@ def test_pipeline_runs_a_trained_ownership_model(tmp_path, kind):
     cfg["inference"]["min_prob"] = 0.0
     direct = learned.compute_ownership(frames, scorer, cfg, RULES, IND["indicators"])
 
-    run_behavior(FIXTURE, tmp_path / "a", ownership_model=path, ownership_min_prob=0.0)
+    run_behavior(FIXTURE, tmp_path / "a", ownership_model=path, ownership_threshold=0.0)
     validate_file("ownership", tmp_path / "a" / "ownership.jsonl")
     validate_file("events", tmp_path / "a" / "events.jsonl")
     got = _owners(tmp_path / "a" / "ownership.jsonl")
@@ -379,7 +379,7 @@ def test_pipeline_runs_a_trained_ownership_model(tmp_path, kind):
     assert any(owner is not None for _, _, owner, _, _ in got)
 
     # a threshold no probability reaches: nobody owns anything
-    run_behavior(FIXTURE, tmp_path / "b", ownership_model=path, ownership_min_prob=1.01)
+    run_behavior(FIXTURE, tmp_path / "b", ownership_model=path, ownership_threshold=1.01)
     assert all(owner is None for _, _, owner, _, _ in _owners(tmp_path / "b" / "ownership.jsonl"))
 
 
@@ -387,12 +387,12 @@ def test_pipeline_rules_with_a_threshold_or_hold_is_refused(tmp_path):
     from behavior.run import main, run
 
     with pytest.raises(ValueError):
-        run(FIXTURE, tmp_path, ownership_model="rules", ownership_min_prob=0.5)
+        run(FIXTURE, tmp_path, ownership_model="rules", ownership_threshold=0.5)
     with pytest.raises(ValueError):
         run(FIXTURE, tmp_path, ownership_model="rules", ownership_switch_hold_s=1.0)
     with pytest.raises(SystemExit):
         main([str(FIXTURE), "--out-dir", str(tmp_path), "--ownership-model", "rules",
-              "--ownership-min-prob", "0.5"])  # fmt: skip
+              "--ownership-threshold", "0.5"])  # fmt: skip
 
 
 def _pipeline_yaml(tmp_path, model, **kw):
@@ -412,7 +412,7 @@ def test_pipeline_default_comes_from_the_config_with_its_threshold_and_hold(tmp_
     learned.save_checkpoint(ckpt, learned.OwnershipNet("transformer", CFG["model"], NF), CFG, {})
     pc = _pipeline_yaml(tmp_path, ckpt, min_prob=0.0, switch_hold_s=2.0)
     run_behavior(FIXTURE, tmp_path / "cfg", pipeline_cfg=pc)
-    run_behavior(FIXTURE, tmp_path / "flags", ownership_model=ckpt, ownership_min_prob=0.0,
+    run_behavior(FIXTURE, tmp_path / "flags", ownership_model=ckpt, ownership_threshold=0.0,
                  ownership_switch_hold_s=2.0)  # fmt: skip
     own = tmp_path / "cfg" / "ownership.jsonl"
     assert _owners(own) == _owners(tmp_path / "flags" / "ownership.jsonl")

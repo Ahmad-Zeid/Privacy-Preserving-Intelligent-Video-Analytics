@@ -3,7 +3,7 @@
 python -m behavior.run TRACKS --out-dir OUT_DIR [--zones configs/zones/<camera_id>.yaml]
                        [--actions-model best.pt]
                        [--ownership-model rules|model.pt|model.joblib]
-                       [--ownership-min-prob P] [--ownership-switch-hold S]
+                       [--ownership-threshold P] [--ownership-switch-hold S]
 
 Ownership: by default the model in configs/ownership/pipeline.yaml (the pair transformer, with the
 owner threshold and switch hold picked on validation), run by behavior/ownership/learned.py with the
@@ -11,7 +11,7 @@ pair features of configs/ownership/rules.yaml. If that checkpoint or torch (the 
 missing, it warns and uses the rules baseline (behavior/ownership/rules.py) instead.
 --ownership-model rules forces the rules; a .pt / .joblib path runs that trained model (MLP / GRU /
 LSTM / transformer checkpoint, or a classic model) and fails if it cannot be loaded.
---ownership-min-prob and --ownership-switch-hold replace the threshold and hold (for the config's
+--ownership-threshold and --ownership-switch-hold replace the threshold and hold (for the config's
 model, its values; for a model given by path, the ones stored in its checkpoint).
 Events: the config-driven engine (behavior/events/engine.py; person_height_m from
 configs/behavior_skeleton.yaml). Without --zones, the zone indicators produce no events. With
@@ -99,13 +99,13 @@ def run(
     zones_path: Path | None = None,
     actions_model: Path | None = None,
     ownership_model: Path | str | None = None,
-    ownership_min_prob: float | None = None,
+    ownership_threshold: float | None = None,
     ownership_switch_hold_s: float | None = None,
     pipeline_cfg: Path = PIPELINE_CFG,
 ) -> tuple[int, int]:
     """`ownership_model`: None = configs/ownership/pipeline.yaml, "rules", or a model path."""
     model_path, min_prob, hold = ownership_choice(
-        ownership_model, ownership_min_prob, ownership_switch_hold_s, pipeline_cfg
+        ownership_model, ownership_threshold, ownership_switch_hold_s, pipeline_cfg
     )
     cfg = yaml.safe_load((CONFIGS / "behavior_skeleton.yaml").read_text())
     indicators_cfg = yaml.safe_load((CONFIGS / "indicators.yaml").read_text())
@@ -143,16 +143,16 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--actions-model", type=Path, default=None, help="keypoint model best.pt")
     p.add_argument("--ownership-model", default=None,
                    help="rules, or a .pt / .joblib model (default: pipeline.yaml)")  # fmt: skip
-    p.add_argument("--ownership-min-prob", type=float, default=None,
+    p.add_argument("--ownership-threshold", type=float, default=None,
                    help="owner threshold (default: pipeline.yaml or the checkpoint)")  # fmt: skip
     p.add_argument("--ownership-switch-hold", type=float, default=None,
                    help="owner switch hold, s (default: pipeline.yaml or checkpoint)")  # fmt: skip
     a = p.parse_args(argv)
     if a.ownership_model == "rules" and (
-        a.ownership_min_prob is not None or a.ownership_switch_hold is not None
+        a.ownership_threshold is not None or a.ownership_switch_hold is not None
     ):
         p.error("the rules have no owner threshold or switch hold")
-    run(a.tracks, a.out_dir, a.zones, a.actions_model, a.ownership_model, a.ownership_min_prob,
+    run(a.tracks, a.out_dir, a.zones, a.actions_model, a.ownership_model, a.ownership_threshold,
         a.ownership_switch_hold)  # fmt: skip
 
 
