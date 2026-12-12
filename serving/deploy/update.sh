@@ -16,9 +16,14 @@ mv /opt/faceblind/app.new /opt/faceblind/app
 
 mkdir -p /opt/faceblind/models
 aws s3 sync "s3://$BUCKET/models/" /opt/faceblind/models/ --delete
-weights=""
+# Each trained model is optional: without its file the pipeline uses the default (and run.json says so).
+weights="" reid="" ownership=""
 [ -f /opt/faceblind/models/detector.pth ] && weights=/models/detector.pth
+[ -f /opt/faceblind/models/reid.pth ] && reid=/models/reid.pth
+[ -f /opt/faceblind/models/ownership.pt ] && ownership=/models/ownership.pt
 echo "detector weights: ${weights:-COCO-pretrained}"
+echo "re-ID weights: ${reid:-frozen DINOv2}"
+echo "ownership model: ${ownership:-configs/ownership/pipeline.yaml, else rules}"
 
 password=$(aws ssm get-parameter --name "$PASSWORD_PARAM" --with-decryption --query Parameter.Value --output text)
 hash=$(docker run --rm caddy:2 caddy hash-password --plaintext "$password")
@@ -28,6 +33,8 @@ DOMAIN='$DOMAIN'
 DASH_USER='$DASH_USER'
 DASH_HASH='$hash'
 DETECTOR_WEIGHTS='$weights'
+REID_WEIGHTS='$reid'
+OWNERSHIP_MODEL='$ownership'
 MODELS_DIR='/opt/faceblind/models'
 RELEASE='$release'
 RESULTS_BUCKET='$BUCKET'

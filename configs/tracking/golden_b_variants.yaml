@@ -5,22 +5,28 @@
 
 variants:
   bytetrack: # main before Dec 7: one bar (0.5) for people and bags, every box kept
-    tracking: { duplicate_iou: null, group_overrides: {}, stitch: { enabled: false } }
+    tracking: { duplicate_iou: null, group_overrides: {}, stitch: { enabled: false }, min_track_seconds: null }
   bytetrack+bag_bar: # bags start tracks at the detector's own bar (0.2)
     tracking:
       duplicate_iou: null
       group_overrides: { bag: { duplicate_iou: null, minimum_consecutive_frames: 2 } }
       stitch: { enabled: false }
+      min_track_seconds: null
   bytetrack+bag_bar+dedupe: # + one box per object (people IoU 0.9, bags 0.5)
     tracking:
       group_overrides: { bag: { minimum_consecutive_frames: 2 } }
       stitch: { enabled: false }
+      min_track_seconds: null
   bytetrack+bag_bar+dedupe+bag_wait: # + a bag must be seen 0.5 s before it gets an ID
-    tracking: { stitch: { enabled: false } }
+    tracking: { stitch: { enabled: false }, min_track_seconds: null }
   +relink_finetuned: # + the online re-linker (first crop only)
-    tracking: { stitch: { enabled: false }, reid: { enabled: true } }
+    tracking: { stitch: { enabled: false }, reid: { enabled: true }, min_track_seconds: null }
     reid_weights: finetuned
   +stitch_frozen: # + offline stitching with the frozen model
+    tracking: { min_track_seconds: null }
     reid_weights: frozen
-  +stitch_finetuned: # + offline stitching with the fine-tuned model: the pipeline's tracker
+  +stitch_finetuned: # + offline stitching with the fine-tuned model (the pipeline's tracker to Dec 11)
+    tracking: { min_track_seconds: null }
+    reid_weights: finetuned
+  +drop_ghosts: # + people seen < 0.5 s in the whole clip are dropped: the pipeline's tracker
     reid_weights: finetuned

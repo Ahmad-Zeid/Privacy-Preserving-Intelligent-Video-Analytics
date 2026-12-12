@@ -5,7 +5,7 @@ sample_fps: 10 # process this many frames per second of video
 
 detector:
   model: medium # RF-DETR size: nano | small | medium | base | large (never XL/2XL: license)
-  weights: null # a fine-tuned checkpoint (.pth); null: COCO-pretrained. On AWS: models/detector.pth in S3
+  weights: null # fine-tuned .pth, or env FACEBLIND_DETECTOR_WEIGHTS; null and no env: COCO. AWS: models/detector.pth in S3
   threshold: 0.2 # keep weak boxes: ByteTrack uses them to continue tracks, head blur uses them too
   classes: [person, backpack, handbag, suitcase] # COCO names kept in tracks.jsonl
 
@@ -36,6 +36,13 @@ tracking:
   # two IDs, IoU 0.98, for 14 s); the less confident one is dropped. Real people in a crowd overlap up
   # to ~0.8 (MEVA G423), so stay well above that. null: keep every box.
   duplicate_iou: 0.9
+  # After stitching, an id seen for less than this in the whole clip is dropped from tracks.jsonl
+  # (perception/tracking/short_tracks.py). MEVA G331, Dec 12: a 0.2 s second box on a woman bending
+  # to put her bag down became person 28, and the ownership model made that ghost the bag's owner.
+  # Shortest event timer is 10 s, so a person seen < 0.5 s can't matter to an event. Bags already
+  # wait 0.5 s for an id (minimum_consecutive_frames above).
+  min_track_seconds:
+    person: 0.5
   # Appearance re-linking (perception/tracking/reid_relink.py): when ByteTrack starts a new person id,
   # compare its head-blurred crop with people lost recently and give back the old id if it matches.
   reid:
@@ -43,7 +50,7 @@ tracking:
     model: dinov2_vits14 # DINOv2 ViT-S/14 (torch.hub, Apache 2.0)
     # model.pth from a MEVID fine-tuning run (train_dinov2.py, heads blurred); null: Meta's frozen weights.
     # Fine-tuned run: shared Drive runs/dinov2-vits14-mevid-blur-s0/model.pth (never in git).
-    weights: null
+    weights: null # or env FACEBLIND_REID_WEIGHTS (the server sets it). null and no env: frozen weights
     image_size: [252, 126] # height, width (multiples of 14)
     classes: [person]
     # Cosine similarity needed to re-link. Measured on MEVA G331 (Dec 4, 17 people): same person median

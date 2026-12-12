@@ -2,7 +2,8 @@
 
 Order (must not change): decode at sample_fps -> detect -> pose -> BLUR HEADS -> track -> write.
 With `tracking.stitch.enabled`, the track pieces of one person are joined after the last frame and
-tracks.jsonl is rewritten with the joined ids (same format).
+tracks.jsonl is rewritten with the joined ids (same format). Then ids seen for less than
+`tracking.min_track_seconds` in the whole clip (ghost boxes) are removed from it.
 
 python -m perception.run VIDEO --out tracks.jsonl [--blurred-video b.mp4] [--start 180 --end 200]
 """
@@ -24,6 +25,7 @@ from perception.detector.rfdetr_detector import Detector
 from perception.privacy.head_blur import HeadBlurrer
 from perception.tracking.grouped_bytetrack import GroupedTracker
 from perception.tracking.reid_relink import ReidRelinker
+from perception.tracking.short_tracks import short_track_ids
 from perception.tracking.stitch import TrackletStitcher
 from perception.tracks_writer import frame_record
 
@@ -120,12 +122,26 @@ def run(
         remap = stitcher.solve()
         rewrite_ids(out, remap)
         print(f"stitching joined {len(stitcher.links)} track pieces: {stitcher.links}")
+    drop = short_track_ids(sightings(out), cfg["tracking"].get("min_track_seconds"),
+                           cfg["tracking"]["groups"], src_fps / step)  # fmt: skip
+    if drop:
+        rewrite_ids(out, {}, drop)
+        print(f"dropped {len(drop)} ghost tracks (shorter than min_track_seconds): {sorted(drop)}")
     return n
 
 
-def rewrite_ids(path: Path, remap: dict[int, int]) -> None:
-    """Rewrite tracks.jsonl in place with `remap` ({old id: new id}); every line stays valid."""
-    if not remap:
+def sightings(path: Path):
+    """(track id, class) for every track of every frame of a tracks.jsonl."""
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            for t in json.loads(line)["tracks"]:
+                yield t["track_id"], t["cls"]
+
+
+def rewrite_ids(path: Path, remap: dict[int, int], drop: set[int] = frozenset()) -> None:
+    """Rewrite tracks.jsonl in place with `remap` ({old id: new id}), removing the tracks whose
+    (new) id is in `drop`; every line stays valid, frames left with no track keep `tracks: []`."""
+    if not remap and not drop:
         return
     tmp = path.with_suffix(path.suffix + ".tmp")
     with open(path, encoding="utf-8") as src, open(tmp, "w", encoding="utf-8") as dst:
@@ -133,6 +149,7 @@ def rewrite_ids(path: Path, remap: dict[int, int]) -> None:
             rec = json.loads(line)
             for t in rec["tracks"]:
                 t["track_id"] = remap.get(t["track_id"], t["track_id"])
+            rec["tracks"] = [t for t in rec["tracks"] if t["track_id"] not in drop]
             dst.write(TracksFrame.model_validate(rec).model_dump_json(exclude_none=True) + "\n")
     os.replace(tmp, path)
 
