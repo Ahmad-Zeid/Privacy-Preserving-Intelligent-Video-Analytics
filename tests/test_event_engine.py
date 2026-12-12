@@ -499,3 +499,53 @@ def test_cli_runs_a_learned_ownership_model(tmp_path):
     lines = (tmp_path / "b/ownership.jsonl").read_text().splitlines()
     owners = [o["owner_track_id"] for line in lines for o in json.loads(line)["objects"]]
     assert owners and all(o is None for o in owners)  # no probability reaches 1.01
+
+
+# ------------------------------------------------------------------ fixes found on synthetic scenes
+
+
+def handover_with_passerby(t):
+    """Giver 1 and receiver 4 hold the bag together at x=500 until t=2 (ownership moves to 4 at
+    t=2); passer-by 3 reaches the bag at t=1.8 and walks along while 4 carries it to the right."""
+    x = 500 if t < 2 else 500 + 50 * (t - 2)
+    tracks = [bag(x), person(4, x)]
+    tracks.append(person(1, 500 if t < 2 else 100))
+    if t >= 1.8:
+        tracks.append(person(3, x))
+    return tracks
+
+
+def test_passerby_next_to_the_new_owner_takes_nothing():
+    frames = scene(5, handover_with_passerby)
+    own = owner_timeline(frames, lambda t: 1 if t < 2 else 4)
+    assert [e.persons for e in events(frames, own, only="handoff")] == [[1, 4]]
+    assert events(frames, own, only="taken_by_non_owner") == []
+
+
+def flickering(gap_s):
+    """Person 1 stands in zone_a for 70 s; the detector misses them for `gap_s` every 10 s."""
+    return lambda t: [] if t % 10 >= 10 - gap_s else [person(1, 600)]
+
+
+def test_zone_stays_survive_missed_boxes_within_a_track():
+    gap = IND_CFG["defaults"]["max_track_gap_s"]
+    short = scene(70, flickering(gap - 0.5))
+    assert len(events(short, zones=ZONE, only="loitering")) == 1
+    assert len(events(short, zones=ZONE, only="restricted_zone_entry")) == 1
+    long = scene(70, flickering(gap + 1.0))  # longer than the tracker keeps an ID: a new stay
+    assert events(long, zones=ZONE, only="loitering") == []
+    assert len(events(long, zones=ZONE, only="restricted_zone_entry")) == 7
+
+
+def bag_seen_in_bursts(t):
+    """Owner 1 leaves view at t=5; after that the resting bag is detected 1 s out of every 3 s."""
+    seen = t < 5 or (t % 3) < 1.0
+    return ([bag(500)] if seen else []) + ([person(1, 560)] if t < 5 else [])
+
+
+def test_unattended_survives_a_bag_detector_missing_it_within_the_track_gap():
+    frames = scene(30, bag_seen_in_bursts)
+    own = [fr for fr in compute_ownership(frames, CFG, IND)]
+    (ev,) = events(frames, own, only="unattended_object")
+    assert ev.objects == [2] and ev.t_end - ev.t_start >= IND["unattended_object"]["min_duration_s"]
+    assert len(events(frames, own, only="abandoned_object")) == 1

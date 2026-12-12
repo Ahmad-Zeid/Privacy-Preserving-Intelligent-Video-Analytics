@@ -16,7 +16,8 @@ from contracts.schemas import Event
 def _presence_runs(
     scene: Scene, zones: list[Zone], min_s: float
 ) -> list[tuple[int, Zone, float, float, float]]:
-    """(person, zone, t_start, t_end, mean detection score) for each stay of >= min_s."""
+    """(person, zone, t_start, t_end, mean detection score) for each stay of >= min_s. A person's
+    track missing for up to `defaults.max_track_gap_s` does not end the stay."""
     samples: dict[tuple[int, str], list[tuple[float, bool]]] = defaultdict(list)
     scores: dict[tuple[int, str], list[tuple[float, float]]] = defaultdict(list)
     for t, persons in zip(scene.times, scene.persons, strict=True):
@@ -30,7 +31,7 @@ def _presence_runs(
     by_name = {z.name: z for z in zones}
     out = []
     for (pid, zname), s in samples.items():
-        for a, b in long_runs(s, min_s, scene.max_gap_s, scene.min_off_s):
+        for a, b in long_runs(s, min_s, scene.max_track_gap_s, scene.min_off_s):
             sc = [v for t, v in scores[(pid, zname)] if a <= t <= b]
             out.append((pid, by_name[zname], a, b, float(np.mean(sc)) if sc else 0.0))
     return out
@@ -38,8 +39,9 @@ def _presence_runs(
 
 def restricted_zone_entry(scene: Scene, spec: dict[str, Any]) -> list[Event]:
     """Fires on entry; the event lasts until the person leaves the zone (a re-entry after more than
-    `max_gap_s` outside is a new event). `entry_observed` is False when the person was already
-    inside at their first observation, so the crossing itself was not seen."""
+    `min_off_s` seen outside, or `max_track_gap_s` unseen, is a new event). `entry_observed` is
+    False when the person was already inside at their first observation, so the crossing itself
+    was not seen."""
     zones = select_zones(spec, scene.zones)
     return [
         make_event(

@@ -13,7 +13,8 @@ Interactions are classified as:
   touches it;
 - taken_by_non_owner: P touches the object without A touching it for >=
   `min_contact_and_comotion_s` and moves it >= `min_object_motion_m`, with no confirmed handoff from
-  A to P before;
+  A to P before, and without the object's owner at that moment (if not P) touching it too: a
+  passer-by whose box covers a bag its new owner carries away after a handoff takes nothing;
 - anything else (joint contact without confirmation, brief touches, unknown owner) is uncertain and
   produces no event.
 One exchange gives one handoff: when several people qualify as receivers of the same object from the
@@ -232,7 +233,9 @@ def taken_by_non_owner(scene: Scene, spec: dict[str, Any]) -> list[Event]:
 
             def alone(i, p=p, owner=owner, oid=oid):
                 touch = scene.touching(i, oid, ov)
-                return p in touch and owner not in touch
+                now = scene.owner(oid, scene.times[i])  # who owns it at this moment
+                held_by_owner = now is not None and now != p and now in touch
+                return p in touch and owner not in touch and not held_by_owner
 
             alone_runs = long_runs(
                 _samples_in(scene, oid, a, b, alone), min_s, scene.max_gap_s, scene.min_off_s

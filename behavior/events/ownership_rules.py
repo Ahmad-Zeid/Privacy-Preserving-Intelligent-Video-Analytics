@@ -10,7 +10,8 @@ Semantics (all thresholds from configs/indicators.yaml):
   distance or out of view, for the ownership model's own duration). The event starts when the
   surrounding unattended period began, from the observations, not a fixed offset.
 - object_left_in_zone: the base rule (unattended by default) whose resting point is inside a zone.
-Missing observations never extend a condition by more than `defaults.max_gap_s`.
+An object missing from the tracks for up to `defaults.max_track_gap_s` (the tracker keeps its ID
+that long) does not end a still / unattended stretch; observed False ends it after `min_off_s`.
 """
 
 from __future__ import annotations
@@ -51,7 +52,7 @@ def _still_runs(
             samples[o.object_track_id].append((fr.t, on))
     out = []
     for obj, s in samples.items():
-        for run in runs(s, scene.max_gap_s, scene.min_off_s):
+        for run in runs(s, scene.max_track_gap_s, scene.min_off_s):
             for a, b in split_on_motion(scene, obj, run, max_motion_m):
                 out.append((obj, scene.owner(obj, a), a, b))
     return out
