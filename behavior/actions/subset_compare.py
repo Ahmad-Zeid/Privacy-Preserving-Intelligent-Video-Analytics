@@ -72,12 +72,12 @@ def load_qwen(path: Path, classes: list[str]) -> tuple[list[str], np.ndarray, np
     return ids, np.asarray(lab, int), np.asarray(pred, int)
 
 
-def _test_rows(manifest: Path) -> dict[str, tuple[str, str]]:
+def _split_rows(manifest: Path, split: str) -> dict[str, tuple[str, str]]:
     out = {}
     for ln in Path(manifest).read_text(encoding="utf-8").splitlines():
         if ln.strip():
             r = json.loads(ln)
-            if r["split"] == "test":
+            if r["split"] == split:
                 out[r["sample_id"]] = (r["label"], clip_of(r["video"]))
     return out
 
@@ -99,28 +99,34 @@ def _summary(y, pred, clips, classes, boot) -> dict:
     }
 
 
-def compare_subset(cfg: dict, final_dir: Path, p2: Path, qwen: Path, manifest: Path) -> dict:
-    require_frozen(cfg)
-    rgb = _load(p2 / "test_probs.npz")
+def compare_subset(
+    cfg: dict, final_dir: Path, p2: Path, qwen: Path, manifest: Path, split: str = "test"
+) -> dict:
+    """split test: FINAL_DIR is a final evaluation (gated by 0010). split val: FINAL_DIR is the
+    study folder with W32-s*/val_probs.npz (no test data read)."""
+    if split == "test":
+        require_frozen(cfg)
+    rgb = _load(p2 / f"{split}_probs.npz")
     classes = [str(c) for c in rgb["classes"]]
     ids, yq, pq = load_qwen(qwen, classes)
-    test = _test_rows(manifest)
+    test = _split_rows(manifest, split)
     unknown = [s for s in ids if s not in test]
     if unknown:
-        raise ValueError(f"{len(unknown)} Qwen sample ids are not test windows of the manifest")
+        raise ValueError(f"{len(unknown)} Qwen sample ids are not {split} windows of the manifest")
     wrong = [s for s, y in zip(ids, yq, strict=True) if y < 0 or classes[y] != test[s][0]]
     if wrong:
         raise ValueError(f"{len(wrong)} Qwen labels differ from the manifest, e.g. {wrong[:3]}")
     boot, name = cfg["bootstrap"], cfg["fuse_with"]
     ib, prb, eb = _probs_by_id(rgb)
     res: dict = {
+        "split": split,
         "qwen_file": str(qwen),
         "n_subset": len(ids),
         "subset_class_counts": {c: int((yq == i).sum()) for i, c in enumerate(classes)},
         "seeds": {},
     }
     for run in cfg["selected"]["runs"]:
-        ia, pra, ea = _probs_by_id(_load(final_dir / run / "test_probs.npz"))
+        ia, pra, ea = _probs_by_id(_load(final_dir / run / f"{split}_probs.npz"))
         keep = [j for j, s in enumerate(ids) if s in ia and s in ib]
         sid = [ids[j] for j in keep]
         a = np.array([ia[s] for s in sid], int)
@@ -156,6 +162,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--final", type=Path, required=True)
     p.add_argument("--p2", type=Path, required=True)
     p.add_argument("--qwen", type=Path, required=True)
+    p.add_argument("--split", default="test", choices=["val", "test"])
     p.add_argument("--manifest", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument(
@@ -164,15 +171,17 @@ def main(argv: list[str] | None = None) -> None:
     a = p.parse_args(argv)
     cfg = yaml.safe_load(FINAL_CFG.read_text())
     rec = None
-    if a.independent:
+    if a.independent and a.split == "test":
         from behavior.actions import independent_eval as ie
 
         cfg, rec = ie.activate(cfg, FINAL_CFG.parents[2])
-    res = compare_subset(cfg, a.final, a.p2, a.qwen, a.manifest)
+    res = compare_subset(cfg, a.final, a.p2, a.qwen, a.manifest, a.split)
     if rec:
         res["independent_mode"] = {k: v for k, v in rec.items() if not k.startswith("_")}
     a.out.mkdir(parents=True, exist_ok=True)
-    (a.out / "qwen_subset_compare.json").write_text(json.dumps(res, indent=1), encoding="utf-8")
+    (a.out / f"qwen_subset_compare_{a.split}.json").write_text(
+        json.dumps(res, indent=1), encoding="utf-8"
+    )
     print(json.dumps(res["summary"], indent=1))
 
 
