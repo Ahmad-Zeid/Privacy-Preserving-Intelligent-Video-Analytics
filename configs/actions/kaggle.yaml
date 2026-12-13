@@ -82,7 +82,7 @@ sequences: # pull: Drive -> local before the run; push: local -> Drive during an
     min_free_gb: 10
     gpu: false
   final-eval: # GPU optional (inference only, minutes); fuses too if p2_runs is set (p1_final.yaml)
-    pull: [poses/rtmpose-m-v2, poses/rtmpose-m-v2-test, runs/study-v2, runs/p2-rgb-actions-mariam, results/p1-final]
+    pull: [manifests, poses/rtmpose-m-v2, poses/rtmpose-m-v2-test, runs/study-v2, runs/p2-rgb-actions-mariam, results/p1-final] # manifests: the gate re-checks its sha256 (missing until 2026-12-14)
     push: [results/p1-final, results/p1-driver]
     min_free_gb: 10
     gpu: true
@@ -96,7 +96,7 @@ sequences: # pull: Drive -> local before the run; push: local -> Drive during an
     gpu: false
     eval_mode: independent
   final-eval-independent:
-    pull: [poses/rtmpose-m-v2, poses/rtmpose-m-v2-test, runs/study-v2, runs/p2-rgb-actions-mariam, results/p1-independent]
+    pull: [manifests, poses/rtmpose-m-v2, poses/rtmpose-m-v2-test, runs/study-v2, runs/p2-rgb-actions-mariam, results/p1-independent] # manifests: the gate re-checks its sha256 (missing until 2026-12-14)
     push: [results/p1-independent, results/p1-driver]
     min_free_gb: 10
     gpu: true

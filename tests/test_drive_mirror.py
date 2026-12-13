@@ -37,6 +37,34 @@ def test_kaggle_config_is_valid_and_covers_the_driver_sequences():
         dm.check_config(bad)
 
 
+def test_every_sequence_pulls_the_p1_final_paths_its_notebooks_read():
+    """On Kaggle a notebook sees only what its sequence pulled: final-eval-independent failed at
+    its gate (2026-12-14) because the manifest it re-hashes was not in its pull list."""
+    cfg = dm.load_config(CFG)
+    driver = yaml.safe_load(open(ROOT / "configs/actions/p1_driver.yaml"))["sequences"]
+    final = yaml.safe_load(open(ROOT / "configs/actions/p1_final.yaml"))
+    paths = {
+        'F["manifest"]': final["manifest"],
+        'F["val_pose_dir"]': final["val_pose_dir"],
+        'F["test_pose_dir"]': final["test_pose_dir"],
+        'F["qwen_subset"]': final["qwen_subset"],
+        'F["selected"]["study"]': final["selected"]["study"],
+        "fe.delivered(F, ROOT)": final["p2_runs"][final["fuse_with"]],
+    }
+    missing = []
+    for name, seq in cfg["sequences"].items():
+        have = seq["pull"] + seq["push"]  # read from Drive, or written here and pushed
+        for nb in driver.get(name, []):
+            src = "".join("".join(c["source"]) for c in json.loads((ROOT / nb).read_text(
+                encoding="utf-8"))["cells"] if c["cell_type"] == "code")  # fmt: skip
+            if "run_final(" in src:  # reads the study's runs and P2's runs itself
+                src += ' F["selected"]["study"] fe.delivered(F, ROOT)'
+            for key, rel in paths.items():
+                if key in src and not any(rel == p or rel.startswith(p + "/") for p in have):
+                    missing.append((name, key, rel))
+    assert not missing, missing
+
+
 def _release(version="v9"):
     name = f"rclone-{version}-linux-amd64"
     buf = io.BytesIO()
