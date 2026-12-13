@@ -4,10 +4,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from behavior.actions import mvit_train as p2
-from behavior.actions import rgb_runtime as rr
-from behavior.actions.predict import score_tracks
-from contracts.schemas import TracksFrame
+pytest.importorskip("cv2")  # P2's code needs the behavior extra (opencv, torch, torchvision)
+pytest.importorskip("torchvision")
+
+from behavior.actions import mvit_train as p2  # noqa: E402
+from behavior.actions import rgb_runtime as rr  # noqa: E402
+from behavior.actions.predict import score_tracks  # noqa: E402
+from contracts.schemas import TracksFrame  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
