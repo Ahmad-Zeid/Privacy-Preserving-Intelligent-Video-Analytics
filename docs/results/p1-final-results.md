@@ -67,12 +67,19 @@ Longer windows help, and cropping never helps (`p1_fig1_configurations.png`).
 | Keypoint ST-GCN W32 (3 seeds) | 0.7235 ± 0.0031 (seed SD) | s0: 0.683–0.743 | 0.734 |
 | RGB MViTv2-S, heads blurred (P2, 1 run) | 0.8398 | 0.816–0.853 | 0.871 |
 | Late fusion, w = 0.5 (3 seeds) | 0.8574 ± 0.0012 | ≈ 0.83–0.87 | 0.884 |
-| Qwen3-VL (zero-shot VLM) | not delivered | | |
+| RGB MViTv2-S, **no blur**, 4 epochs (P2, reported) | 0.863 | — | 0.890 |
+| RGB MViTv2-S, blurred, 4 epochs (P2, reported) | 0.837 | — | 0.867 |
+| Qwen3-VL-4B zero-shot | **incompatible**: only an earlier 6-class, 148-window run (0.26) | | |
 
 All numbers were recomputed from the saved `val_probs.npz` of each model by
 `evaluation/team2/p1_final_figures.py`. They match the reported values to 4 decimals (keypoint
 0.7217 / 0.7271 / 0.7218; RGB 0.8398; fusion 0.8573 / 0.8586 / 0.8562).
 
+- **Privacy ladder (P2's split-v2 runs, `p2-mvit-actions.md` on `mariam/mvit-actions` @ d9c4b41):**
+  removing the face costs RGB 0.026 (0.863 → 0.837, same 4-epoch schedule, one seed each); removing all
+  appearance costs another 0.116 (blurred RGB 0.840 → keypoint 0.724). The two P2 rows above are
+  P2's reported numbers: only the final blurred model's `val_probs.npz` is shared, so they are not
+  recomputed here, and with one seed per arm the 0.026 has no interval.
 - **Privacy–utility gap:** RGB − keypoint = **+0.118** (paired clip bootstrap, 0.102–0.141; seeds s1
   +0.113, s2 +0.118).
 - **Fusion beats the best single model:** fusion − RGB = **+0.017** (0.007–0.026), out-of-fold.
@@ -170,13 +177,16 @@ validator, and keypoints are present on 100 % of person boxes.
 - **No test result yet.** Every action number is val. Model and window selection used val, so these
   numbers are optimistic for the selected configuration.
 - **RGB comparability:**
-  - P2's MViTv2-S is one run with no commit hash in `metrics.json`; AGENTS rule 7 requires one before it
-    enters the report.
+  - P2's MViTv2-S is one run. Its `metrics.json` carries no commit hash; its doc ties it to
+    `mvit_train.py` blob 7c0947d on `mariam/mvit-actions` (checked: the branch file has that blob), and
+    its `history.csv` matches the doc epoch by epoch.
   - It used the same 5,120 windows, labels and class order, all verified by sample id.
   - Its window construction (pixel crops over the clip) differs from ours (pose grid), so the gap mixes
     modality with input design.
-  - The VLM row and P2's split-v2 blur and data-size ablations are missing. P2's blur result is
-    split-v1 / 35 % data only (blur costs 0.044) and is **not comparable** with these v2 numbers.
+  - The blur ablation now exists on split v2 (cost 0.026, above). The v1 result (0.044, 35 % of
+    train) is superseded and not used. A split-v2 data-size ablation and a split-v2 VLM run do not exist.
+  - P2's manifest (`meva_windows_v1.1`) has 5,463 test windows, ours 5,464: fusion matches by sample id
+    and reports the unmatched window (`dropped.only_a`), so the test table will cover 5,463.
 - **The shortcut above:** val keypoint accuracy overstates deployment accuracy.
 - **Privacy:**
   - Keypoints remove access to appearance (face, clothing, colour).
@@ -208,6 +218,8 @@ validator, and keypoints are present on 100 % of person boxes.
 - **Privacy has a price, and we measured it.** Skeleton-only actions are 0.72 macro-F1 vs 0.84 for
   head-blurred RGB on the same 5,120 val windows. Nearly all of the gap is in people smaller than
   100 px.
+- **Faces are cheap to remove, appearance is not.** Blurring heads costs the RGB model 0.026
+  macro-F1 (P2); dropping all pixels for skeletons costs another 0.12.
 - **Combining both wins.** A fixed 50/50 fusion reaches 0.857 on val. It helps most on object transfer,
   the class that matters for handoffs.
 - **Camera placement matters more than model choice.** At ≥ 200 px the skeleton model is within 0.08 of
@@ -233,18 +245,18 @@ decision 0010; **partial**; **blocked** (by whom); **not done**.
 | A4 | P2's split and classes | split v2, manifest `69ff8212…` | identical ids, labels, class order to P2 (5,120 / 5,120) | done | — |
 | A5 | Shared loader | P2's manifest read as is | separate entry points by design | done | — |
 | A6 | Test macro-F1, per class | `final_eval.py` (refuses until 0010) | — | **blocked**: 0010 approvals (P2, P3, Nour, Team 1) | one scoring run |
-| A7 | Keypoint vs RGB table | `val_compare.py` | +0.118 val gap | done (val) | test; P2 commit hash |
+| A7 | Keypoint vs RGB table | `val_compare.py` | +0.118 val gap | done (val) | test |
 | A8 | Three seeds | W32 s0–s2 | seed SD 0.0031 | done (val) | test per seed |
 | B1 | Accuracy by person size | bins fixed on train | val per bin for 3 models; Team 1 recall by height | done (val) | test per bin |
 | C1 | Late fusion | `fusion.py`; weight frozen 0.5 (`a01e56c`) | +0.017 over RGB out-of-fold | done (val) | test; per-person RGB scores for the pipeline (P2) |
-| C2 | Four-model table | `val_compare.py` | 3 of 4 models (no VLM) | **partial** | Qwen3-VL (P2), test |
-| C3 | Privacy headline | paired bootstrap | +0.118 (0.102–0.141), by size | done (val) | test |
-| — | Blur / data-size ablation | P2's | v1 only (blur −0.044, 35 % data) | **not comparable** | P2 on split v2 |
+| C2 | Four-model table | `val_compare.py` | 3 of 4 models; P2's only VLM run is 6-class / 148 windows | **partial** | Qwen3-VL on split v2 (P2), test |
+| C3 | Privacy headline | paired bootstrap + P2's blur ablation | +0.118 (0.102–0.141), by size; blur costs 0.026 more (P2) | done (val) | test |
+| — | Blur / data-size ablation | P2's (`mariam/mvit-actions` d9c4b41) | blur: v2, 0.863 → 0.837 (one seed, reported); data size: v1 only | blur **done (P2, reported)**; data size **not done** | data-size on v2 (P2), if still wanted |
 | D1 | 7 indicators | `behavior/events/` | 4 fire on real data; all 7 on synthetic (micro F1 0.84) | done (synthetic) / partial (real) | zone files for real cameras |
 | D2 | Thresholds and zones in config | `configs/indicators.yaml`, `configs/zones/` | no thresholds in code | done | — |
 | D3 | Tracks + actions + ownership → events | `behavior/run.py` | contract-valid on 9 val + 8 golden clips | done | runtime RGB fusion needs P2's per-person scores |
 | D4 | Evidence on every event | `Event.evidence` | W32 scores on 7/7 and 49/49 val events | done | — |
-| D5 | Rules / models on ground-truth tracks | `golden_eval.py` (`b4f53fe`) | 0/11 on MEVA boxes; 9/11 cannot be evaluated | **partial**: structurally limited | whole-clip GT tracks (none exist) |
+| D5 | Rules / models on ground-truth tracks | `golden_eval.py` (`b4f53fe`) | 0/11 on MEVA boxes; 9/11 cannot be evaluated; golden B GT checked and unusable (10-s windows, no labelled event inside) | **partial**: structurally limited | whole-clip GT tracks (none exist) |
 | D6 | Event F1 on Team 1's tracks | `golden_eval.py --pred-tracks` | — | **blocked**: Team 1 golden tracks | one run |
 | — | Throughput | `p1-throughput` | 15× real time (Team 2 stage) | done (stage only) | end-to-end is Team 1's |
 | X1 | No tuning on test/golden | guards in `final_eval.py`, `meva_events.py`, `golden_eval.py` | `eval_test: false`; golden run once, committed first | done | — |
@@ -323,3 +335,28 @@ assistant under the student's direction. The student set the research questions,
 decision on data, splits and held-out use, and reviewed the changes. All experiments were run on the
 project's data, and every reported number was recomputed from saved predictions or run outputs, not
 generated by the assistant. Commits are authored by the student.
+
+## 14. Inputs inventory (Drive and repository, checked 2026-12-13 15:30)
+
+Drive searched by modification date (everything changed by others since 2026-12-12), by name
+(`test_probs`, `qwen`, `golden`, `ablation`, `blur`, `per_person`, `rgb_scores`, `mvit`) and by listing
+the shared folders recursively. Repository: `git fetch --all`, every branch updated since 2026-12-12.
+
+| Artifact | Where | Modified | Contents | Status |
+|---|---|---|---|---|
+| Golden event labels | shared `team2_golden_events/` (P2) | 12-13 13:21 | CSV, jsonl, clips list; hashes unchanged since the audit | available, verified; no newer version |
+| Team 1 tracks | `faceblind-va/data/tracks/team1/20261212-133f92b/val/` (Ahmad) | 12-12 23:10 | 9 clips, all 2018-03-05 / 03-15 val recordings; same camera ids as golden clips (G299, G331, G508, G638) but other dates | available, verified, **val only**; no golden clip anywhere under `tracks/` |
+| Golden B corrected GT | Nour's `golden_B/ground_truth/` | 12-06 | MOT gt for 6 × 10-s windows (person, bag) | available, **incompatible** with D5 (no labelled event inside a window) |
+| SAM3 pseudo-labels | shared `sam3_pseudo_v4/` (Team 1) | 12-05 – 12-08 | 585 tars, incl. the 8 golden clips: 15 frames every 20 s + one pseudo-label JSON | available, **incompatible** (frames, no tracks) |
+| RGB val probabilities | shared `p2-rgb-actions-mariam/` | 12-13 11:14 | `val_probs.npz` (5,120), `metrics.json`, `history.csv`, `best.pt` | available, verified (0.8398 recomputed) |
+| RGB test probabilities | — | — | — | **missing** (scored only after 0010) |
+| RGB per-person temporal scores | — | — | — | **missing**; `mvit_train.py` has no per-person scorer |
+| Qwen3-VL | `p2-mvit-actions.md` (branch) | 12-13 | 0.26 on an earlier 6-class split, 148 windows; no outputs | **incompatible** |
+| Blur ablation v2 | `p2-mvit-actions.md` @ d9c4b41 | 12-13 13:45 | 0.863 (no blur) vs 0.837 (blur), 4 epochs, one seed | available, reported; unblurred outputs not shared, so not recomputed |
+| Data-size ablation v2 | — | — | only v1 (35 % of train) | **missing** |
+| P2 training provenance | `mariam/mvit-actions` | 12-13 | `mvit_train.py` blob 7c0947d, history matches doc | available; no commit hash in `metrics.json` |
+| P3 ownership model | `faceblind-va/runs/ownership/ownership_models/transformer-s0/` | 12-12 10:05 | unchanged | available, verified (sha256 `cc3e8fd1…`) |
+| Decision 0010 | `docs/decisions/0010-…` on `origin/main` | — | Proposed; only P1 approved | **pending** (P2, P3, Nour, Team 1) |
+| Other branches | `rozan/small-head-blur` (Team 1 blur docs), `mariam/team2-golden-events` (3f98747, unchanged) | 12-13 | no effect on P1 inputs | — |
+
+Nothing needed is inaccessible: every folder above listed without permission errors.

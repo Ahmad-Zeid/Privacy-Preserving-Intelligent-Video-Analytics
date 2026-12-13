@@ -146,6 +146,14 @@ nothing about the behaviour models (`p1_golden_d5.png`, left).
   (478 person ids, 144 object ids in MEVA's boxes) it confirms many brief joint contacts. This agrees
   with P3's val result (transformer recall 0.68 vs rules 0.28, precision 0.32 vs 0.59).
 
+**Golden B as an alternative input (checked 2026-12-13, not run).** Nour's hand-corrected golden B
+tracks (`golden_B/ground_truth/GoldenB_{person,bag}-test/`, MOT format, 2026-12-06) cover one 10-s
+window per tracking clip at 5 fps (`data/splits/golden_tracking_windows.csv`: G508 266–276 s, G340 14–24,
+G436 262–272, G299 125–135, G419 239–249, G638 147–157). Neither part-B event lies in its window
+(G508 unattended 100–118 s, G436 handoff 178–182 s), and a 10-s window is no longer than
+`min_duration_s`, so no golden label can be scored on them. A corrected-input D5 is therefore not
+possible with existing data; the MEVA-box result above stays the only D5.
+
 **Conclusion for D5.** On MEVA's boxes, D5 is a structurally limited proxy, not the planned
 "hand-corrected tracks" condition. A valid D5 needs whole-clip ground-truth tracks of the golden clips
 with every bag boxed, and that does not exist. The 0 / 11 must not be read as the behaviour models'
