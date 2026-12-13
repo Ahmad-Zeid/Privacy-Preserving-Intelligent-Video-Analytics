@@ -86,6 +86,21 @@ sequences: # pull: Drive -> local before the run; push: local -> Drive during an
     push: [results/p1-final, results/p1-driver]
     min_free_gb: 10
     gpu: true
+  # P1's independent evaluation (docs/results/p1-independent-evaluation.md): the same notebooks and
+  # frozen protocol while 0010 is Proposed; eval_mode sets P1_EVAL_MODE for the notebooks. Results go
+  # to results/p1-independent, never results/p1-final.
+  test-poses-independent:
+    pull: [manifests]
+    push: [poses/rtmpose-m-v2-test, results/p1-driver]
+    min_free_gb: 10
+    gpu: false
+    eval_mode: independent
+  final-eval-independent:
+    pull: [poses/rtmpose-m-v2, poses/rtmpose-m-v2-test, runs/study-v2, runs/p2-rgb-actions-mariam, results/p1-independent]
+    push: [results/p1-independent, results/p1-driver]
+    min_free_gb: 10
+    gpu: true
+    eval_mode: independent
   fusion: # P2's val check (any time), then fusion on test from final-eval's saved probabilities
     pull: [runs/study-v2, runs/p2-rgb-actions-mariam, results/p1-final]
     push: [results/p1-final, results/p1-driver]

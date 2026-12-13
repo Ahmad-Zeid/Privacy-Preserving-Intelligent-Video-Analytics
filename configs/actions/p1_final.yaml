@@ -40,3 +40,9 @@ frozen_fusion_weights:
     W32-s1: 0.5
     W32-s2: 0.5
 out_dir: results/p1-final # one subfolder per launch
+# P1's independent evaluation (behavior/actions/independent_eval.py): the same frozen protocol run
+# while 0010 is still Proposed, as a documented deviation. Only with P1_EVAL_MODE=independent
+# (Kaggle sequences test-poses-independent, final-eval-independent). Never written to out_dir above.
+independent:
+  protocol: docs/results/p1-independent-evaluation.md
+  out_dir: results/p1-independent
