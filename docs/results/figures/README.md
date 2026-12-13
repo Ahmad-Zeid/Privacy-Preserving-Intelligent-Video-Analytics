@@ -52,6 +52,7 @@ Added 2026-12-13, final report (`docs/results/p1-final-results.md`), generator `
 | `p1_golden_d5.png` | golden D5 on MEVA boxes: object coverage per labelled event; TP/FP per type | golden event clips (held out), `golden_eval.json` |
 | `p1_throughput.png` | Team 2 stage speed vs real time (log scale) | `p1-throughput/throughput.json`, G331 val clip |
 | `p1_system_architecture.png` | the integrated pipeline (diagram drawn by code) | — |
+| `p2_data_size_ablation.png` | P2's MViTv2-S with 35 % vs 100 % of train at 4 epochs: learning curves, final val macro-F1 with clip intervals (8-epoch model as reference) | val (P2's runs) |
 
 | File | SHA-256 |
 |---|---|

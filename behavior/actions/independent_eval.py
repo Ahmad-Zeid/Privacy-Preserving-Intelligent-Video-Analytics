@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
 import time
 from pathlib import Path
 
@@ -36,14 +37,28 @@ MODE = "independent"
 MARK = "**Mode:** independent P1 evaluation"
 
 
+def _git_state(repo: str | Path) -> dict:
+    """Commit and dirty flag, like train.git_state but without importing torch."""
+
+    def run(*args: str) -> str:
+        try:
+            r = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+        except OSError:
+            return ""
+        return r.stdout.strip()
+
+    return {
+        "commit": run("rev-parse", "--short", "HEAD") or "unknown",
+        "dirty": bool(run("status", "--porcelain", "--untracked-files=no")),
+    }
+
+
 def requested() -> bool:
     return os.environ.get(ENV, "") == MODE
 
 
 def activate(cfg: dict, repo: str | Path = ".") -> tuple[dict, dict]:
     """Turn the mode on for this process. Returns (config with the independent out_dir, record)."""
-    from behavior.actions.train import git_state
-
     ind = cfg.get("independent") or {}
     protocol = Path(repo) / ind.get("protocol", "")
     if not ind or not protocol.is_file() or MARK not in protocol.read_text(encoding="utf-8"):
@@ -60,7 +75,7 @@ def activate(cfg: dict, repo: str | Path = ".") -> tuple[dict, dict]:
         "deviation": "test scored before decision 0010 is Accepted; every other rule of 0010 kept",
         "protocol": str(ind["protocol"]),
         "protocol_sha256": hashlib.sha256(protocol.read_bytes()).hexdigest(),
-        "code": git_state(),
+        "code": _git_state(repo),
         "activated": time.strftime("%Y-%m-%dT%H:%M:%S"),
     }
     seen: list[str] = []
