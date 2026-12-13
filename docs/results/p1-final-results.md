@@ -1,0 +1,325 @@
+# P1 final results: appearance-free action recognition and its place in the behaviour pipeline
+
+Owner: @HananZ29 (Team 2, P1). Status on 2026-12-13. Every number below is traced to a file and a commit;
+"val" = validation split v2, "golden" = decision 0008's held-out event clips, "test" = the action test split
+(not scored yet: decision 0010 is Proposed). Detailed results: [p1-thinning-study-v2.md](p1-thinning-study-v2.md)
+(model selection), [p1-val-comparison.md](p1-val-comparison.md) (models and fusion),
+[p1-real-data-validation.md](p1-real-data-validation.md) (Team 1 tracks), [p1-golden-events.md](p1-golden-events.md)
+(golden events). Status per requirement: [p1-traceability.md](p1-traceability.md).
+
+## 1. Questions
+
+1. How well can actions be recognised from **body keypoints alone**, with no pixels, compared with an RGB
+   model on head-blurred video? (the privacy–utility gap)
+2. Where does the gap come from? Specifically, person size, temporal window, and class.
+3. Does keypoint + RGB late fusion beat the best single model?
+4. What changes when the keypoints come from Team 1's detector and tracker instead of annotated boxes?
+5. Does the integrated pipeline (tracks → actions → ownership → 7 indicators) find real events?
+
+## 2. Data and protocol
+
+- **Data:** MEVA, 8 classes in P2's order: pick_up, put_down, carry, transfer, enter, exit, sit_down,
+  stand_up.
+  - Split v2 by recording date and start hour (P2's split, actor fix of the 2026-12-08 audit).
+  - Manifest v2 sha256 `69ff8212…`, the same in `data_gate.yaml`.
+- **Windows:** one per labelled actor and activity.
+  - Train ≈ 22.3k windows (P2: 22,319); a window whose skeleton is empty is dropped (`train_dropped`
+    in each run's `study_v2.json`: 1 for W32-s0). Val: 5,120 windows from 265 clips.
+  - Test: 5,464 windows from 200 clips, untouched.
+  - Train and val contain no golden clip (decision 0010 context).
+- **Poses:** RTMPose-m body7 (rtmlib), 192×256, keypoint threshold 0.3, sampled at 10 fps. These are
+  Team 1's settings; Team 1's run `133f92b` uses the same model and parameters.
+- **Selection** on val only. Test and golden were never read for selection: `eval_test: false` in every
+  `metrics.json`. The fusion weight was frozen and committed before any test extraction (`a01e56c`,
+  decision 0010 rule 1).
+- **Uncertainty:**
+  - 95 % intervals come from a clip-level bootstrap (265 val clips resampled, 2,000 draws), because
+    windows of one clip are correlated.
+  - Seed spread is reported separately, as the SD over 3 training seeds.
+  - The two are different quantities and are never added together.
+
+## 3. Model
+
+- **Architecture:** ST-GCN on the 17-joint COCO skeleton.
+  - Channels 64-64-128-128-256-256, temporal kernel 9, dropout 0.1.
+  - Trained from scratch; it sees no pixels and no object information (`object_nodes: false`).
+- **Training:** 60 epochs, AdamW lr 1e-3 with a cosine schedule, weight decay 5e-4, batch 64, class-weighted loss (train
+  frequencies), flip and scale augmentation. Config: `configs/actions/stgcn_pose.yaml`.
+- **Selected configuration:** W32 base, a window of 32 grid points at 10 fps (3.1 s).
+  - Seeds 0, 1, 2; best val epochs 36, 33, 54.
+  - Code `db6824c` (W32-s0 epochs 0–22 at `1cce842`; the training code is identical).
+  - Checkpoints `runs/study-v2/rtmpose-m-v2/W32-s{0,1,2}/best.pt`, on Drive only.
+
+| Window study (val macro-F1) | Seeds | Mean ± SD |
+|---|---|---|
+| W8 base | 2 | 0.6075 ± 0.0016 |
+| W16 base | 2 | 0.6944 ± 0.0066 |
+| W16 crop | 2 | 0.6811 ± 0.0029 |
+| W32 crop | 2 | 0.7121 ± 0.0001 |
+| **W32 base** | 3 | **0.7235 ± 0.0031** |
+
+Longer windows help, and cropping never helps (`p1_fig1_configurations.png`).
+
+## 4. Results on val (5,120 windows, 265 clips)
+
+| Model | Macro-F1 | 95 % CI (clip bootstrap) | Accuracy |
+|---|---|---|---|
+| Keypoint ST-GCN W32 (3 seeds) | 0.7235 ± 0.0031 (seed SD) | s0: 0.683–0.743 | 0.734 |
+| RGB MViTv2-S, heads blurred (P2, 1 run) | 0.8398 | 0.816–0.853 | 0.871 |
+| Late fusion, w = 0.5 (3 seeds) | 0.8574 ± 0.0012 | ≈ 0.83–0.87 | 0.884 |
+| Qwen3-VL (zero-shot VLM) | not delivered | | |
+
+All numbers were recomputed from the saved `val_probs.npz` of each model by
+`evaluation/team2/p1_final_figures.py`. They match the reported values to 4 decimals (keypoint
+0.7217 / 0.7271 / 0.7218; RGB 0.8398; fusion 0.8573 / 0.8586 / 0.8562).
+
+- **Privacy–utility gap:** RGB − keypoint = **+0.118** (paired clip bootstrap, 0.102–0.141; seeds s1
+  +0.113, s2 +0.118).
+- **Fusion beats the best single model:** fusion − RGB = **+0.017** (0.007–0.026), out-of-fold.
+  - The weight was chosen on 4 of 5 clip folds and scored on the fifth.
+  - It came out at 0.5 in every fold for every seed, so the in-sample and out-of-fold scores are equal.
+  - The curve is flat to the RGB side and drops fast towards keypoint-only
+    (`p1_fusion_weight_sensitivity.png`), so 0.5 sits at the edge of a plateau. On test the weight is
+    fixed, not re-chosen.
+- **Seed vs sampling uncertainty:** the seed SD (0.003) is about 20× smaller than the width of the clip
+  bootstrap interval (≈ 0.06). Results are limited by the number of val clips, not by training noise.
+
+**Per class** (F1, mean of 3 seeds; RGB is one run; `p1_val_confusion_matrices.png`):
+
+| | pick_up | put_down | carry | transfer | enter | exit | sit_down | stand_up |
+|---|---|---|---|---|---|---|---|---|
+| Keypoint | 0.722 | 0.714 | 0.666 | 0.651 | 0.755 | 0.756 | 0.791 | 0.735 |
+| RGB | 0.824 | 0.803 | 0.736 | 0.644 | 0.945 | 0.944 | 0.918 | 0.904 |
+| Fusion | 0.848 | 0.830 | 0.754 | 0.701 | 0.946 | 0.943 | 0.925 | 0.913 |
+
+Where each model fails:
+
+- **Keypoint:** confuses pick_up with put_down (15 % each way: the same motion reversed) and enter with
+  exit (21 % of enter predicted as exit).
+- **RGB:** separates enter from exit almost perfectly (0.95). Scene context such as doors and direction
+  is visible to it.
+- **Transfer** is the one class where keypoints match RGB (F1 0.651 vs 0.644), and fusion adds most there
+  (0.701): two people's poses carry the exchange.
+
+**Person size** (val macro-F1; bins fixed on train before any result):
+
+| Person height | n | Keypoint | RGB | Fusion |
+|---|---|---|---|---|
+| < 50 px | 611 | 0.239 | 0.603 | 0.608 |
+| 50–100 px | 757 | 0.640 | 0.782 | 0.812 |
+| 100–200 px | 2,050 | 0.766 | 0.853 | 0.871 |
+| ≥ 200 px | 1,702 | 0.782 | 0.861 | 0.874 |
+
+- The privacy gap is a **small-person** effect: 0.36 under 50 px, 0.08 at ≥ 200 px.
+- The bins differ in class mix (`p1-thinning-study-v2.md` §person height), so part of the difference is
+  composition. It is not adjusted.
+
+**Annotation-dependent shortcut (negative finding).**
+
+- When every grid point of the window is filled with pose, including frames MEVA's activity span does not
+  cover, W32 drops from 0.724 to **0.399** (thinning study, `pad_full` probe).
+- A rule that only counts posed points reaches 0.276.
+- So the model partly uses *when* pose is present inside the labelled span, a property of MEVA's labels,
+  not of the motion.
+- In deployment, pose is present in every frame, so the val score overstates live accuracy. This is the
+  main caveat on the keypoint numbers.
+- P2's RGB windows were not probed this way.
+
+## 5. From annotated boxes to Team 1's tracks (9 val clips)
+
+Source: `p1-real-data-validation.md`, Team 1 run `20261212-133f92b`. The tracks pass the contract
+validator, and keypoints are present on 100 % of person boxes.
+
+- **Detection:** Team 1 finds 60 % of MEVA's labelled people. Recall by person height is 0.34 under
+  50 px, 0.71 at 50–100, 0.83 at 100–200 and 0.92 at ≥ 200 (`team1_person_recall_by_height.png`).
+- **Detector-box shift:** on the 64 windows where a Team 1 track follows the labelled actor, W32-s0 drops
+  from 0.740 (MEVA boxes) to 0.502 (Team 1 tracks): −0.238, CI 0.070–0.369.
+- Over all 110 windows, counting windows no track follows as wrong, the drop is 0.650 → 0.387
+  (`detector_box_shift.png`).
+- **Attribution:** perception (missed or switched tracks: 46 of 110 windows have no following track)
+  and keypoint quality (mean keypoint confidence 0.27–0.30 on the far school cameras) both contribute.
+  The two are not separated causally.
+
+## 6. Events
+
+- **Integration:**
+  - Team 1 tracks flow through W32 actions, the P3 transformer ownership (0.3 / 0.5 s), and the 7
+    indicators of `configs/indicators.yaml`.
+  - The run produces contract-valid `ownership.jsonl` and `events.jsonl`, and no component falls back:
+    warnings are errors, and the model is loaded by path.
+  - Action scores are evidence only and do not change which events fire.
+- **Val, MEVA labels (9 clips, 7 events):**
+  - The theft in G331 is found on Team 1's tracks by both ownership models. All 6 handoffs are missed.
+  - The transformer raises 30 abandoned and 15 unattended alerts on fragmented bag tracks; these are
+    unscored, because MEVA has no such labels.
+- **Golden (held out, 8 clips, 11 labelled events; `p1-golden-events.md`):**
+  - **D5 on MEVA's boxes:** 0 / 11 found; 17 (transformer) and 5 (rules) false positives.
+    - 9 of the 11 events cannot be evaluated: MEVA boxes the object for at most 23 % of the labelled
+      interval.
+    - 21 of the 22 false positives are real interactions with non-bag objects, outside the label scope.
+  - **D6 (Team 1 tracks):** not run; Team 1 has no tracks for these clips.
+- **Zone indicators** (left in zone, restricted entry, loitering) cannot be evaluated: there are no zone
+  files for MEVA cameras. They are verified only on synthetic scenes (micro F1 0.84, commit `096f171`).
+- **Throughput (Team 2 stage only):** 300-s clip, 3,004 frames, laptop CPU, 4 torch threads
+  (`p1_throughput.png`).
+  - transformer + W32: 15× real time (6.7 ms/frame); rules + W32: 22×; rules alone: 203×.
+  - Perception, the dominant cost of the end-to-end system, is Team 1's and not measured here.
+
+## 7. Limitations
+
+- **No test result yet.** Every action number is val. Model and window selection used val, so these
+  numbers are optimistic for the selected configuration.
+- **RGB comparability:**
+  - P2's MViTv2-S is one run with no commit hash in `metrics.json`; AGENTS rule 7 requires one before it
+    enters the report.
+  - It used the same 5,120 windows, labels and class order, all verified by sample id.
+  - Its window construction (pixel crops over the clip) differs from ours (pose grid), so the gap mixes
+    modality with input design.
+  - The VLM row and P2's split-v2 blur and data-size ablations are missing. P2's blur result is
+    split-v1 / 35 % data only (blur costs 0.044) and is **not comparable** with these v2 numbers.
+- **The shortcut above:** val keypoint accuracy overstates deployment accuracy.
+- **Privacy:**
+  - Keypoints remove access to appearance (face, clothing, colour).
+  - They are **not anonymous**: gait and body proportions can identify people.
+  - No formal privacy guarantee is claimed.
+  - The RGB baseline blurs heads but sees everything else.
+- **Events:** 7 val and 11 golden labels, one annotator, two hand-picked clips holding 9 of the 11.
+  These are case studies, not population estimates.
+- **Ground truth:**
+  - MEVA's boxes cover only activity participants, so "ground-truth tracks" event runs (D5) cannot see
+    left objects.
+  - Whole-clip hand-corrected tracks do not exist.
+- **Synthetic vs real:** the seven-indicator check is synthetic; the real-data checks cover 4 indicators.
+
+## 8. Conclusions
+
+1. Keypoint-only recognition reaches 0.72 macro-F1 on MEVA val. That is 0.12 below a head-blurred RGB
+   model, and the gap is concentrated in people under 100 px tall.
+2. Late fusion at a fixed 0.5 weight beats RGB alone by 0.017 (CI excludes 0). Transfer, the most
+   behaviour-relevant class, gains most.
+3. Moving from annotated boxes to a real detector and tracker costs about a third of the keypoint
+   model's macro-F1 on the windows a track follows (0.740 → 0.502), and 42 % of the labelled windows
+   (46 of 110) have no track following the actor at all.
+4. The integrated pipeline runs end to end, faster than real time on a CPU, with every trained component
+   loaded. On real footage its event accuracy is not yet established: golden D6 needs Team 1's tracks.
+
+## 9. Findings for the Airbus presentation
+
+- **Privacy has a price, and we measured it.** Skeleton-only actions are 0.72 macro-F1 vs 0.84 for
+  head-blurred RGB on the same 5,120 val windows. Nearly all of the gap is in people smaller than
+  100 px.
+- **Combining both wins.** A fixed 50/50 fusion reaches 0.857 on val. It helps most on object transfer,
+  the class that matters for handoffs.
+- **Camera placement matters more than model choice.** At ≥ 200 px the skeleton model is within 0.08 of
+  RGB; at < 50 px it is unusable (0.24).
+- **Real tracking is the bottleneck.** Real detections lose 0.24 macro-F1 compared with annotated
+  boxes on the windows a track follows, and 40 % of labelled people are not detected (9 val clips).
+- **Honest status:**
+  - The pipeline runs end to end at 15× real time (behaviour stage, CPU).
+  - Held-out event accuracy is pending Team 1's golden tracks.
+  - On annotation-only boxes, the engine's false alarms are real exchanges of non-bag objects, a scoping
+    question for Airbus (which objects matter).
+
+## 10. Requirement completion
+
+Status: **done** = implemented and evaluated as specified; **done (val)** = evaluated on val, test pending
+decision 0010; **partial**; **blocked** (by whom); **not done**.
+
+| Req. | Requirement | Implementation | Evidence / result | Status | Remaining |
+|---|---|---|---|---|---|
+| A1 | Pose extraction on MEVA tracks | `pose_extract.py`, `pose_migrate.py` | 27,436 train+val windows; v2 gate passed | done (val) | test poses after 0010 |
+| A2 | Same pose model as Team 1 | settings from `configs/perception.yaml` | Team 1 run 133f92b: identical model and settings; detector-box shift −0.238 | done | — |
+| A3 | Keypoint model from scratch, no pixels | ST-GCN (`stgcn.py`, `train.py`) | W32 0.7235 ± 0.0031 val | done | — |
+| A4 | P2's split and classes | split v2, manifest `69ff8212…` | identical ids, labels, class order to P2 (5,120 / 5,120) | done | — |
+| A5 | Shared loader | P2's manifest read as is | separate entry points by design | done | — |
+| A6 | Test macro-F1, per class | `final_eval.py` (refuses until 0010) | — | **blocked**: 0010 approvals (P2, P3, Nour, Team 1) | one scoring run |
+| A7 | Keypoint vs RGB table | `val_compare.py` | +0.118 val gap | done (val) | test; P2 commit hash |
+| A8 | Three seeds | W32 s0–s2 | seed SD 0.0031 | done (val) | test per seed |
+| B1 | Accuracy by person size | bins fixed on train | val per bin for 3 models; Team 1 recall by height | done (val) | test per bin |
+| C1 | Late fusion | `fusion.py`; weight frozen 0.5 (`a01e56c`) | +0.017 over RGB out-of-fold | done (val) | test; per-person RGB scores for the pipeline (P2) |
+| C2 | Four-model table | `val_compare.py` | 3 of 4 models (no VLM) | **partial** | Qwen3-VL (P2), test |
+| C3 | Privacy headline | paired bootstrap | +0.118 (0.102–0.141), by size | done (val) | test |
+| — | Blur / data-size ablation | P2's | v1 only (blur −0.044, 35 % data) | **not comparable** | P2 on split v2 |
+| D1 | 7 indicators | `behavior/events/` | 4 fire on real data; all 7 on synthetic (micro F1 0.84) | done (synthetic) / partial (real) | zone files for real cameras |
+| D2 | Thresholds and zones in config | `configs/indicators.yaml`, `configs/zones/` | no thresholds in code | done | — |
+| D3 | Tracks + actions + ownership → events | `behavior/run.py` | contract-valid on 9 val + 8 golden clips | done | runtime RGB fusion needs P2's per-person scores |
+| D4 | Evidence on every event | `Event.evidence` | W32 scores on 7/7 and 49/49 val events | done | — |
+| D5 | Rules / models on ground-truth tracks | `golden_eval.py` (`b4f53fe`) | 0/11 on MEVA boxes; 9/11 cannot be evaluated | **partial**: structurally limited | whole-clip GT tracks (none exist) |
+| D6 | Event F1 on Team 1's tracks | `golden_eval.py --pred-tracks` | — | **blocked**: Team 1 golden tracks | one run |
+| — | Throughput | `p1-throughput` | 15× real time (Team 2 stage) | done (stage only) | end-to-end is Team 1's |
+| X1 | No tuning on test/golden | guards in `final_eval.py`, `meva_events.py`, `golden_eval.py` | `eval_test: false`; golden run once, committed first | done | — |
+| X2 | Design doc + review | `p1-design-keypoint-action-model.md` | teammate comment not recorded | partial | P3 comment |
+| X3 | W&B logging | offline runs on Drive | 13 runs, not synced | partial | W&B key |
+| X7 | "Why" note | `behavior/actions/README.md` | — | done | — |
+| X8 | Privacy in outputs | crops never saved; no images in git | CI + decision 0003 | done | — |
+
+**Missing from P1's original responsibilities:**
+
+1. The test-split scores (A6/A8/B1/C1–C3 on test). The code is ready; the run is gated by 0010.
+2. D6 golden events on Team 1's tracks.
+3. Valid whole-clip ground-truth tracks for D5.
+
+Everything else is complete on val or synthetic data, with the limits above.
+
+## 11. Reproduce
+
+Code at `hanan/p1-integration` (this commit). Data, weights and run folders are on Drive, never in git.
+
+```bash
+uv sync --extra behavior
+# val comparison and frozen fusion weight
+uv run --extra behavior python -m behavior.actions.val_compare --manifest meva_windows_v2.jsonl \
+    --study <study copy with W32-s{0,1,2}/val_probs.npz> --p2 mvitv2_s=<P2 folder> --out OUT --figures
+# Team 1 val tracks: events and detector-box shift
+uv run --extra behavior python -W error::UserWarning -m evaluation.team2.meva_events --ann-dir ANN \
+    --pred-tracks <team1>/val --actions-model <W32-s0/best.pt> --out OUT
+uv run --extra behavior python -m evaluation.team2.track_shift --help
+# golden: audit, then the one held-out run
+uv run --extra behavior python -m evaluation.team2.golden_audit --labels L.csv --events L.jsonl \
+    --clips L.jsonl.clips.txt --ann-dir ANN --out OUT
+uv run --extra behavior python -W error::UserWarning -m evaluation.team2.golden_eval --truth L.jsonl \
+    --clips L.jsonl.clips.txt --ann-dir ANN --out OUT [--pred-tracks TEAM1 --actions-model W32]
+# every number and figure of this document
+uv run --extra behavior python -m evaluation.team2.p1_final_figures --study STUDY --p2 P2 \
+    --val-compare val_compare.json --golden GOLDEN_OUT --audit golden_audit.json \
+    --throughput throughput.json --out OUT
+# demo: the behaviour stage on one Team 1 tracks file
+uv run --extra behavior python -W error::UserWarning -m behavior.run <clip>/tracks.jsonl \
+    --out-dir OUT --actions-model <W32-s0/best.pt>  # ownership: configs/ownership/pipeline.yaml
+```
+
+**Test, after decision 0010 is Accepted:** Kaggle driver `notebooks/team2/hz-p1-kaggle.ipynb`.
+
+1. Set `BRANCH = "hanan/p1-integration"` (it contains the frozen weight `a01e56c`).
+2. Run `SEQUENCE` = `test-poses`, then `final-eval`, then `fusion`, with Kaggle Secrets
+   `RCLONE_DRIVE_TOKEN` and `DRIVE_DATA_FOLDER_ID`.
+3. P2 must first deliver `test_probs.npz` and her commit hash.
+
+## 12. Figures
+
+| File | Shows | Data |
+|---|---|---|
+| `p1_fig1_configurations.png` | window / crop study | val |
+| `p1_fig3_person_height.png` | keypoint by person height | val |
+| `val_models_macro_f1.png` | keypoint vs RGB vs fusion, per seed, CIs | val |
+| `val_models_per_class.png`, `p1_val_confusion_matrices.png` | per class, confusions | val |
+| `val_models_by_height.png` | 3 models by person height | val |
+| `p1_fusion_weight_sensitivity.png` | fusion weight curve, frozen 0.5 | val |
+| `detector_box_shift.png`, `team1_person_recall_by_height.png` | Team 1 tracks vs MEVA boxes | val, 9 clips |
+| `p1_golden_d5.png` | golden D5, evaluability | golden (held out) |
+| `p1_throughput.png` | behaviour-stage speed | G331 val clip |
+| `p1_system_architecture.png` | the integrated pipeline | — |
+
+The figures were generated by `evaluation/team2/p1_final_figures.py`, `val_compare.py`,
+`track_shift.py` and `study_report.py`, together with their numbers (`p1_final_numbers.json`). This
+repository keeps PNGs out of git (CI and decision 0003): copies are in `docs/results/figures/` on disk and
+on Drive `results/p1-figures/`. The team2 repository commits the charts its own code draws (its decision
+0012).
+
+## 13. Use of generative AI (draft for the report; P1 to confirm)
+
+P1's code, analysis scripts and documentation were written with Claude Code (Anthropic) as a coding
+assistant under the student's direction. The student set the research questions, the protocol and every
+decision on data, splits and held-out use, and reviewed the changes. All experiments were run on the
+project's data, and every reported number was recomputed from saved predictions or run outputs, not
+generated by the assistant. Commits are authored by the student.

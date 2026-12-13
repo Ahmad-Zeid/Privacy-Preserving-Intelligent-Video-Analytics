@@ -70,3 +70,14 @@ def test_the_held_out_run_refuses_a_second_run_without_a_reason(tmp_path, monkey
     (tmp_path / "out" / "golden_eval.json").write_text("{}")
     with pytest.raises(SystemExit, match="rerun-reason"):
         ge.run(tmp_path / "t.jsonl", clips, tmp_path, tmp_path / "out")
+
+
+def test_per_class_counts_an_abstention_as_wrong_in_its_own_column():
+    import numpy as np
+
+    from evaluation.team2.p1_final_figures import per_class
+
+    r = per_class(np.array([0, 0, 1, 1]), np.array([0, -1, 1, 0]), 2)
+    assert r["confusion"] == [[1, 0, 1], [1, 1, 0]]
+    assert r["recall"] == [0.5, 0.5]
+    assert r["precision"] == [0.5, 1.0]

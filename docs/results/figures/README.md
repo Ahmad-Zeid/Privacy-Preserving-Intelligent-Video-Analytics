@@ -42,6 +42,25 @@ Added 2026-12-13 (val only; `docs/results/p1-val-comparison.md`, `p1-real-data-v
 | `detector_box_shift.png` | `f5fba013d6bdf2ea314056e70af6429ce7acc7f370008adeb3ee462e9f10c9e4` |
 | `team1_person_recall_by_height.png` | `66a2e1f861d72bd5fdb2434c184a351940bb9f36610e8830bb8eeda11ba83e51` |
 
+
+Added 2026-12-13, final report (`docs/results/p1-final-results.md`), generator `evaluation/team2/p1_final_figures.py` (numbers in `p1_final_numbers.json`):
+
+| File | Shows | Data |
+|---|---|---|
+| `p1_val_confusion_matrices.png` | val confusion matrices, row-normalised: keypoint (mean of 3 seeds), RGB, fusion | val probabilities of W32-s{0,1,2} and P2's MViTv2-S |
+| `p1_fusion_weight_sensitivity.png` | val macro-F1 vs fusion weight per seed, RGB alone, frozen w = 0.5 | same |
+| `p1_golden_d5.png` | golden D5 on MEVA boxes: object coverage per labelled event; TP/FP per type | golden event clips (held out), `golden_eval.json` |
+| `p1_throughput.png` | Team 2 stage speed vs real time (log scale) | `p1-throughput/throughput.json`, G331 val clip |
+| `p1_system_architecture.png` | the integrated pipeline (diagram drawn by code) | — |
+
+| File | SHA-256 |
+|---|---|
+| `p1_val_confusion_matrices.png` | `b1f677e5905964f56ef2cca70a0e13fd932363b68ef57e34c318e2e0795e44c3` |
+| `p1_fusion_weight_sensitivity.png` | `791cf44252dbf30e7d532acff1ee8cc9de119e40724e571ed9b75846f3cb1297` |
+| `p1_golden_d5.png` | `f0d3be32818f437a90c94871c65e18de13232638cd9c2cb69feee682e2ccc088` |
+| `p1_throughput.png` | `d6c3d9a6317214ee765c5c1776c14476b1c83b5905c627ab8fbc41a31f3b4853` |
+| `p1_system_architecture.png` | `8e7b186f243e5f900cc454594dc9ec50681f42c98470b7a94a3223cf7e622b58` |
+
 Regenerate (seconds, CPU) from a local copy of the study's run folders on Drive:
 
 ```bash
