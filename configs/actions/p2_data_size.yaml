@@ -1,0 +1,24 @@
+# P2 data-size ablation (MViTv2-S, Team 1 head blur, seed 0, split v2): 35 % vs 100 % of train at
+# the same 4-epoch schedule. Logic: evaluation/team2/p2_data_size.py. Nothing is trained here.
+runs:
+  # Mariam's shared Drive folder p2-rgb-actions-mariam/35pct-4ep (2026-12-13 20:29):
+  # metrics.json, history.csv, val_probs.npz. Recomputed from val_probs.npz.
+  pct35_4ep: runs/p2-rgb-actions-mariam/35pct-4ep
+  # The final model (100 %, 8 epochs). Not the controlled comparison: a longer schedule.
+  pct100_8ep: runs/p2-rgb-actions-mariam
+# The controlled 100 %, 4-epoch counterpart: P2 reported it (docs/results/p2-mvit-actions.md on
+# mariam/mvit-actions @ d9c4b41) but did not share its val_probs.npz, so it cannot be recomputed.
+reported_pct100_4ep:
+  source: docs/results/p2-mvit-actions.md @ d9c4b41 (P2's run, blur team1, 4 epochs, seed 0)
+  train_fraction: 1.0
+  epochs: 4
+  blur: team1
+  seed: 0
+  n_train: 22319
+  val_macro_f1: 0.837
+  val_acc: 0.867
+  val_macro_f1_per_epoch: [0.764, 0.803, 0.821, 0.837]
+# Settings that must be equal between the two arms (from each run's metrics.json "config").
+must_match: [batch_size, lr, weight_decay, seed, blur, no_pretrained]
+manifest: manifests/meva_windows_v2.jsonl # sha256 pinned in configs/actions/data_gate.yaml
+bootstrap: {n: 2000, seed: 0, level: 0.95} # clip-level, as in p1_final.yaml
