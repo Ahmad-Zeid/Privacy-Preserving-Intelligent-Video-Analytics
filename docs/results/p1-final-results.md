@@ -172,6 +172,53 @@ validator, and keypoints are present on 100 % of person boxes.
   - transformer + W32: 15× real time (6.7 ms/frame); rules + W32: 22×; rules alone: 203×.
   - Perception, the dominant cost of the end-to-end system, is Team 1's and not measured here.
 
+## 6a. P2's RGB model per person, and D6 inputs (added 2026-12-13)
+
+**Per-person RGB adapter** (`behavior/actions/rgb_runtime.py`, `configs/actions/rgb_runtime.yaml`, frozen
+before any golden or test use):
+- P2's MViTv2-S (heads blurred; Drive `runs/p2-rgb-actions-mariam/best.pt`, sha256 `2fb8f5a5…`, epoch 7,
+  val macro-F1 0.8398, which her `val_probs.npz` reproduces exactly) is run on any `tracks.jsonl`.
+  It is not retrained or tuned.
+- It scores the keypoint model's windows (same end times, 32 points at 10 fps, one per second per
+  person), so each RGB score pairs with a keypoint score. `behavior.run --rgb-scores` fuses them at the
+  frozen weight 0.5.
+- The clip is P2's: union of the person's boxes + 20 % per side, resized to 224 (INTER_AREA), every 2nd
+  frame, Team 1's head blur on the crop, Kinetics normalisation.
+- **Parity on val:** P2's own 22 val windows of G638 (2018-03-15 15:30), MEVA boxes, through the
+  adapter, against her saved probabilities.
+  - Top class agrees on 22 / 22, and accuracy is the same (20 / 22).
+  - Probabilities differ by 0.001 on average and 0.054 at most: her clips went through an mp4 encode,
+    the adapter's crops do not.
+  - Only one val video was checked locally (MEVA's S3 serves ~3 MB/min here). The Kaggle `golden`
+    sequence repeats the check on all 9 Team 1 val videos.
+- **Integration on Team 1's G638 val tracks** (run `20261212-133f92b`, 54 people):
+  - 727 per-person RGB scores: 32 min on a laptop CPU (~2.7 s per window). Throughput needs a GPU;
+    Kaggle `golden` runs it there.
+  - `behavior.run --actions-model W32-s0 --rgb-scores` gives the same 11 contract-valid events as the
+    keypoint model alone (action scores are evidence, not triggers).
+  - The fused score replaces the keypoint score in the evidence of 7 of the 11. Example: for an
+    abandoned bag, `put_down` goes from 0.012 (keypoint) to 0.43 (fused).
+  - Not scored against labels: no MEVA activity covers these events. Outputs are under
+    `outputs/p1-rgb-runtime/` (not in git).
+
+**D6 inputs:** Team 1 has no tracks for the 8 golden event clips, so P1 generates them with Team 1's frozen
+pipeline (`evaluation/team2/golden_tracks.py`, `configs/golden_tracks.yaml`, Kaggle notebook
+`hz-golden-tracks.ipynb`).
+- Exactly the val run `20261212-133f92b`:
+  - Team 1's code at `133f92b`, in a clean checkout;
+  - its `configs/perception.yaml` (sha256 `3f695213…` checked), with only the two weight paths
+    replaced;
+  - 10 fps, whole clips from MEVA's public S3;
+  - the run's two weight files, checked by sha256 (detector `5c7b1b2d…`, re-ID `accab199…`).
+- No fallback: perception silently uses COCO or stock weights when no path is given, so the driver
+  refuses to start without the exact files.
+- Each output must pass the contract validator, cover ≥ 98 % of the clip's frames and have keypoints on
+  every person box. `run.json` records the commit, config, weight and video hashes and package versions,
+  and says the run was made by Team 2 with Team 1's pipeline.
+- The golden event labels are not read.
+- **Blocked:** P1 cannot reach the two weight files. They are in Team 1's Drive (Ward's
+  `rfdetr-m-pipeline-final-v1-s0`); none of the 12 checkpoints in the shared folders matches.
+
 ## 7. Limitations
 
 - **No test result yet.** Every action number is val. Model and window selection used val, so these
@@ -244,20 +291,20 @@ decision 0010; **partial**; **blocked** (by whom); **not done**.
 | A3 | Keypoint model from scratch, no pixels | ST-GCN (`stgcn.py`, `train.py`) | W32 0.7235 ± 0.0031 val | done | — |
 | A4 | P2's split and classes | split v2, manifest `69ff8212…` | identical ids, labels, class order to P2 (5,120 / 5,120) | done | — |
 | A5 | Shared loader | P2's manifest read as is | separate entry points by design | done | — |
-| A6 | Test macro-F1, per class | `final_eval.py` (refuses until 0010) | — | **blocked**: 0010 approvals (P2, P3, Nour, Team 1) | one scoring run |
+| A6 | Test macro-F1, per class | `final_eval.py` (refuses until 0010); `test_compare.py` (confusion, CIs, size, golden overlap, shared vs full set) | — | **blocked**: 0010 Proposed; P1 and P2 approved; P3, Nour, Team 1 pending (0011 would need Nour only) | `test-poses`, `final-eval` (one scoring run) |
 | A7 | Keypoint vs RGB table | `val_compare.py` | +0.118 val gap | done (val) | test |
 | A8 | Three seeds | W32 s0–s2 | seed SD 0.0031 | done (val) | test per seed |
 | B1 | Accuracy by person size | bins fixed on train | val per bin for 3 models; Team 1 recall by height | done (val) | test per bin |
-| C1 | Late fusion | `fusion.py`; weight frozen 0.5 (`a01e56c`) | +0.017 over RGB out-of-fold | done (val) | test; per-person RGB scores for the pipeline (P2) |
+| C1 | Late fusion | `fusion.py`; weight frozen 0.5 (`a01e56c`); per-person RGB adapter `rgb_runtime.py` | +0.017 over RGB out-of-fold; adapter parity on val: see §6a | done (val) | test (after 0010: `test-poses`, `final-eval`) |
 | C2 | Four-model table | `val_compare.py` | 3 of 4 models; P2's only VLM run is 6-class / 148 windows | **partial** | Qwen3-VL on split v2 (P2), test |
 | C3 | Privacy headline | paired bootstrap + P2's blur ablation | +0.118 (0.102–0.141), by size; blur costs 0.026 more (P2) | done (val) | test |
 | — | Blur / data-size ablation | P2's (`mariam/mvit-actions` d9c4b41) | blur: v2, 0.863 → 0.837 (one seed, reported); data size: v1 only | blur **done (P2, reported)**; data size **not done** | data-size on v2 (P2), if still wanted |
 | D1 | 7 indicators | `behavior/events/` | 4 fire on real data; all 7 on synthetic (micro F1 0.84) | done (synthetic) / partial (real) | zone files for real cameras |
 | D2 | Thresholds and zones in config | `configs/indicators.yaml`, `configs/zones/` | no thresholds in code | done | — |
-| D3 | Tracks + actions + ownership → events | `behavior/run.py` | contract-valid on 9 val + 8 golden clips | done | runtime RGB fusion needs P2's per-person scores |
+| D3 | Tracks + actions + ownership → events | `behavior/run.py` (`--rgb-scores`) | contract-valid on 9 val + 8 golden clips; RGB fusion at 0.5 on Team 1 val tracks (§6a) | done | — |
 | D4 | Evidence on every event | `Event.evidence` | W32 scores on 7/7 and 49/49 val events | done | — |
 | D5 | Rules / models on ground-truth tracks | `golden_eval.py` (`b4f53fe`) | 0/11 on MEVA boxes; 9/11 cannot be evaluated; golden B GT checked and unusable (10-s windows, no labelled event inside) | **partial**: structurally limited | whole-clip GT tracks (none exist) |
-| D6 | Event F1 on Team 1's tracks | `golden_eval.py --pred-tracks` | — | **blocked**: Team 1 golden tracks | one run |
+| D6 | Event F1 on Team 1's tracks | `golden_tracks.py` (Team 1's frozen pipeline, run by P1) → `golden_eval.py --pred-tracks [--rgb-dir]` | driver, checks and Kaggle notebook ready | **blocked**: access to Team 1's two frozen weight files (Ward / Team 1) | Kaggle `golden` (~1-2 h GPU), then one run |
 | — | Throughput | `p1-throughput` | 15× real time (Team 2 stage) | done (stage only) | end-to-end is Team 1's |
 | X1 | No tuning on test/golden | guards in `final_eval.py`, `meva_events.py`, `golden_eval.py` | `eval_test: false`; golden run once, committed first | done | — |
 | X2 | Design doc + review | `p1-design-keypoint-action-model.md` | teammate comment not recorded | partial | P3 comment |
@@ -268,7 +315,8 @@ decision 0010; **partial**; **blocked** (by whom); **not done**.
 **Missing from P1's original responsibilities:**
 
 1. The test-split scores (A6/A8/B1/C1–C3 on test). The code is ready; the run is gated by 0010.
-2. D6 golden events on Team 1's tracks.
+2. D6 golden events on Team 1's tracks: the tracks are generated by P1 with Team 1's frozen pipeline
+   (§6a) once Team 1 shares its two weight files.
 3. Valid whole-clip ground-truth tracks for D5.
 
 Everything else is complete on val or synthetic data, with the limits above.
@@ -303,9 +351,20 @@ uv run --extra behavior python -W error::UserWarning -m behavior.run <clip>/trac
 **Test, after decision 0010 is Accepted:** Kaggle driver `notebooks/team2/hz-p1-kaggle.ipynb`.
 
 1. Set `BRANCH = "hanan/p1-integration"` (it contains the frozen weight `a01e56c`).
-2. Run `SEQUENCE` = `test-poses`, then `final-eval`, then `fusion`, with Kaggle Secrets
-   `RCLONE_DRIVE_TOKEN` and `DRIVE_DATA_FOLDER_ID`.
-3. P2 must first deliver `test_probs.npz` and her commit hash.
+2. Run `SEQUENCE` = `test-poses` (CPU ~1 h), then `final-eval` (GPU, minutes: scores the three seeds
+   once, then P2's delivered `test_probs.npz` alone and fused at 0.5 on the matched windows), with Kaggle
+   Secrets `RCLONE_DRIVE_TOKEN` and `DRIVE_DATA_FOLDER_ID`. P2's run folder is copied to
+   `runs/p2-rgb-actions-mariam` in the data folder (§14).
+
+**D6, when Team 1's two weight files are in Drive `models/team1-pipeline-final/`:** `SEQUENCE = "golden"`
+(GPU, ~1-2 h: 8 clips with Team 1's pipeline, P2's RGB model per person). Then locally:
+
+```bash
+uv run --extra behavior python -W error::UserWarning -m evaluation.team2.golden_eval --truth L.jsonl \
+    --clips L.jsonl.clips.txt --ann-dir ANN --out outputs/p1-golden-events-d6 \
+    --pred-tracks <Drive>/tracks/team1-pipeline-by-p1/20261212-133f92b/golden \
+    --actions-model <W32-s0/best.pt> --rgb-dir <Drive>/results/p1-rgb-runtime/golden
+```
 
 ## 12. Figures
 
@@ -336,7 +395,7 @@ decision on data, splits and held-out use, and reviewed the changes. All experim
 project's data, and every reported number was recomputed from saved predictions or run outputs, not
 generated by the assistant. Commits are authored by the student.
 
-## 14. Inputs inventory (Drive and repository, checked 2026-12-13 15:30)
+## 14. Inputs inventory (Drive and repository, checked 2026-12-13 15:30; updated 18:50)
 
 Drive searched by modification date (everything changed by others since 2026-12-12), by name
 (`test_probs`, `qwen`, `golden`, `ablation`, `blur`, `per_person`, `rgb_scores`, `mvit`) and by listing
@@ -349,14 +408,14 @@ the shared folders recursively. Repository: `git fetch --all`, every branch upda
 | Golden B corrected GT | Nour's `golden_B/ground_truth/` | 12-06 | MOT gt for 6 × 10-s windows (person, bag) | available, **incompatible** with D5 (no labelled event inside a window) |
 | SAM3 pseudo-labels | shared `sam3_pseudo_v4/` (Team 1) | 12-05 – 12-08 | 585 tars, incl. the 8 golden clips: 15 frames every 20 s + one pseudo-label JSON | available, **incompatible** (frames, no tracks) |
 | RGB val probabilities | shared `p2-rgb-actions-mariam/` | 12-13 11:14 | `val_probs.npz` (5,120), `metrics.json`, `history.csv`, `best.pt` | available, verified (0.8398 recomputed) |
-| RGB test probabilities | — | — | — | **missing** (scored only after 0010) |
-| RGB per-person temporal scores | — | — | — | **missing**; `mvit_train.py` has no per-person scorer |
+| RGB test probabilities | shared `p2-rgb-actions-mariam/` | 12-13 18:26 | `test_probs.npz` (sha256 `0824769e…`), `test_metrics.json` (`8564d5bb…`) | available, **verified without reading any score**: 5,463 unique ids = every test window of manifest v2 (`69ff8212…`), none in train/val, labels equal the manifest's, P1's class order, rows finite and summing to 1; same checkpoint as val (`best.pt` md5 unchanged, epoch 7, val 0.8398). Scored by P2 at 18:26, after her approval of 0010 (18:02) but **before 0010 was Accepted**; no commit hash recorded. Copied (not moved) to `faceblind-va-p1/data/runs/p2-rgb-actions-mariam/` for `final-eval`; md5 identical |
+| RGB per-person temporal scores | `behavior/actions/rgb_runtime.py` (P1, 12-13) | 12-13 | adapter around P2's frozen checkpoint (§6a) | **done (val)**: parity 22/22 on val |
 | Qwen3-VL | `p2-mvit-actions.md` (branch) | 12-13 | 0.26 on an earlier 6-class split, 148 windows; no outputs | **incompatible** |
 | Blur ablation v2 | `p2-mvit-actions.md` @ d9c4b41 | 12-13 13:45 | 0.863 (no blur) vs 0.837 (blur), 4 epochs, one seed | available, reported; unblurred outputs not shared, so not recomputed |
 | Data-size ablation v2 | — | — | only v1 (35 % of train) | **missing** |
 | P2 training provenance | `mariam/mvit-actions` | 12-13 | `mvit_train.py` blob 7c0947d, history matches doc | available; no commit hash in `metrics.json` |
 | P3 ownership model | `faceblind-va/runs/ownership/ownership_models/transformer-s0/` | 12-12 10:05 | unchanged | available, verified (sha256 `cc3e8fd1…`) |
-| Decision 0010 | `docs/decisions/0010-…` on `origin/main` | — | Proposed; only P1 approved | **pending** (P2, P3, Nour, Team 1) |
+| Decision 0010 | `docs/decisions/0010-…` on `origin/main`; P2's approval on `origin/mariam/approve-0010` (8ad336b, 18:02, not merged) | 12-13 | Proposed; P1 and P2 approved | **pending** (P3, Nour, Team 1); amendment 0011 would need Nour only |
 | Other branches | `rozan/small-head-blur` (Team 1 blur docs), `mariam/team2-golden-events` (3f98747, unchanged) | 12-13 | no effect on P1 inputs | — |
 
 Nothing needed is inaccessible: every folder above listed without permission errors.
