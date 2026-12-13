@@ -137,7 +137,7 @@ Tolerance ±2 s. Intervals are Wilson 95 %.
 
 ## 5. Throughput of Team 2's stage (CPU)
 
-Largest clip (G331: 300 s of video, 3,004 frames, 16,009 person boxes), laptop CPU with 8 threads
+Largest clip (G331: 300 s of video, 3,004 frames, 16,009 person boxes), laptop CPU (4 torch threads)
 (Intel64 Family 6 Model 140), torch 2.15 CPU, one run each (`outputs/p1-throughput/throughput.json`):
 
 | Configuration | Wall time | Real-time factor | ms / frame |
