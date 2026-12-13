@@ -38,12 +38,15 @@ the keypoint (P1, ST-GCN) vs RGB comparison, and its per-class probabilities fee
 ## Results (validation, 5,120 windows)
 | Run | Blur | Epochs | Val macro-F1 | Val acc |
 |---|---|---|---|---|
-| Qwen3-VL-4B zero-shot (baseline) | no | – | 0.26* | – |
+| Qwen3-VL-4B zero-shot (baseline)† | Team 1 | – | 0.264 | 0.273 |
 | MViTv2-S | none | 4 | 0.863 | 0.890 |
 | MViTv2-S | Team 1 | 4 | 0.837 | 0.867 |
 | **MViTv2-S (final model)** | **Team 1** | **8** | **0.840** | **0.871** |
 
-\* Earlier 6-class version of the split, 148 val windows; not directly comparable.
+† Balanced sample of val (50 windows per class, 400; `qwen_actions.py`, seed 0), not the full
+val; no training. 8 frames of the same centred window, head-blurred; the class probabilities are
+the model's scores for the 8 answer letters. Test, same kind of sample: macro-F1 0.260, acc 0.275.
+Chance is 0.125. An earlier run on a 6-class version of the split (148 val windows) gave 0.26.
 
 Val macro-F1 per epoch:
 - no blur, 4 epochs: 0.797, 0.831, 0.853, 0.863
@@ -127,7 +130,8 @@ Code: `behavior/actions/mvit_train.py` as committed on `mariam/mvit-actions` (gi
 runs used the same code before it was reformatted for the line-length check (identical syntax tree).
 Run outputs (not in git): Drive folder `p2-rgb-actions-mariam` (`best.pt`, `val_probs.npz`,
 `metrics.json`, `history.csv`, `MODEL_CARD.txt`, `test_metrics.json`, `test_probs.npz`); the 35% run
-`mvit-blur-v11-35pct-4ep-s0` (`metrics.json`, `history.csv`).
+`mvit-blur-v11-35pct-4ep-s0` (`metrics.json`, `history.csv`); Qwen3-VL `qwen3vl-v2-bal50`
+(`{val,test}_probs.npz`, `{val,test}_predictions.csv`, `{val,test}_metrics.json`).
 
 ## Reproduce
 ```
