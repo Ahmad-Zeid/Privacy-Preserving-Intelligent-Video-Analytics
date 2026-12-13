@@ -106,8 +106,9 @@ sequences: # pull: Drive -> local before the run; push: local -> Drive during an
     push: [results/p1-final, results/p1-driver]
     min_free_gb: 5
     gpu: false
-  golden: # hz-golden-tracks.ipynb: Team 1's weights must be in models/team1-pipeline-final first
-    pull: [models/team1-pipeline-final, runs/p2-rgb-actions-mariam, tracks/team1/20261212-133f92b, manifests]
+  golden: # hz-golden-tracks.ipynb: Team 1's delivered tracks in tracks/team1-golden, or its weights in
+    # models/team1-pipeline-final
+    pull: [models/team1-pipeline-final, tracks/team1-golden, runs/p2-rgb-actions-mariam, tracks/team1/20261212-133f92b, manifests]
     push: [tracks/team1-pipeline-by-p1, results/p1-rgb-runtime, results/p1-driver]
     min_free_gb: 25
     gpu: true

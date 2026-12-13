@@ -13,3 +13,6 @@ weights: # the only two values replaced in that config: where the files sit on t
     sha256: accab1997f581da9aaa5d95b0238f8c12737b3322009e1d921ddc42c4b0891a9
 sample_fps: 10 # must equal the config's sample_fps (checked)
 min_frame_coverage: 0.98 # a clip whose tracks.jsonl has fewer than this share of the expected frames fails
+# Where P1 copies golden tracks Team 1 makes itself (run.json in Team 1's format + <clip>/tracks.jsonl);
+# when present, hz-golden-tracks.ipynb verifies them (verify_delivered) instead of running the pipeline.
+delivered_dir: tracks/team1-golden

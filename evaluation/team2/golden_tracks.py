@@ -207,6 +207,43 @@ def run(clips: list[str], team1_checkout: Path, python: str, weights: dict[str, 
     return record
 
 
+def verify_delivered(folder: Path, clips: list[str], cfg: dict | None = None) -> dict:
+    """Golden tracks Team 1 made and delivered (run.json in Team 1's own format, one
+    <clip>/tracks.jsonl per golden event clip). Refuses other detector or re-ID weights, another
+    sample rate or a missing or invalid clip; records a commit or config different from the frozen
+    run (reported, not hidden). Never edits the delivery."""
+    cfg = cfg or yaml.safe_load(CFG.read_text(encoding="utf-8"))
+    folder = Path(folder)
+    setup = json.loads((folder / "run.json").read_text(encoding="utf-8"))["setup"]
+    got = {"detector": setup["detector"]["sha256"], "reid": setup["reid"]["sha256"]}
+    for name, spec in cfg["weights"].items():
+        if got[name] != spec["sha256"]:
+            raise ValueError(
+                f"delivered tracks: {name} weights {got[name][:12]} are not the frozen run's"
+            )
+    if setup["sample_fps"] != cfg["sample_fps"]:
+        raise ValueError(
+            f"delivered tracks: sample_fps {setup['sample_fps']} != {cfg['sample_fps']}"
+        )
+    rec = {
+        "made_by": "Team 1 (delivered); verified by P1",
+        "folder": str(folder),
+        "team1_commit": setup["git_commit"],
+        "same_commit_as_frozen_val_run": str(setup["git_commit"]).startswith(cfg["team1_commit"]),
+        "same_config_as_frozen_val_run": setup["perception_config_sha256"]
+        == cfg["perception_config_sha256"],
+        "weights_sha256": got,
+        "clips": {},
+    }
+    missing = [c for c in clips if not (folder / c / "tracks.jsonl").is_file()]
+    if missing:
+        raise ValueError(f"delivered tracks: no tracks.jsonl for {missing}")
+    for clip in clips:
+        t = folder / clip / "tracks.jsonl"
+        rec["clips"][clip] = {"tracks_sha256": sha256(t), "checks": check_tracks(t, clip, cfg)}
+    return rec
+
+
 # Team 1's `perception` extra at the frozen commit (pyproject.toml there), without torch: the
 # environment's CUDA torch is reused (--system-site-packages), as Team 1's own notebooks do.
 TEAM1_PACKAGES = ["opencv-python-headless>=4.9", "supervision>=0.25", "rfdetr>=1.12",

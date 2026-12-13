@@ -75,3 +75,27 @@ def test_tracks_need_full_coverage_and_keypoints(tmp_path):
 
 def test_clip_length_comes_from_the_name():
     assert gt.clip_seconds("2018-03-07.11-00-00.11-05-00.bus.G331") == 300.0
+
+
+def test_delivered_tracks_need_the_frozen_weights(tmp_path):
+    cfg, _ = spec(tmp_path)
+    cfg.update(team1_commit="133f92b", perception_config_sha256="c" * 64)
+    clip = "2018-03-07.11-00-00.11-00-10.bus.G331"
+    person = {"track_id": 1, "cls": "person", "bbox": [0, 0, 10, 20], "score": 0.9,
+              "kpts": [[1.0, 1.0, 0.9]] * 17}  # fmt: skip
+    d = tmp_path / "delivered"
+    (d / clip).mkdir(parents=True)
+    (d / clip / "tracks.jsonl").write_text("\n".join(frame(clip, i, [person]) for i in range(100)))
+    setup = {"git_commit": "133f92b", "perception_config_sha256": "d" * 64, "sample_fps": 10,
+             "detector": {"sha256": cfg["weights"]["detector"]["sha256"]},
+             "reid": {"sha256": cfg["weights"]["reid"]["sha256"]}}  # fmt: skip
+    (d / "run.json").write_text(json.dumps({"setup": setup}))
+    rec = gt.verify_delivered(d, [clip], cfg)
+    assert rec["same_commit_as_frozen_val_run"] and not rec["same_config_as_frozen_val_run"]
+    assert rec["clips"][clip]["checks"]["frames"] == 100
+    with pytest.raises(ValueError, match="no tracks.jsonl"):
+        gt.verify_delivered(d, [clip, "2018-03-07.11-00-00.11-00-10.bus.G332"], cfg)
+    setup["detector"]["sha256"] = "0" * 64
+    (d / "run.json").write_text(json.dumps({"setup": setup}))
+    with pytest.raises(ValueError, match="not the frozen run"):
+        gt.verify_delivered(d, [clip], cfg)
