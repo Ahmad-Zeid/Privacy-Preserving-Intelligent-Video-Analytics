@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -130,10 +131,13 @@ def run(config: Path, dataset_dir: Path, split: str, out_dir: Path, examples: in
     scores = {"main": missed_head_rate(heads, blurs, cfg["min_coverage"], edges, found)}
     for c in cfg["report_coverages"]:
         scores[f"coverage_{c}"] = missed_head_rate(heads, blurs, c, edges, found)
+    weights = pcfg["detector"].get("weights") or os.environ.get("FACEBLIND_DETECTOR_WEIGHTS")
     result = {
         "git_commit": git_commit(),
         "config": cfg,
         "perception_config": pcfg,
+        # which detector ran: the config value, else the env var the pipeline also reads, else COCO
+        "detector_weights": Path(weights).name if weights else "coco",
         "ground_truth": source,
         "dataset": {
             "dir": str(dataset_dir),
