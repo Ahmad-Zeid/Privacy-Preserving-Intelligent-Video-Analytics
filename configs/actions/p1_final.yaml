@@ -23,11 +23,20 @@ val_recheck_atol: 0.001 # re-scored val probabilities vs the study's val_probs.n
 # mvit_train.py format: sample_id, label, probs, classes; same class order). null until the files
 # are there; fusion and the four-model table use every model set here.
 p2_runs:
-  mvitv2_s: null # e.g. runs/p2-mvitv2-v2
-  qwen3_vl: null # e.g. runs/p2-qwen3vl-v2
+  # Mariam's shared Drive folder p2-rgb-actions-mariam (MViTv2-S, Team 1 head blur, seed 0, best
+  # epoch 7, val macro-F1 0.8398 recomputed here). Add it to $DATA_ROOT/runs/ as this name (Drive
+  # shortcut). Delivered 2026-12-13: val_probs.npz only; test_probs.npz still missing.
+  mvitv2_s: runs/p2-rgb-actions-mariam
+  qwen3_vl: null # not delivered
 # Decision 0010 rule 1: the fusion weight is chosen on val and committed before test poses are
 # extracted. Run SEQUENCE fusion (val check only, no test), paste the block it prints here, commit.
 # test-poses, final-eval and fusion on test refuse while this is null.
 fuse_with: mvitv2_s # C1: keypoint + RGB; Qwen3-VL is reported alone (C2)
-frozen_fusion_weights: null
+# Frozen 2026-12-13 on val only (behavior/actions/val_compare.py, docs/results/p1-val-comparison.md):
+# keypoint weight with the best val macro-F1 per seed; the same 0.5 in every 5-fold clip split.
+frozen_fusion_weights:
+  mvitv2_s:
+    W32-s0: 0.5
+    W32-s1: 0.5
+    W32-s2: 0.5
 out_dir: results/p1-final # one subfolder per launch
