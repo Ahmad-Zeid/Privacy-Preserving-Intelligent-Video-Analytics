@@ -234,7 +234,14 @@ validator, and keypoints are present on 100 % of person boxes.
     - 9 of the 11 events cannot be evaluated: MEVA boxes the object for at most 23 % of the labelled
       interval.
     - 21 of the 22 false positives are real interactions with non-bag objects, outside the label scope.
-  - **D6 (Team 1 tracks):** not run; Team 1 has no tracks for these clips.
+  - **D6 on Team 1's tracks** (Ahmad's delivery, verified frozen; run once at `08ab1cf`):
+    - rules: 1 / 11 found (G331's abandoned handbag, start error 0.1 s), 70 false positives;
+      micro P 0.014, R 0.091, F1 0.024.
+    - transformer: 0 / 11 found, 170 false positives.
+    - Objects are boxed in every labelled interval now, so the limit is no longer coverage. It is
+      wrong event types at the right moment (4 of the transformer's misses), 14–18-s timing errors,
+      static objects in an empty room (G299) and fragmented object tracks in crowds.
+    - Details in `p1-golden-events.md` §3.
 - **Zone indicators** (left in zone, restricted entry, loitering) cannot be evaluated: there are no zone
   files for MEVA cameras. They are verified only on synthetic scenes (micro F1 0.84, commit `096f171`).
 - **Throughput (Team 2 stage only):** 300-s clip, 3,004 frames, laptop CPU, 4 torch threads
@@ -271,7 +278,9 @@ before any golden or test use):
   - Not scored against labels: no MEVA activity covers these events. Outputs are under
     `outputs/p1-rgb-runtime/` (not in git).
 
-**D6 inputs:** Team 1 has no tracks for the 8 golden event clips, so P1 generates them with Team 1's frozen
+**D6 inputs** (superseded the same evening: Ahmad delivered Team 1's golden tracks, verified as the frozen
+run; D6 in §6 and `p1-golden-events.md` §3). The fallback below was: Team 1 had no tracks for the 8 golden
+event clips, so P1 would generate them with Team 1's frozen
 pipeline (`evaluation/team2/golden_tracks.py`, `configs/golden_tracks.yaml`, Kaggle notebook
 `hz-golden-tracks.ipynb`).
 - Exactly the val run `20261212-133f92b`:
@@ -330,7 +339,9 @@ pipeline (`evaluation/team2/golden_tracks.py`, `configs/golden_tracks.yaml`, Kag
    model's macro-F1 on the windows a track follows (0.740 → 0.502), and 42 % of the labelled windows
    (46 of 110) have no track following the actor at all.
 4. The integrated pipeline runs end to end, faster than real time on a CPU, with every trained component
-   loaded. On real footage its event accuracy is not yet established: golden D6 needs Team 1's tracks.
+   loaded. On the held-out golden clips with Team 1's tracks, event precision is very low (rules 1 TP,
+   70 FP; transformer 0 TP, 170 FP; 11 labels). Detection is not the bottleneck: the objects are boxed.
+   The errors are event typing, timing, and alerts on static or fragmented objects.
 
 ## 9. Findings for the Airbus presentation
 
@@ -376,7 +387,7 @@ decision 0010; **partial**; **blocked** (by whom); **not done**.
 | D3 | Tracks + actions + ownership → events | `behavior/run.py` (`--rgb-scores`) | contract-valid on 9 val + 8 golden clips; RGB fusion at 0.5 on Team 1 val tracks (§6a) | done | — |
 | D4 | Evidence on every event | `Event.evidence` | W32 scores on 7/7 and 49/49 val events | done | — |
 | D5 | Rules / models on ground-truth tracks | `golden_eval.py` (`b4f53fe`) | 0/11 on MEVA boxes; 9/11 cannot be evaluated; golden B GT checked and unusable (10-s windows, no labelled event inside) | **partial**: structurally limited | whole-clip GT tracks (none exist) |
-| D6 | Event F1 on Team 1's tracks | Ahmad's golden tracks → `golden_tracks.verify_delivered` → RGB scores (`rgb_runtime.py`) → `golden_eval.py --pred-tracks --actions-model --rgb-dir`; or Team 1's pipeline run by P1 | verifier, driver and Kaggle notebook ready | **blocked**: Ahmad's golden `tracks.jsonl` (asked), or Team 1's two weight files | copy to `tracks/team1-golden/`, Kaggle `golden`, then one `golden_eval` run |
+| D6 | Event F1 on Team 1's tracks | Ahmad's golden tracks (verified: commit, config, both weight hashes, 8 / 8 clips, coverage) → `golden_eval.py` at `08ab1cf` → `golden_d6_analysis.py` | rules micro F1 0.024 (1 TP, 70 FP, 10 FN); transformer 0.000 (0 TP, 170 FP); per type, per clip, failures (`p1-golden-events.md` §3) | **done** (golden, held out, run once); RGB evidence pending | Kaggle `golden` (GPU) for RGB scores; one `--rgb-dir` run into `-d6-rgb` (evidence only; P/R/F1 unchanged by construction) |
 | — | Throughput | `p1-throughput` | 15× real time (Team 2 stage) | done (stage only) | end-to-end is Team 1's |
 | X1 | No tuning on test/golden | guards in `final_eval.py`, `meva_events.py`, `golden_eval.py` | `eval_test: false`; golden run once, committed first | done | — |
 | X2 | Design doc + review | `p1-design-keypoint-action-model.md` | teammate comment not recorded | partial | P3 comment |
@@ -388,8 +399,8 @@ decision 0010; **partial**; **blocked** (by whom); **not done**.
 
 1. The test-split scores (A6/A8/B1/C1–C3 on test). The code is ready, and so is the independent mode;
    the Kaggle run has not been launched.
-2. D6 golden events on Team 1's tracks: waiting for Ahmad's golden `tracks.jsonl` (or Team 1's two
-   weight files, so that P1 can run the frozen pipeline).
+2. RGB evidence on the D6 golden events: GPU run of Kaggle `golden`. D6's P/R/F1 are final without it
+   (§6, `p1-golden-events.md` §3.4).
 3. Valid whole-clip ground-truth tracks for D5.
 
 Everything else is complete on val or synthetic data, with the limits above.
@@ -439,21 +450,24 @@ uv run --extra behavior python -W error::UserWarning -m behavior.run <clip>/trac
 Both runs need Kaggle Secrets `RCLONE_DRIVE_TOKEN` and `DRIVE_DATA_FOLDER_ID`. After an acceptance
 of 0010 the same notebooks run as `test-poses` / `final-eval` into `results/p1-final`.
 
-**D6:** once Ahmad's golden tracks (his `run.json` plus `<clip>/tracks.jsonl` for the 8 clips) are
-copied into Drive `tracks/team1-golden/`, run `SEQUENCE = "golden"` (GPU, ~1 h). The notebook:
-- verifies the delivery: frozen detector and re-ID sha256, contract, coverage, keypoints; it records
-  a different commit or config;
-- scores P2's RGB model per person.
-
-If Team 1 shares its two weight files in `models/team1-pipeline-final/` instead, the same sequence
-runs the frozen pipeline itself. Then locally, with `--pred-tracks <Drive>/tracks/team1-golden`:
+**D6** (done once, 2026-12-13). Ahmad's delivery was copied to Drive `tracks/team1-golden/` and verified
+(`golden_tracks.verify_delivered`). It was then scored locally at `08ab1cf`:
 
 ```bash
 uv run --extra behavior python -W error::UserWarning -m evaluation.team2.golden_eval --truth L.jsonl \
     --clips L.jsonl.clips.txt --ann-dir ANN --out outputs/p1-golden-events-d6 \
-    --pred-tracks <Drive>/tracks/team1-pipeline-by-p1/20261212-133f92b/golden \
-    --actions-model <W32-s0/best.pt> --rgb-dir <Drive>/results/p1-rgb-runtime/golden
+    --pred-tracks <Drive>/tracks/team1-golden --actions-model <W32-s0/best.pt>
+uv run --extra behavior python -m evaluation.team2.golden_d6_analysis --d6 outputs/p1-golden-events-d6 \
+    --d5 outputs/p1-golden-events --truth L.jsonl --tracks <Drive>/tracks/team1-golden \
+    --out outputs/p1-golden-events-d6/analysis.json --figure docs/results/figures/p1_golden_d6.png
 ```
+
+**RGB evidence** (GPU). In `hz-p1-kaggle.ipynb` set `SEQUENCE = "golden"`, then GPU T4 x1, Internet on,
+the same two Secrets, and Save & Run All (about 1–1.5 h).
+- The notebook re-verifies the delivered tracks and checks adapter parity on one val video.
+- It then writes `results/p1-rgb-runtime/golden/<clip>/rgb_scores.jsonl` to Drive.
+- Then run once locally with `--rgb-dir <Drive>/results/p1-rgb-runtime/golden --out
+  outputs/p1-golden-events-d6-rgb` (`p1-golden-events.md` §3.4).
 
 ## 12. Figures
 
@@ -467,6 +481,7 @@ uv run --extra behavior python -W error::UserWarning -m evaluation.team2.golden_
 | `p1_fusion_weight_sensitivity.png` | fusion weight curve, frozen 0.5 | val |
 | `detector_box_shift.png`, `team1_person_recall_by_height.png` | Team 1 tracks vs MEVA boxes | val, 9 clips |
 | `p1_golden_d5.png` | golden D5, evaluability | golden (held out) |
+| `p1_golden_d6.png` | golden D6 on Team 1 tracks, D5 → D6 false positives | golden (held out) |
 | `p1_throughput.png` | behaviour-stage speed | G331 val clip |
 | `p2_data_size_ablation.png` | 35 % vs 100 % train (4 epochs), learning curves and intervals | val (P2's runs) |
 | `p1_system_architecture.png` | the integrated pipeline | — |
