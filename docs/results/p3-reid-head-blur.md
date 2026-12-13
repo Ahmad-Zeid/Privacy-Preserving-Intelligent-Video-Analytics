@@ -115,10 +115,31 @@ small people's boxes, so part of the gain comes from the blur matching the refer
 head boxes would remove this doubt. People the detector never finds still get no blur, so detection
 recall stays the main lever.
 
+## With the fine-tuned detector (Dec 13)
+
+Same evaluation with P1's fine-tuned RF-DETR medium (`checkpoint_best_total.pth`, run
+`rfdetr-m-pipeline-final-v1-s0`, set with `FACEBLIND_DETECTOR_WEIGHTS`) and the small-person blur,
+commit `e5181ad` (the result file now records which detector ran):
+
+| Missed heads, ≥ 50% rule | COCO, before | COCO + small-person blur | **Fine-tuned + small-person blur** |
+|---|---|---|---|
+| All people (750) | 28.9% (25.8–32.3) | 25.5% (22.5–28.7) | **7.5%** (5.8–9.6) |
+| Found by the detector | 11.6% of 544 | 7.4% of 544 | **5.7%** of 704 (4.2–7.6) |
+| Never found by the detector | 74.8% of 206 | 73.3% of 206 | 34.8% of 46 |
+
+Under the strict ≥ 80% rule: all people 51.2% → 35.7% → **18.0%** (15.4–20.9). By head size (≥ 50%
+rule): under 10 px 6.4%, 10–20 px 5.4%, 20 px and over 12.9%.
+
+**What it shows:** the fine-tuned detector finds 704 of 750 people (94%, up from 73%), and found people
+get blurred, so the share of all heads left visible drops from about 1 in 3.5 to about 1 in 13. This
+confirms that detection recall was the main privacy lever. Larger heads (≥ 20 px) are now missed more
+often than small ones under this proxy; their pose head box is narrower than the full-width 15% band,
+so part of this is the proxy's shape rather than a visible face. Worth checking by eye on the
+end-to-end clips.
+
 ## Next
 
 - Ahmad (P4): DINOv2 fine-tuned with heads blurred reaches 20.6% mAP vs OSNet's 15.8% (PR #29), on
   the same loader and scoring.
 - Detection recall on small people is the main lever for privacy (P1/P2).
-- Rerun the missed-head rate with the fine-tuned detector (P1) once its weights are shared.
 - Optional: OSNet with a 15% blur band, to separate over-blurring from the face's own value.
