@@ -19,7 +19,7 @@ Rules followed (from P1's README / audit):
   * person_boxes: the actor's box per frame, or null if not annotated in that frame.
 
 Usage (from the repo root):
-  python data/scripts/build_manifest.py --data-root C:/Users/PC/Documents
+python data/scripts/build_manifest.py --data-root C:/Users/PC/Documents
 Writes: <data-root>/manifests/meva_windows_<version>.jsonl  (boxes only, no media)
 """
 
@@ -121,6 +121,11 @@ def main():
             per_track, per_frame, last_frame = read_geom(geom)
             for r in clip_rows:
                 actor = int(r["actor_id"]) if r["actor_id"] else None
+                if types.get(actor, "").lower() != "person":
+                    # 2 split rows whose activity lists no person (MEVA annotation errors: a
+                    # vehicle as the actor); a person window cannot be built from them
+                    stats["skipped_actor_not_person"] += 1
+                    continue
                 track = per_track.get(actor, {})
                 if not track:
                     stats["skipped_no_person_track"] += 1
@@ -131,7 +136,11 @@ def main():
                     stats["skipped_too_few_person_boxes"] += 1
                     continue
                 objects = [
-                    [box for tid, box in per_frame.get(f, []) if types.get(tid, "") != "Person"]
+                    [
+                        box
+                        for tid, box in per_frame.get(f, [])
+                        if types.get(tid, "").lower() != "person"
+                    ]
                     for f in frames
                 ]
                 sample = {

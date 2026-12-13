@@ -41,6 +41,12 @@ scene:
   stranger_delay_s: [2.0, 20.0] # after the owner leaves
   touch_s: [0.5, 1.5] # hand on the bag while putting down, picking up or handing over
   handoff_distance_m: 0.45 # receiver stands this far from the giver, the bag between them
+  bystander_wait_s: [0.0, 5.0] # a bystander stops this long at a random spot
+  bystander_near_bag_prob: 0.0 # share of bystanders who walk up to a resting bag instead
+  bystander_near_bag_m: [0.3, 1.2] # ...and stand this far from it
+  bystander_linger_s: [3.0, 20.0] # ...for this long
+  bystander_group: [1, 1] # bystanders come in groups of this many (min, max)
+  group_spacing_m: [0.4, 0.9] # group members walk this far apart
 
 tracker: # imitates Team 1's tracks
   lost_track_s: 3.0 # as tracking.lost_track_seconds in configs/perception.yaml
@@ -49,3 +55,11 @@ tracker: # imitates Team 1's tracks
   box_noise: 0.02 # box corner jitter, fraction of box height
   kpt_noise: 0.02 # keypoint jitter, fraction of person box height
   min_box_px: 8 # boxes narrower than this after clipping to the image are not detected
+  # Closer to real tracks (off here; on in synthetic_realistic.yaml):
+  miss_prob_by_class: {} # per class, in place of miss_prob
+  miss_burst_s: 0.0 # > 0: misses come in runs of this mean length (0 = independent per frame)
+  false_bags_per_min: 0.0 # boxes on things that are not bags (no owner)
+  false_bag_s: [0.3, 3.0] # how long one stays
+  bag_new_id_per_min: 0.0 # a bag's track ID breaks this often (Team 1 re-links people only)
+  wrist_noise_m: 0.0 # a holding wrist lands this far (sd) from the bag's top edge
+  kpt_missing_prob: 0.0 # per person and frame: no keypoints

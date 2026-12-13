@@ -1,0 +1,42 @@
+# P1 final model and its one test evaluation (docs/results/p1-thinning-study-v2.md).
+# Frozen 2026-12-11 by the pre-registered D-W5 rule on val (runs/study-v2, Kaggle run
+# 20261211-113443): window 32 points, no thinning. Nothing here is tuned further.
+# Logic: behavior/actions/final_eval.py. Driver sequences: test-poses, final-eval
+# (configs/actions/p1_driver.yaml). Paths are relative to $DATA_ROOT unless they start with
+# configs/, data/ or docs/.
+selected:
+  frames: 32
+  variant: base
+  study: runs/study-v2/rtmpose-m-v2
+  runs: [W32-s0, W32-s1, W32-s2] # best.pt of each = the three reported seeds; never retrained
+  selection_file: runs/study-v2/rtmpose-m-v2/thinning_study_selection.json
+  val_macro_f1: {mean: 0.7235, sd: 0.0031, n_seeds: 3} # what the val re-check must reproduce
+# Test is read only after the team accepts decision 0010 (golden clips in P2's test split).
+decision: docs/decisions/0010-team2-action-test-eligibility.md
+manifest: manifests/meva_windows_v2.jsonl # sha256 pinned in configs/actions/data_gate.yaml
+val_pose_dir: poses/rtmpose-m-v2
+test_pose_dir: poses/rtmpose-m-v2-test # kept apart: train/val folder and its fingerprints unchanged
+golden_events: data/splits/golden_events.csv # the hand-picked event clips (selection: deliberate)
+bootstrap: {n: 2000, seed: 0, level: 0.95} # clip-level bootstrap (windows of a clip are not independent)
+val_recheck_atol: 0.001 # re-scored val probabilities vs the study's val_probs.npz
+# P2's run folders on Drive, each with val_probs.npz and test_probs.npz on manifest v2 (her
+# mvit_train.py format: sample_id, label, probs, classes; same class order). null until the files
+# are there; fusion and the four-model table use every model set here.
+p2_runs:
+  # Mariam's shared Drive folder p2-rgb-actions-mariam (MViTv2-S, Team 1 head blur, seed 0, best
+  # epoch 7, val macro-F1 0.8398 recomputed here). Add it to $DATA_ROOT/runs/ as this name (Drive
+  # shortcut). Delivered 2026-12-13: val_probs.npz only; test_probs.npz still missing.
+  mvitv2_s: runs/p2-rgb-actions-mariam
+  qwen3_vl: null # not delivered
+# Decision 0010 rule 1: the fusion weight is chosen on val and committed before test poses are
+# extracted. Run SEQUENCE fusion (val check only, no test), paste the block it prints here, commit.
+# test-poses, final-eval and fusion on test refuse while this is null.
+fuse_with: mvitv2_s # C1: keypoint + RGB; Qwen3-VL is reported alone (C2)
+# Frozen 2026-12-13 on val only (behavior/actions/val_compare.py, docs/results/p1-val-comparison.md):
+# keypoint weight with the best val macro-F1 per seed; the same 0.5 in every 5-fold clip split.
+frozen_fusion_weights:
+  mvitv2_s:
+    W32-s0: 0.5
+    W32-s1: 0.5
+    W32-s2: 0.5
+out_dir: results/p1-final # one subfolder per launch

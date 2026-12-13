@@ -1,0 +1,26 @@
+# SUPERSEDED (2026-12-08): split v1 study, kept as the record of runs/window-study-r2 and the
+# 2026-12-07 thinning runs. The v2 study is configs/actions/thinning_study_v2.yaml (audit C1).
+# Temporal-thinning study (val only): behavior/actions/{thinning,window_study}.py via
+# notebooks/team2/hz-thinning-study.ipynb. Design, literature and the pre-registered decision rule:
+# docs/results/p1-design-keypoint-action-model.md (D-W4, D-W5). Test is never scored.
+base_config: configs/actions/stgcn_pose.yaml # unchanged: baselines keep the first study's config
+seeds: [0, 1, 2] # every configuration gets the same three seeds (seed 0 baselines already trained)
+probe_points: 8 # central_k keeps this many posed points (= the shortest window)
+out_dir: runs/window-study-r2 # the clean window study's folder: its W*-s0 baselines are reused
+pose_cache_dir: /content/pose-cache # verified local copy of the poses (pose_cache.py)
+
+plan: # variant -> window lengths and training-only thinning (none for the baseline)
+  base:
+    sizes: [8, 16, 32]
+    thinning: null
+  crop: # m consecutive posed points; count and span shrink together, no gaps
+    sizes: [16, 32]
+    thinning: {mode: crop, p: 0.5, min_points: 8}
+  stride: # uniform sampling (Duan et al. 2022); span kept, regular gaps
+    sizes: [16, 32]
+    thinning: {mode: stride, p: 0.5, min_points: 8}
+
+screen: # before training: a variant is trained only if the fill pattern alone says no more about
+  # the class with thinning than without (thinning.pattern_screen), at every window length
+  tolerance: 0.01 # macro-F1 margin for the randomness of one thinning draw per window
+  seed: 0

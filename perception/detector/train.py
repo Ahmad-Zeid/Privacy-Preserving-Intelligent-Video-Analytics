@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import importlib.metadata
 import json
 import random
 import subprocess
@@ -31,6 +32,7 @@ from typing import Any
 
 import yaml
 
+from perception.detector.coco_start import coco_start_weights
 from perception.detector.damage import damage
 from perception.detector.rfdetr_detector import SIZES
 
@@ -68,16 +70,36 @@ def _place(source: Path, target: Path, name: str, hurt: float) -> None:
     cv2.imwrite(str(target), damage(cv2.imread(str(source)), name))
 
 
+def only_classes(
+    coco: dict[str, Any], keep: list[str], rename: dict[str, str] | None = None
+) -> dict[str, Any]:
+    """The same COCO labels with only `keep` classes, renumbered 1..n in that order."""
+    name = {c["id"]: (rename or {}).get(c["name"], c["name"]) for c in coco["categories"]}
+    if missing := sorted(set(keep) - set(name.values())):
+        raise ValueError(f"classes not in the labels: {missing}")
+    new = {n: i + 1 for i, n in enumerate(keep)}
+    anns = [
+        a | {"category_id": new[name[a["category_id"]]]}
+        for a in coco["annotations"]
+        if name[a["category_id"]] in new
+    ]
+    cats = [{"id": i, "name": n, "supercategory": ""} for n, i in new.items()]
+    return coco | {"annotations": anns, "categories": cats}
+
+
 def dataset_view(dataset_dir: Path, view: Path, options: dict[str, Any]) -> Path:
     """The same dataset with some pictures damaged, fewer pictures, or without weak labels.
 
     Options: `damaged_train` / `damaged_valid` is the share of pictures made to look like a bad
     camera (the others are linked, not copied); `min_score` drops training labels SAM 3 was less
     sure about (validation keeps all, so runs stay comparable); `train_images` / `valid_images` keep
-    a random part.
+    a random part; `classes` keeps only these classes, numbered 1.. in this order (the others' boxes
+    are dropped, as if never labeled).
     """
     for split in ("train", "valid"):
         coco = json.loads((dataset_dir / split / "_annotations.coco.json").read_text())
+        if keep := options.get("classes"):
+            coco = only_classes(coco, keep, options.get("rename"))
         limit = options.get(f"{split}_images") or len(coco["images"])
         if limit < len(coco["images"]):
             coco["images"] = random.Random(0).sample(coco["images"], limit)
@@ -99,6 +121,38 @@ def dataset_view(dataset_dir: Path, view: Path, options: dict[str, Any]) -> Path
                 job.result()
         (view / split / "_annotations.coco.json").write_text(json.dumps(coco))
     return view
+
+
+# GPU memory one training picture needs, relative to Medium at 576 px (measured: 4 fit a 16 GB T4)
+SIZE_MEMORY = {"nano": 0.5, "small": 0.75, "medium": 1.0, "base": 1.0, "large": 2.0}
+
+
+def gpu_memory_gb() -> float | None:
+    try:
+        import torch
+    except ImportError:
+        return None
+    if not torch.cuda.is_available():
+        return None
+    return torch.cuda.get_device_properties(0).total_memory / 2**30
+
+
+def fit_batch(cfg: dict[str, Any], gpu_gb: float | None) -> dict[str, Any]:
+    """`batch_size: auto`: as many pictures per step as the GPU holds, same pictures per update.
+
+    The model sees the same `images_per_update` either way, so results match; a bigger GPU takes
+    fewer, larger steps (faster). T4 16 GB: 4 x 4; L40S 48 GB: 8 x 2; A100 80 GB: 16 x 1.
+    """
+    train = dict(cfg["train"])
+    if train.get("batch_size") != "auto":
+        return train
+    per_update = train.pop("images_per_update")
+    need = SIZE_MEMORY[cfg["model"]] * (train.get("resolution", 576) / 576) ** 2
+    fits = (gpu_gb or 14) / 3.5 / need  # no GPU visible: as on a T4
+    batch = 1
+    while batch * 2 <= min(fits, per_update):
+        batch *= 2
+    return train | {"batch_size": batch, "grad_accum_steps": per_update // batch}
 
 
 def run_score(run: dict[str, Any]) -> float | None:
@@ -136,6 +190,7 @@ def _train(cfg: dict[str, Any], dataset_dir: Path, seed: int, out: Path) -> dict
     run_name = f"{cfg['name']}-s{seed}"
     run = {"config": cfg, "seed": seed, "dataset": describe_dataset(dataset_dir)}
 
+    prior_scores, history = {}, []
     run_file, last = out / "run.json", out / "last.ckpt"
     if last.exists():
         old = json.loads(run_file.read_text())
@@ -144,22 +199,60 @@ def _train(cfg: dict[str, Any], dataset_dir: Path, seed: int, out: Path) -> dict
         if "best_val" in old:
             print(f"{out} is already finished")
             return old
+        if (out / "metrics.csv").exists():
+            prior_scores = best_scores(out / "metrics.csv")
+        history = old.get("resume_history", []) + [
+            {
+                "git_commit": old.get("git_commit"),
+                "checkpoint": str(last),
+                "best_val_before_resume": prior_scores,
+            }
+        ]
         print(f"continuing from {last}")
     out.mkdir(parents=True, exist_ok=True)
-    run = {"run_name": run_name, "git_commit": git_commit(), **run}
+    versions = {}
+    for package in ("rfdetr", "torch", "torchvision", "transformers", "wandb"):
+        try:
+            versions[package] = importlib.metadata.version(package)
+        except importlib.metadata.PackageNotFoundError:
+            pass
+    run = {
+        "run_name": run_name,
+        "git_commit": git_commit(),
+        "versions": versions,
+        "resume_history": history,
+        **run,
+    }
     run_file.write_text(json.dumps(run, indent=2) + "\n")
 
     import rfdetr
 
-    model = getattr(rfdetr, SIZES[cfg["model"]])(**cfg.get("model_options", {}))
+    size, options = getattr(rfdetr, SIZES[cfg["model"]]), dict(cfg.get("model_options", {}))
+    if cfg.get("coco_start") is not None:  # each class starts from its COCO row (coco_start.py)
+        coco = json.loads((dataset_dir / "train/_annotations.coco.json").read_text())
+        coco_weights = size(**options).model_config.pretrain_weights
+        start = out / "coco_start.pth"
+        options["pretrain_weights"] = str(
+            coco_start_weights(coco_weights, coco["categories"], cfg["coco_start"], start)
+        )
+    model = size(**options)
+    steps = fit_batch(cfg, gpu_memory_gb())
+    steps["notes"] = {"git_commit": run["git_commit"], "dataset": run["dataset"], "seed": seed}
+    run["resolved_train"] = steps
+    run_file.write_text(json.dumps(run, indent=2) + "\n")
+    print(f"{steps['batch_size']} pictures per step x {steps['grad_accum_steps']} steps per update")
     model.train(
         dataset_dir=str(dataset_dir),
         output_dir=str(out),
         seed=seed,
         resume=str(last) if last.exists() else None,
-        **cfg["train"],
+        **steps,
     )
-    run["best_val"] = best_scores(out / "metrics.csv")
+    current_scores = best_scores(out / "metrics.csv")
+    run["best_val"] = {
+        key: max(prior_scores.get(key, float("-inf")), current_scores.get(key, float("-inf")))
+        for key in prior_scores.keys() | current_scores.keys()
+    }
     run_file.write_text(json.dumps(run, indent=2) + "\n")
     print(json.dumps(run["best_val"], indent=2))
     return run

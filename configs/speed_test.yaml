@@ -1,0 +1,22 @@
+# Is a GPU worth its price for P1's job? Used by perception/speed_test.py (notebook block 0b).
+# Measured once on the GPU in about 10 minutes, then the whole job is predicted from it.
+
+reference: # Colab T4, measured on 2026-12-05/06 (notebook run, labels v4, Medium at 576 px)
+  gpu: Tesla T4
+  sam3_seconds_per_frame: 1.7
+  round_minutes: 7.3 # one training round of Medium on 60 videos per group:
+  round_train_pictures: 3700 # about 3,700 training pictures
+  round_valid_pictures: 900 # and 900 valid pictures scored after it
+
+job: # what is left to do (estimates from 62 training / 15 valid frames per video)
+  frames_to_label: 18500 # 404 more videos; all 584 videos if the earlier labels are not copied
+  train_pictures: 20000 # 324 training videos
+  valid_pictures: 2300 # 149 valid videos, scored after every round
+  rounds: 12 # last run stopped by itself after 8 of 20; 12 leaves room
+
+sam3_frames: 25 # frames timed (after 3 to warm up)
+train_pictures: [320, 960] # two short trainings (after a warm-up): the difference is the time per picture
+scoring_vs_training: 0.35 # scoring a picture runs the model forward only: about 1/3 of training it
+price_per_hour: # USD, on demand, Frankfurt (AWS price list, 2026-12-06)
+  NVIDIA L40S: 2.327 # g6e.xlarge
+  Tesla T4: 0.658 # g4dn.xlarge

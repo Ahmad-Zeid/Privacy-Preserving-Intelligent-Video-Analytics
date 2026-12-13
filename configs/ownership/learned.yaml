@@ -1,0 +1,64 @@
+# Learned ownership models: GRU per pair and pair transformer (behavior/ownership/learned.py,
+# training in behavior/ownership/train.py). Pair features and person_height_m come from
+# configs/ownership/rules.yaml, so the rules and the learned models see the same inputs.
+# Tune on validation data only (synthetic val seed, MEVA val pairs), never on test / golden.
+
+features_clip: # features are clipped to these before the model sees them
+  dist_m: 10.0
+  wrist_m: 2.0
+  obj_motion_m: 3.0
+
+# Inputs for the learned and classic models only (behavior/ownership/pair_inputs.py); the rules,
+# the pipeline and the events are unchanged. enabled: false = the 7 shared pair features only.
+extra_features:
+  enabled: true
+  depth_tol_m: 0.2 # D1: contact counts unless the person stands this far behind the object
+  approach_window_s: 1.0 # D2: approach speed over this window...
+  approach_min_span_s: 0.3 # ...once it spans at least this long
+  bring_window_s: 2.0 # D3: "who brought it" = the object's first seconds in view
+  clip: { foot_dy_m: 2.0, approach_mps: 3.0 }
+
+model:
+  hidden: 32 # GRU hidden size (per pair)
+  d_model: 32 # transformer token size
+  heads: 4
+  layers: 2
+  dropout: 0.1
+
+data:
+  synthetic_train_seed: 0 # validation scenes use configs/ownership/eval.yaml synthetic.val_seed
+  synthetic_train_n: 1000
+  # generator settings; must match eval.yaml synthetic.config (train and validate alike)
+  synthetic_config: configs/ownership/synthetic_realistic.yaml
+  meva_context_s: 3.0 # a MEVA episode starts this long before its activity
+  meva_label: second_half # label MEVA's people on the last frame (last) or the activity's second half
+  cache_dir: outputs/ownership_data
+
+train:
+  seed: 0
+  epochs: 15
+  batch_size: 16 # episodes per step, at most
+  max_cells: 100000 # and at most this many padded frames x people per batch (bounds memory)
+  max_attn_cells: 2000000 # transformer: at most this many labeled frames x (people + 1)^2 per batch
+  lr: 0.002
+  weight_decay: 0.0001
+  grad_clip: 1.0
+  meva_share: 0.5 # MEVA's share of the total loss weight (null: each MEVA episode weighs meva_weight)
+  meva_weight: 1.0 # loss weight of a MEVA episode vs a synthetic one, when meva_share is null
+  select: loss # keep the epoch with the lowest mean validation loss (loss) or best accuracy
+  out_dir: outputs/ownership_models
+
+classic: # logistic regression / gradient boosting baselines (behavior/ownership/classic.py)
+  ema_short_s: 2.0 # moving averages of the pair features over these time constants
+  ema_long_s: 20.0
+  synthetic_every: 10 # one training row set per 10 labeled synthetic frames (1 s); MEVA: all
+  logreg: { C: 1.0, max_iter: 2000 }
+  gbm: { max_iter: 200, learning_rate: 0.1, max_leaf_nodes: 31 }
+
+inference:
+  min_prob: 0.5 # an object gets an owner only when the best person's probability reaches this
+  # (the default; evaluation/team2/ownership_eval.py sweeps configs/ownership/eval.yaml
+  # thresholds on validation and reports the best one per model)
+  switch_hold_s: 0.0 # a new top person replaces an earlier owner only after staying on top this
+  # long (0 = no hold). Stops short wobbles of the model from becoming owner switches, which the
+  # event engine reads as handoffs. Tuned on MEVA val handoffs, never on test.

@@ -1,0 +1,93 @@
+# P1 on Kaggle (Colab unavailable from 2026-12-08). Driver: notebooks/team2/hz-p1-kaggle.ipynb.
+# Logic: behavior/actions/drive_mirror.py. The notebooks and configs are the same as on Colab; only
+# DATA_ROOT changes. On Colab it is the mounted Drive folder; on Kaggle it is a local mirror of that
+# folder (`local_root`/data). Each sequence pulls only what it reads and pushes its outputs back to
+# Drive every `sync_every_s` while it runs, and once more at the end.
+# rclone `copy` only: nothing on Drive is ever deleted, and `never_push` folders are never written.
+# `packed` folders travel as tar shards under packs/<folder>/ (sha256 per file), not file by file.
+local_root: /tmp/p1 # repo, data mirror, pose cache, rclone; outside /kaggle/working (not saved)
+remote: gdrive # rclone remote whose root is the Drive folder faceblind-va/data
+rclone:
+  version: v1.68.2 # linux-amd64 zip from rclone.org, else GitHub, checked against SHA256SUMS; else apt-get
+  flags:
+    - --transfers=16
+    - --checkers=32
+    - --fast-list
+    - --drive-pacer-min-sleep=10ms
+    - --drive-pacer-burst=200
+    - --retries=5
+    - --low-level-retries=20
+sync_every_s: 120 # each pushed path in its own thread: status never waits behind poses
+packed: # Drive accepts a few new files per second: 22k loose pose files took ~4 h (run 20261210-000359)
+  poses/rtmpose-m-v1: {loose: pull} # no packs yet: pulled file by file once (~40 min), packed, pushed
+  meva-data-repo: {loose: pull} # same
+  poses/rtmpose-m-v2: {loose: ignore} # loose files on Drive are a partial upload: data-v2 rebuilds
+  # them (migration ~2 min, extraction resumes from the packs); later sequences pull the packs
+  poses/rtmpose-m-v2-test: {loose: ignore} # written by test-poses (after decision 0010) as packs
+# Kaggle Secrets (Add-ons > Secrets, attached to the notebook). Never printed or written to output.
+secrets:
+  drive_token: RCLONE_DRIVE_TOKEN # JSON printed by `rclone authorize drive`
+  drive_folder: DRIVE_DATA_FOLDER_ID # id of the Drive folder faceblind-va/data
+  github: GH_TOKEN # read access to the repository (not needed with a bundle dataset)
+  client_id: RCLONE_DRIVE_CLIENT_ID # optional: own Google OAuth client (faster than rclone's shared one)
+  client_secret: RCLONE_DRIVE_CLIENT_SECRET # optional
+min_ram_gb: 12
+never_push: # read-only inputs and superseded results
+  - meva-data-repo
+  - manifests # P2's manifests; v2 is pinned by sha256 in data_gate.yaml and reused as is
+  - poses/rtmpose-m-v1
+  - poses/rtmpose-m-pilot
+  - results/p1.0
+  - results/p1.1-pilot
+  - runs/window-study
+  - runs/window-study-r2
+sequences: # pull: Drive -> local before the run; push: local -> Drive during and after it
+  smoke:
+    pull: [meva-data-repo/ANNOTATION_COMMIT.txt]
+    push: [results/kaggle-smoke]
+    min_free_gb: 3
+    gpu: false
+  data-v2: # hz-data-v2.ipynb: no GPU needed (pose_extraction.yaml pose_device: cpu)
+    pull:
+      - meva-data-repo
+      - manifests # P2's manifest v2 (pinned; the gate asserts its sha256)
+      - results/p1.0/manifest # v1 manifest (P1.0's copy)
+      - poses/rtmpose-m-v1
+      - poses/rtmpose-m-v2 # resume: extracted poses from earlier runs' packs
+      - results/data-v2 # earlier gate runs
+    push: [poses/rtmpose-m-v2, results/data-v2, results/p1-driver, wandb]
+    min_free_gb: 15
+    gpu: false
+  visual: # interactive G6 sign-off on the latest gate run (only changed-actor windows are pulled)
+    pull: [meva-data-repo/ANNOTATION_COMMIT.txt, results/data-v2]
+    push: [results/data-v2]
+    min_free_gb: 3
+    gpu: false
+  thinning-checks:
+    pull: [poses/rtmpose-m-v2, results/data-v2, runs/study-v2]
+    push: [runs/study-v2, results/p1-driver, wandb]
+    min_free_gb: 10
+    gpu: true
+  thinning:
+    pull: [poses/rtmpose-m-v2, results/data-v2, runs/study-v2]
+    push: [runs/study-v2, results/p1-driver, wandb]
+    min_free_gb: 10
+    gpu: true
+  # Final evaluation (configs/actions/p1_final.yaml); both refuse to start before decision 0010 is
+  # accepted. test-poses has no resume pull (its folder has no packs before its first push): an
+  # interrupted run re-extracts from the start (~1 h CPU).
+  test-poses:
+    pull: [manifests]
+    push: [poses/rtmpose-m-v2-test, results/p1-driver]
+    min_free_gb: 10
+    gpu: false
+  final-eval: # GPU optional (inference only, minutes); fuses too if p2_runs is set (p1_final.yaml)
+    pull: [poses/rtmpose-m-v2, poses/rtmpose-m-v2-test, runs/study-v2, runs/p2-mvitv2-v2, runs/p2-qwen3vl-v2, results/p1-final]
+    push: [results/p1-final, results/p1-driver]
+    min_free_gb: 10
+    gpu: true
+  fusion: # P2's val check (any time), then fusion on test from final-eval's saved probabilities
+    pull: [runs/study-v2, runs/p2-mvitv2-v2, runs/p2-qwen3vl-v2, results/p1-final]
+    push: [results/p1-final, results/p1-driver]
+    min_free_gb: 5
+    gpu: false

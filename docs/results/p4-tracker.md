@@ -84,6 +84,77 @@ No identity labels exist for this minute, so this is a checked case, not a score
 - **Frozen vs. fine-tuned with stitching:** the frozen model also stays safe in the crowd but misses
   her. The fine-tuned model is what makes stitching work.
 
+## Dec 12: ghost person tracks (found in the end-to-end run)
+
+- **What happened:** the first end-to-end run with every trained model (fine-tuned DINOv2 stitching,
+  Team 2's ownership transformer) on MEVA G331 3:00-4:00. While the woman bent to put her bag down,
+  the detector drew a second, partial box on her for 0.2 s (IoU 0.35 with her real box). ByteTrack
+  gave it its own id (28), seen in one sampled frame. The ownership transformer made 28 the bag's
+  owner; since 28 never came back, the bag was "unattended / abandoned" under a person who does not
+  exist. (The rules baseline kept her as owner.)
+- **Fix:** after stitching, a person id seen for less than `tracking.min_track_seconds.person: 0.5`
+  in the whole clip is removed from tracks.jsonl (`perception/tracking/short_tracks.py`). Not tuned:
+  the shortest event timer is 10 s, so nobody on screen under half a second can matter to an event.
+  On G331 it removed 3 of 16 person ids (25, 28, 29). Afterwards the transformer keeps her as owner:
+  abandoned 191.4-204.1 s, unattended 206.5-238.4 s, attended when she is back at 238.5 s.
+- **Golden B:** no change at all (variant `+drop_ghosts`, same detections, COCO detector): people
+  IDF1 86.5 / HOTA 73.3, bags IDF1 37.5 / HOTA 33.2, the Dec 7 numbers reproduced exactly. In 10 s
+  windows the labeled people are all on screen far longer than 0.5 s.
+
+## Dec 12: golden B with P1's fine-tuned detector (commit `133f92b`)
+
+Same tracker, same golden B, only the detector changed: P1's RF-DETR-M fine-tuned on SAM 3
+pseudo-labels (`checkpoint_best_total.pth`, sha256 `5c7b1b2d3b02...`, 704 px) instead of COCO
+RF-DETR-M. All six golden B clips are in `detector_test.txt`, so the detector never trained on them.
+Re-ID: fine-tuned DINOv2. Full pipeline tracker (`+drop_ghosts`):
+
+| | IDF1 | HOTA | MOTA | recall | precision | IDSW |
+|---|---|---|---|---|---|---|
+| People, COCO detector | 86.5 | 73.3 | 76.9 | 78.5 | 98.4 | 3 |
+| People, fine-tuned detector | **91.6** | **80.4** | **83.8** | 90.1 | 93.6 | 1 |
+| Bags, COCO detector | 37.5 | 33.2 | – | 24.1 | 89.7 | 1 |
+| Bags, fine-tuned detector | **72.8** | **65.3** | 49.4 | 70.7 | 77.3 | 4 |
+
+- **The detector was the bottleneck for bags.** The COCO model found one labeled bag box in four;
+  the fine-tuned one finds seven in ten, and bag IDF1 almost doubles (37.5 -> 72.8). Precision drops
+  (89.7 -> 77.3): it also boxes more things that are not labeled bags.
+- **The bag tweaks matter less now.** They were tuned (Dec 7) to help a detector that kept losing
+  bags. With the new detector, plain ByteTrack already gives bags IDF1 72.1 / HOTA 66.1; the full
+  tracker gives 72.8 / 65.3 (better identity, slightly worse HOTA). Not re-tuned: golden B is a
+  test set, and the difference is within noise for 300 labeled frames.
+- **People:** recall 78.5 -> 90.1 (fewer missed people), precision 98.4 -> 93.6. Re-ID stitching
+  and relinking change nothing on golden B with either detector (10 s windows have no long gaps to
+  bridge); their effect shows on long footage (G331 above).
+- Outputs: `$DATA_ROOT/golden_B/dec12_finetuned/`.
+
+## Dec 13: ids that jump between people, and people lost without leaving (MEVA G506)
+
+- **Found on:** the full pipeline on MEVA `2018-03-07.11-00-01.11-05-01.bus.G506` (test split, never
+  used for training or tuning before; a bus-stop porch with two pillars and a bench). 154 person
+  ids in 5 minutes. A man in red got 3 ids; the man sitting next to his bag got a new id when a
+  woman sat down beside him, so his bag was raised "abandoned" while he sat there.
+- **Why:** ByteTrack matches boxes by position only. (1) When a box changes shape (sitting down,
+  half hidden by a pillar) the person gets a new id at the same spot: 37 of 154 ids started within
+  3 s and half a body height of where another ended. (2) When two people cross, an id can jump to
+  the other person (id 165: a man crouching behind a pillar, then the man in red). Stitching could
+  not repair either: a jumped id holds two people, so it is "on screen together" with both and
+  blocks their joins; and among lookalikes (road workers in yellow vests) the look rule refuses.
+- **Fix** (`perception/tracking/stitch.py`, settings in `tracking.stitch`):
+  - *split*: cut a piece where the mean look of 6 sampled crops before and after drops below 0.3
+    (same person: ~0.9; id 165 at the jump: 0.07);
+  - *near*: join a piece that starts <= 3 s after and <= half a body height from where another
+    ended, if they look at least 0.5 alike (no stranger margin: the place rules out most strangers);
+  - *hand-over*: an overlap of <= 0.5 s is one person's old and new id, not two people.
+  Values set by reasoning (3 s = `lost_track_seconds`; 0.5 and 0.3 between the same-person and
+  stranger similarities measured on G331), not tuned on G506.
+- **Golden B:** no change at all (variants `+handover+near`, `+split`): its 10 s windows have no such
+  cases. So golden B neither confirms nor refutes the gain; the evidence is the long clip below.
+- **G506 after the fix:** the man in red keeps id 109 from 2:01 to 4:50; the bench owner keeps his
+  bag; the false "abandoned" alert is gone (8 events -> 4). 13 cuts, 33 joins; person ids 154 -> 141
+  (most of the rest are small, distant road workers). Every join checked by eye was right.
+- **Caveat:** G506 is no longer unseen for the tracker (I looked at it while fixing). Report the
+  tracker on another clip, and use golden B for numbers.
+
 ## Limits
 
 - 6 windows, 25 people, 18 bags: differences of a few points are noise; bag scores come from 4

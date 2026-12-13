@@ -1,0 +1,50 @@
+# Dataset v2 and its real-data validation gate (P1 audit, docs/results/p1-audit-2026-12-08.md §3).
+# Logic: behavior/actions/{split_v2,pose_migrate,data_gate}.py. Driver: notebooks/team2/hz-data-v2.ipynb.
+# Paths are relative to $DATA_ROOT unless they start with data/ or configs/. Test is never read
+# here for poses or scores.
+dataset:
+  version: v2
+  # The one corrected split for P1 and P2: P2's data/splits at df71769 (first person actor).
+  # v1 (actors[0]) is read from git at its freeze commit, for the invariance check only.
+  splits_v2: data/splits
+  split_v2_commit: df71769
+  splits_v1_ref: a0efef8
+  ann_dir: meva-data-repo/annotation
+  ann_commit: 421841a75577b697c314e952e585aecbb1b99e17 # same pin as configs/actions/meva_exploration.yaml
+  # The one manifest for P1 and P2, written by P2's data/scripts/build_manifest.py from split v2.
+  # If P2 already wrote it, the gate validates it (G3) and uses it; otherwise the gate writes it
+  # with the same script (the v1 manifest next to it is never touched).
+  manifest_v2: manifests/meva_windows_v2.jsonl
+  manifest_v2_version: v2
+  # sha256 of manifest v2 as written on Drive on 2026-12-09 (gate run 20261209-1219xx, P2's
+  # script at split v2). Every later run must read exactly this file (G3 asserts it).
+  manifest_v2_sha256: 69ff8212621b7afafa0ff134bbeece1482b76adc5392265be6c2ceab78b4c705
+  manifest_v1: manifests/meva_windows_v1.jsonl # P2's v1 (or P1.0's copy below), read-only
+  manifest_v1_fallback: results/p1.0/manifest/meva_windows_v1-p1copy.jsonl
+  pose_dir_v1: poses/rtmpose-m-v1 # read-only; superseded windows stay there
+  pose_dir_v2: poses/rtmpose-m-v2 # reused v1 files (identical inputs) + re-extracted windows
+  splits: [train, val]
+  pose_cache_dir: /content/pose-cache # verified local copies (pose_cache.py)
+
+thresholds:
+  min_keypoint_conf: 0.3 # configs/perception.yaml privacy.keypoint_threshold
+  in_box_margin: 0.1 # joints within the person box widened by 10% of its size count as inside
+  # Measured on v1 (2026-12-08): windows posed on a person box have mean keypoint score 0.43-0.67
+  # per class, windows posed on an object box 0.11-0.17. The gate asks every class to sit clearly
+  # in the person range.
+  min_class_median_conf: 0.35
+  low_conf: 0.2 # a window whose mean keypoint score is below this is "probably not a person"
+  max_low_conf_share: 0.05
+  # Amendment 2026-12-10 (before any v2 model result; audit G5): the tail rule gates the windows
+  # whose pose input v2 changed. Unchanged windows are byte-identical to v1 and their boxes are
+  # the annotated person (G1, G3); their tail (doorway occlusion in enter/exit, furniture in
+  # sit/stand) is reported in gate.json, and every one of them stays in the data.
+  low_conf_share_gates: actor_changed
+  min_class_median_confident_joints: 10 # of 17, per posed frame
+  min_class_median_in_box: 0.95
+
+shortcuts:
+  base_config: configs/actions/stgcn_pose.yaml
+  window_frames: [8, 16, 32]
+  seed: 0
+out_dir: results/data-v2 # one subfolder per run (gate.json)

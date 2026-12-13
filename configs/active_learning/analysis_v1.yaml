@@ -1,0 +1,34 @@
+# P2: analysis of the active-learning experiment (perception/active_learning/analysis.py, notebook part f).
+# Reads <runs>/<experiment name>/ on Drive, writes <runs>/<experiment name>/analysis/. Nothing here changes
+# picks or training, so it is kept apart from al_v1.yaml (whose `name` must change if those do).
+
+experiment: configs/active_learning/al_v1.yaml # in the repo: classes, strategies, rounds, seeds
+
+# Results come from golden A only (clean pictures = primary, damaged = secondary). SAM 3-valid mAP appears
+# only as a labeled sanity-check column in results.csv, never in a comparison or a figure.
+pictures: [clean, damaged]
+primary: clean
+
+# The primary comparison (decided before looking at the results): each strategy and the control minus
+# `baseline`, at `frames` training frames, on the `primary` pictures. Every other row of bootstrap.csv
+# (other budgets, damaged pictures, each model minus COCO) is secondary.
+primary_comparison:
+  frames: 60
+  baseline: random
+
+# Paired bootstrap over golden A frames (one frame per clip, so frame = clip). The same resamples are
+# used for both models of a pair, and for every pair. Percentile 95% intervals.
+bootstrap:
+  resamples: 2000
+  seed: 0
+  level: 0.95
+
+# Re-predicted golden A detections must reproduce each seed-0 run's saved scores (run.json) within this,
+# for every class and "all", or the analysis stops (wrong weights, or a changed scoring).
+sanity_tolerance: 0.002
+
+# What each strategy picked (corrected frames) and how its SAM 3 drafts were edited.
+small_area: 1024 # a box is small if w x h < 32 x 32 pixels (COCO's "small")
+edits:
+  match_iou: 0.5 # a draft and a corrected box are the same object at IoU >= this (any class)
+  resized_below: 0.9 # a kept box (same class) whose IoU with its draft is below this was resized

@@ -79,6 +79,7 @@ def track(frames, fps: float, tcfg: dict, embedder):
     """Run one tracker version: [(source frame, id, class, box, conf)] and the stitching joins."""
     from perception.tracking.grouped_bytetrack import GroupedTracker
     from perception.tracking.reid_relink import ReidRelinker
+    from perception.tracking.short_tracks import short_track_ids
     from perception.tracking.stitch import TrackletStitcher
 
     tracker = GroupedTracker(tcfg, fps)
@@ -90,8 +91,8 @@ def track(frames, fps: float, tcfg: dict, embedder):
         stitcher = TrackletStitcher(
             stitch, reid["classes"], reid["min_box_height_px"], fps, embedder
         )
-    out = []
-    for f, frame, det in frames:
+    out, nums = [], []
+    for n, (f, frame, det) in enumerate(frames, 1):
         d = tracker(copy.deepcopy(det))
         if relinker is not None:
             d = relinker(d, frame)
@@ -100,11 +101,24 @@ def track(frames, fps: float, tcfg: dict, embedder):
         if d is not None:
             ids, cls = d.tracker_id.tolist(), d.data["cls"]
             rows = zip(ids, cls, d.xyxy, d.confidence, strict=True)
-            out += [(f, t, c, b, s) for t, c, b, s in rows]
+            rows = [(f, t, c, b, s) for t, c, b, s in rows]
+            out += rows
+            nums += [n] * len(rows)
+    if stitcher is not None:
+        stitcher.solve()
+        pairs = zip(nums, out, strict=True)
+        out = [(f, stitcher.relabel(t, n), c, b, s) for n, (f, t, c, b, s) in pairs]
+        best = {}  # a stitched hand-over can give two boxes of a frame one id: keep the surer one
+        for row in out:
+            if row[:2] not in best or row[4] > best[row[:2]][4]:
+                best[row[:2]] = row
+        out = [row for row in out if best[row[:2]] is row]
+    drop = short_track_ids(((t, c) for _, t, c, _, _ in out), tcfg.get("min_track_seconds"),
+                           tcfg["groups"], fps)  # fmt: skip
+    out = [row for row in out if row[1] not in drop]
     if stitcher is None:
         return out, []
-    remap = stitcher.solve()
-    return [(f, remap.get(t, t), c, b, s) for f, t, c, b, s in out], stitcher.links
+    return out, stitcher.links
 
 
 def run(gt_root: Path, videos_dir: Path, out_dir: Path, config: Path, variants: Path,

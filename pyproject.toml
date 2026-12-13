@@ -25,6 +25,8 @@ perception = [
     "rtmlib>=0.0.13",
     # ByteTrack moved out of supervision (removed in 0.31) into Roboflow's `trackers` (Apache 2.0).
     "trackers>=2.7",
+    "scipy>=1.11",
+    "matplotlib>=3.8", # active-learning figures and recipe-trial curves (perception/active_learning/)
 ]
 # Team 2: action recognition and ownership models.
 behavior = [
@@ -34,6 +36,9 @@ behavior = [
     "transformers>=4.57",           # Qwen3-VL (requires 4.57+)
     "accelerate>=0.26",             # device_map and 4-bit quant support
     "Pillow>=10.0",                 # PIL images for VLM input
+    "rtmlib>=0.0.13",               # P1 pose extraction: same RTMPose as Team 1's tracks
+    "matplotlib>=3.8",              # P1 report figures (behavior/actions/study_report.py)
+    "scikit-learn>=1.5",            # classic ownership baselines (BSD-3)
 ]
 # Team 1: API and end-to-end runner.
 serving = [
@@ -52,6 +57,7 @@ dev = [
     "ruff>=0.6",
     "pre-commit>=3.7",
     "nbstripout>=0.7",
+    "scipy>=1.11",
 ]
 
 [build-system]

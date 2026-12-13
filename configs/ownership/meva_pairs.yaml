@@ -1,0 +1,21 @@
+# Person-object pairs from MEVA object activities (behavior/ownership/meva_pairs.py).
+# MEVA ground-truth boxes become tracks.jsonl (same format as Team 1's), and every object activity
+# gives labeled (person, object) pairs for training and checking the ownership models.
+
+video_fps: 30 # MEVA ground cameras
+sample_fps: 10 # as sample_fps in configs/perception.yaml, so train and deploy see the same rate
+
+# MEVA activity name -> our label. Only activities with a person and an object in their actors.
+activities:
+  person_picks_up_object: pick_up
+  person_puts_down_object: put_down
+  person_carries_heavy_object: carry
+  person_transfers_object: transfer
+
+# MEVA object types kept as objects (types.yml). Vehicles, bicycles and receptacles are not
+# belongings a person leaves or hands over, so their tracks and activities are dropped.
+object_types: [bag, other]
+
+# Other people seen within this many seconds of an activity are listed as distractors
+# (negative pairs for the learned models).
+distractor_context_s: 2.0
