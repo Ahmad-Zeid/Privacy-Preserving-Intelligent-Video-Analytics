@@ -119,8 +119,10 @@ def run(
     if relinker is not None:
         print(f"re-ID gave {len(relinker.links)} lost people their old id back")
     if stitcher is not None:
-        remap = stitcher.solve()
-        rewrite_ids(out, remap)
+        stitcher.solve()
+        rewrite_ids(out, {}, relabel=stitcher.relabel)
+        if stitcher.cuts:
+            print(f"stitching cut {len(stitcher.cuts)} ids where the look changed: {stitcher.cuts}")
         print(f"stitching joined {len(stitcher.links)} track pieces: {stitcher.links}")
     drop = short_track_ids(sightings(out), cfg["tracking"].get("min_track_seconds"),
                            cfg["tracking"]["groups"], src_fps / step)  # fmt: skip
@@ -138,18 +140,28 @@ def sightings(path: Path):
                 yield t["track_id"], t["cls"]
 
 
-def rewrite_ids(path: Path, remap: dict[int, int], drop: set[int] = frozenset()) -> None:
-    """Rewrite tracks.jsonl in place with `remap` ({old id: new id}), removing the tracks whose
-    (new) id is in `drop`; every line stays valid, frames left with no track keep `tracks: []`."""
-    if not remap and not drop:
+def rewrite_ids(path: Path, remap: dict[int, int], drop: set[int] = frozenset(),
+                relabel=None) -> None:  # fmt: skip
+    """Rewrite tracks.jsonl in place with `remap` ({old id: new id}) or `relabel(id, frame)` (frame
+    = line number, from 1), removing the tracks whose (new) id is in `drop`; every line stays valid,
+    frames left with no track keep `tracks: []`. If two boxes of a frame end up with one id (a
+    stitched hand-over), the more confident one is kept."""
+    if not remap and not drop and relabel is None:
         return
     tmp = path.with_suffix(path.suffix + ".tmp")
     with open(path, encoding="utf-8") as src, open(tmp, "w", encoding="utf-8") as dst:
-        for line in src:
+        for n, line in enumerate(src, 1):
             rec = json.loads(line)
             for t in rec["tracks"]:
-                t["track_id"] = remap.get(t["track_id"], t["track_id"])
-            rec["tracks"] = [t for t in rec["tracks"] if t["track_id"] not in drop]
+                tid = t["track_id"]
+                t["track_id"] = relabel(tid, n) if relabel else remap.get(tid, tid)
+            best = {}
+            for t in rec["tracks"]:
+                if t["track_id"] not in drop:
+                    old = best.get(t["track_id"])
+                    if old is None or t.get("score", 0) > old.get("score", 0):
+                        best[t["track_id"]] = t
+            rec["tracks"] = [t for t in rec["tracks"] if best.get(t["track_id"]) is t]
             dst.write(TracksFrame.model_validate(rec).model_dump_json(exclude_none=True) + "\n")
     os.replace(tmp, path)
 

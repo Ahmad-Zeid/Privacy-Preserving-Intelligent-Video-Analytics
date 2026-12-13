@@ -23,10 +23,21 @@ variants:
     tracking: { stitch: { enabled: false }, reid: { enabled: true }, min_track_seconds: null }
     reid_weights: finetuned
   +stitch_frozen: # + offline stitching with the frozen model
-    tracking: { min_track_seconds: null }
+    tracking:
+      min_track_seconds: null
+      stitch: { max_overlap_seconds: 0.0, near: { enabled: false }, split: { enabled: false } }
     reid_weights: frozen
   +stitch_finetuned: # + offline stitching with the fine-tuned model (the pipeline's tracker to Dec 11)
-    tracking: { min_track_seconds: null }
+    tracking:
+      min_track_seconds: null
+      stitch: { max_overlap_seconds: 0.0, near: { enabled: false }, split: { enabled: false } }
     reid_weights: finetuned
-  +drop_ghosts: # + people seen < 0.5 s in the whole clip are dropped: the pipeline's tracker
+  +drop_ghosts: # + people seen < 0.5 s in the whole clip are dropped (the pipeline's tracker to Dec 12)
+    tracking:
+      stitch: { max_overlap_seconds: 0.0, near: { enabled: false }, split: { enabled: false } }
+    reid_weights: finetuned
+  +handover+near: # + short overlaps are hand-overs; join a piece that starts where another ended
+    tracking: { stitch: { split: { enabled: false } } }
+    reid_weights: finetuned
+  +split: # + cut a piece where its look changes (an id that jumped): the pipeline's tracker
     reid_weights: finetuned
