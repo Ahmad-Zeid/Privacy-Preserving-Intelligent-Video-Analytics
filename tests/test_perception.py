@@ -48,6 +48,23 @@ def test_head_box_falls_back_to_top_of_person_when_no_head_joint():
     assert box[0] == person[0] and box[2] == person[2] and box[1] == person[1]  # full width, top
 
 
+def test_small_person_also_gets_top_of_box_blurred():
+    kpts, scores, person = _person(head_xy=(100.0, 120.0))  # pose puts the "head" mid-body
+    person = person / 4  # 50 px tall: below small_person_height_px
+    kpts = kpts / 4
+    box, _ = head_box(kpts, scores, person, PRIV)
+    frac = PRIV["head_box"]["fallback_top_fraction"]
+    top = [person[0], person[1], person[2], person[1] + frac * 50]
+    assert _contains(box, top)
+
+
+def test_tall_person_keeps_the_pose_head_box_only():
+    kpts, scores, person = _person()  # 200 px tall: above small_person_height_px
+    box, _ = head_box(kpts, scores, person, PRIV)
+    rule_off = {**PRIV, "head_box": {**PRIV["head_box"], "small_person_height_px": 0}}
+    np.testing.assert_allclose(box, head_box(kpts, scores, person, rule_off)[0])
+
+
 def test_stray_head_joint_does_not_inflate_box():
     kpts, scores, person = _person()
     normal, _ = head_box(kpts, scores, person, PRIV)

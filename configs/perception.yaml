@@ -99,6 +99,7 @@ privacy:
     size_vs_joint_span: 2.5 # ... and >= this x spread of the head joints
     size_vs_person_height: 0.15 # ... and >= this x person box height
     fallback_top_fraction: 0.3 # no head joint found: blur this top fraction of the person box
+    small_person_height_px: 100 # person box shorter than this (head < ~15 px): blur that top part too, pose or not
   blur:
     pixelate_blocks: 4 # shrink the head to N x N pixels first (destroys detail)
     gaussian_sigma: 6

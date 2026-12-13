@@ -25,18 +25,21 @@ the way our pipeline blurs it? How much accuracy does blurring cost?
 | ImageNet OSNet, no MEVID training | visible | 0 | 4.0 | 10.4 | 5.8 | 1.1 |
 | OSNet fine-tuned | visible | 12 | 24.1 | 45.9 | 33.3 | 5.3 |
 | OSNet fine-tuned | visible | 9 | 23.1 | 43.7 | 31.7 | – |
-| OSNet fine-tuned | **blurred** | 9 | **15.8** | **36.7** | **23.1** | – |
+| OSNet fine-tuned | **blurred** | 9 | 15.8 | 36.7 | 23.1 | – |
+| OSNet fine-tuned | **blurred** | 12 | **16.7** | **39.6** | **24.7** | **2.0** |
 
 Epoch-9 rows are the test scores logged every 3 epochs (monitoring only, no model was selected on
-them). The blurred run was stopped by Colab after epoch 9, so the fair comparison is epoch 9 vs 9;
-the visible run gained only 1 mAP point from epoch 9 to 12.
+them). The blurred run stopped after epoch 9 and was resumed from its epoch-9 checkpoint on Dec 12
+(same code `ac423c9`, same config, optimizer and schedule state restored) to finish all 12 epochs, so
+the 12 vs 12 comparison is now complete.
 
 ## What it shows
 
 - Fine-tuning on MEVID multiplies mAP by 6 (4.0 → 24.1).
-- **Blurring heads costs about 7 mAP points (23.1 → 15.8) and 7 Rank-1 points**, but the blurred model
-  is still about 4 times the untrained baseline: it re-identifies people without faces.
-- Changed outfit stays near the floor (5.3% mAP), as in the MEVID paper: re-ID is for reconnecting a
+- **Blurring heads costs about 7 mAP points** after full training (24.1 → 16.7 at 12 epochs; 23.1 →
+  15.8 at 9) and about 6 Rank-1 points (45.9 → 39.6), but the blurred model is still about 4 times the
+  untrained baseline: it re-identifies people without faces.
+- Changed outfit stays near the floor (5.3% mAP visible, 2.0% blurred), as in the MEVID paper: re-ID is for reconnecting a
   person within one video, not across outfit changes.
 
 ## Findings on the way
@@ -83,6 +86,56 @@ common detection practice; the size split above allows both readings.
 **Limits:** the 15%-of-box head is an approximation, wrong for sitting or bending people; its shape
 differs from the blur box, which is why the strict 80% rule counts many found people as missed. One
 detector setting, one pass over 100 frames.
+
+## Small-person blur (Dec 12)
+
+**Problem found above:** most missed heads are tiny (< 10 px). On small people the pose model often
+finds "head" joints in the wrong place, so the existing fallback (blur the top of the box when no head
+joint is found) never triggers and the blur lands beside the head.
+
+**Change:** for a person box shorter than `small_person_height_px: 100` (head under ~15 px), the blur
+box is the union of the pose head box and the top 30% of the person box (`fallback_top_fraction`).
+Taller people are unchanged. Code `perception/privacy/head_box.py`, config `configs/perception.yaml`,
+tests in `tests/test_perception.py`. The 100 px cut is a fixed rule from head size, not tuned on golden A.
+
+Same evaluation, same detector (COCO RF-DETR medium), commit `70ee27b`:
+
+| Missed heads | Before (`6dfcd63`) | After (`70ee27b`) |
+|---|---|---|
+| Found by the detector, ≥ 50% rule (544) | 11.6% (9.2–14.5) | **7.4%** (5.4–9.9) |
+| Found by the detector, ≥ 80% rule (544) | 39.0% (35.0–43.1) | **18.9%** (15.9–22.4) |
+| All people, ≥ 50% rule (750) | 28.9% (25.8–32.3) | 25.5% (22.5–28.7) |
+| Never found by the detector (206) | 74.8% | 73.3% |
+
+By head size (≥ 50% rule): under 10 px 38.6% → 35.0%, 10–20 px 18.6% → 13.2%, 20 px and over
+18.1% → 17.4%.
+
+**Caveat:** the reference head is the top 15% of the person box and the new blur covers the top 30% of
+small people's boxes, so part of the gain comes from the blur matching the reference's shape. Hand-drawn
+head boxes would remove this doubt. People the detector never finds still get no blur, so detection
+recall stays the main lever.
+
+## With the fine-tuned detector (Dec 13)
+
+Same evaluation with P1's fine-tuned RF-DETR medium (`checkpoint_best_total.pth`, run
+`rfdetr-m-pipeline-final-v1-s0`, set with `FACEBLIND_DETECTOR_WEIGHTS`) and the small-person blur,
+commit `e5181ad` (the result file now records which detector ran):
+
+| Missed heads, ≥ 50% rule | COCO, before | COCO + small-person blur | **Fine-tuned + small-person blur** |
+|---|---|---|---|
+| All people (750) | 28.9% (25.8–32.3) | 25.5% (22.5–28.7) | **7.5%** (5.8–9.6) |
+| Found by the detector | 11.6% of 544 | 7.4% of 544 | **5.7%** of 704 (4.2–7.6) |
+| Never found by the detector | 74.8% of 206 | 73.3% of 206 | 34.8% of 46 |
+
+Under the strict ≥ 80% rule: all people 51.2% → 35.7% → **18.0%** (15.4–20.9). By head size (≥ 50%
+rule): under 10 px 6.4%, 10–20 px 5.4%, 20 px and over 12.9%.
+
+**What it shows:** the fine-tuned detector finds 704 of 750 people (94%, up from 73%), and found people
+get blurred, so the share of all heads left visible drops from about 1 in 3.5 to about 1 in 13. This
+confirms that detection recall was the main privacy lever. Larger heads (≥ 20 px) are now missed more
+often than small ones under this proxy; their pose head box is narrower than the full-width 15% band,
+so part of this is the proxy's shape rather than a visible face. Worth checking by eye on the
+end-to-end clips.
 
 ## Next
 

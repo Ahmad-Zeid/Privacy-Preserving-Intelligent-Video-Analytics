@@ -49,7 +49,13 @@ def head_box(
     )
     s = min(s, 0.6 * max(bw, bh))  # a head is never bigger than about half the person
     # Face joints sit off-centre when the head is turned, so pad on all sides (more above).
-    return np.array([cx - 0.7 * s, cy - 0.8 * s, cx + 0.7 * s, cy + 0.6 * s]), True
+    box = np.array([cx - 0.7 * s, cy - 0.8 * s, cx + 0.7 * s, cy + 0.6 * s])
+    # Small people (far from the camera): pose often puts the head in the wrong place, so also blur
+    # the top of the person box, as with no head joint. Golden A: most missed heads are < 10 px.
+    if bh < hb.get("small_person_height_px", 0):
+        top = np.array([x1, y1, x2, y1 + hb["fallback_top_fraction"] * bh])
+        box = np.concatenate([np.minimum(box[:2], top[:2]), np.maximum(box[2:], top[2:])])
+    return box, True
 
 
 def clip_box(box: np.ndarray, width: int, height: int) -> np.ndarray | None:
