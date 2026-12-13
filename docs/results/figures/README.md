@@ -60,9 +60,12 @@ Added 2026-12-13, final report (`docs/results/p1-final-results.md`), generator `
 | `p1_golden_d5.png` | `f0d3be32818f437a90c94871c65e18de13232638cd9c2cb69feee682e2ccc088` |
 | `p1_throughput.png` | `d6c3d9a6317214ee765c5c1776c14476b1c83b5905c627ab8fbc41a31f3b4853` |
 | `p1_system_architecture.png` | `8e7b186f243e5f900cc454594dc9ec50681f42c98470b7a94a3223cf7e622b58` |
+| `p2_data_size_ablation.png` | `937ebf812bd3e9abdcf67b4f19cf54133d5092615db5e19b271204263feac575` |
 
 Regenerate (seconds, CPU) from a local copy of the study's run folders on Drive:
 
 ```bash
 uv run --extra behavior python -c "from behavior.actions.study_report import figures; figures('<study copy>', 'docs/results/figures')"
 ```
+
+`p2_data_size_ablation.png`: `uv run --extra behavior python -m evaluation.team2.p2_data_size --root <DATA_ROOT copy> --out OUT --figure` (P2's `35pct-4ep` and final run folders; see `p1-final-results.md` §4a).
