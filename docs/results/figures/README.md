@@ -24,6 +24,24 @@ SHA-256 of the reported versions (200 dpi, matplotlib 3.11.2):
 | `p1_fig3_person_height.png` | `2cede751713e3ae093ae71caf868d37f0e816723041f41786942fb39792a1c1a` |
 | `p1_fig4_crop_tradeoff.png` | `8fefdebcdbabe1a6c05275c97b28ab64d0be53c1c404a36e167a0d59c9fd0d61` |
 
+Added 2026-12-13 (val only; `docs/results/p1-val-comparison.md`, `p1-real-data-validation.md`):
+
+| File | Generator | Data | Shows |
+|---|---|---|---|
+| `val_models_macro_f1.png` | `behavior/actions/val_compare.py` `figures` | `val_probs.npz` of W32-s{0,1,2} and P2's MViTv2-S | val macro-F1 of keypoint, RGB and out-of-fold fusion per seed, 95 % clip-bootstrap intervals |
+| `val_models_per_class.png` | same | same | per-class val recall of the three models (mean of 3 seeds) |
+| `val_models_by_height.png` | same | same | val macro-F1 per person-height bin, keypoint vs RGB |
+| `detector_box_shift.png` | `evaluation/team2/track_shift.py` `figures` | Team 1 tracks 20261212-133f92b, 9 val clips; W32-s0 | W32-s0 macro-F1 on the same windows from MEVA boxes vs Team 1 tracks |
+| `team1_person_recall_by_height.png` | same | Team 1 tracks vs MEVA `geom.yml`, 9 val clips | person recall per box-height bin |
+
+| File | SHA-256 |
+|---|---|
+| `val_models_macro_f1.png` | `808e236513062c1d18516c80b2c9e8ae2f873b078caa978f76e5a28c12dedd30` |
+| `val_models_per_class.png` | `d263fcc87835007c2189487a436c0b4968758b40a9344ff03401b123eec998e8` |
+| `val_models_by_height.png` | `95a79d432914f4ef452147f6cfd532525cc748c7dd05ac6e335121a9fe6cbb06` |
+| `detector_box_shift.png` | `f5fba013d6bdf2ea314056e70af6429ce7acc7f370008adeb3ee462e9f10c9e4` |
+| `team1_person_recall_by_height.png` | `66a2e1f861d72bd5fdb2434c184a351940bb9f36610e8830bb8eeda11ba83e51` |
+
 Regenerate (seconds, CPU) from a local copy of the study's run folders on Drive:
 
 ```bash
