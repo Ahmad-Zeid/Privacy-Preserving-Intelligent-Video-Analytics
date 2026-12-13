@@ -1,0 +1,42 @@
+# Real-data event evaluation on MEVA validation clips (evaluation/team2/meva_events.py) and the
+# detector-box shift diagnostic (evaluation/team2/track_shift.py). Validation only: never test or
+# golden clips (decision 0010).
+
+video_fps: 30 # MEVA ground cameras; MEVA activity frames are indices in this frame rate
+
+# MEVA activities that independently label an event indicator (configs/indicators.yaml keys).
+# These are MEVA's own annotations, not produced by any rule being evaluated. They are rare
+# (person_abandons_package: 1 in 1,217 annotated clips checked). MEVA has no label for unattended
+# objects, object left in zone, restricted-zone entry or loitering: those predictions are counted
+# and reported, never scored. A clip's absence of a label scores predictions of that type there as
+# false positives only for the types listed here.
+true_events:
+  person_transfers_object: handoff
+  person_steals_object: taken_by_non_owner
+  person_abandons_package: abandoned_object
+
+# Ground-truth tracks for the same clips: behavior/ownership/meva_pairs.py (configs/ownership/
+# meva_pairs.yaml: MEVA boxes of persons and kept object types, sampled at 10 fps).
+
+# Box matching between Team 1 tracks and MEVA ground-truth boxes.
+match_iou: 0.5
+# MEVA object types compared with Team 1's bag classes (backpack, handbag, suitcase).
+gt_bag_types: [bag]
+# Person box heights (px) for detection recall by size, as the person-size analysis bins.
+height_edges_px: [50, 100, 200]
+# A ground-truth window is paired with a Team 1 person track when that track matches the actor's
+# box (IoU >= match_iou) on at least this share of the window's frames where the actor has a box.
+window_match_share: 0.5
+
+# Clips Team 1 delivered for validation (docs/integration/team2-required-tracks.md, V01-V09:
+# the integration clip and the smallest diagnostic set, chosen before any measurement).
+clips:
+  - 2018-03-15.15-40-01.15-45-01.school.G328 # V01
+  - 2018-03-05.13-15-01.13-20-01.bus.G331 # V02
+  - 2018-03-15.15-45-00.15-50-00.school.G424 # V03
+  - 2018-03-15.15-35-06.15-40-06.hospital.G341 # V04
+  - 2018-03-15.15-15-00.15-20-00.school.G299 # V05
+  - 2018-03-15.15-10-00.15-15-00.school.G423 # V06
+  - 2018-03-15.15-05-00.15-10-00.bus.G508 # V07
+  - 2018-03-15.15-00-00.15-05-00.school.G424 # V08
+  - 2018-03-15.15-30-00.15-35-00.school.G638 # V09

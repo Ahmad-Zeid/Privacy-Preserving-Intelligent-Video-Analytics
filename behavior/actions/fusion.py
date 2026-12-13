@@ -11,6 +11,14 @@ Samples only one model scored are dropped and counted, and both single models ar
 same matched samples as the fusion, so the comparison is fair. The weight is chosen on val only.
 Rows a model flags `empty` (no skeleton; uniform probabilities) count as that model abstaining
 (wrong) in its single-model score; in the fusion they add nothing, so the other model decides.
+
+In the pipeline (behavior.run --rgb-scores) the same weighted average is applied per person and
+time: `fuse_action_scores` pairs each keypoint score with the RGB score of the same person track at
+the nearest time (within `tol_s`), with the weight frozen on val in configs/actions/p1_final.yaml
+(`pipeline_weight`; refused while it is not frozen). Per-person scores travel as JSONL, one line
+per scored window: {"track_id": 3, "t": 12.4, "probs": {"<class>": p, ...}}
+(`write_action_scores` / `read_action_scores`), so P2's RGB inference can hand its scores over
+without either side importing the other's model code.
 """
 
 from __future__ import annotations
@@ -102,6 +110,79 @@ def run(dir_a: Path, dir_b: Path, out: Path) -> dict:
     out.mkdir(parents=True, exist_ok=True)
     (out / "fusion.json").write_text(json.dumps(res, indent=2))
     return res
+
+
+# ------------------------------------------------------------------ pipeline (per person, per time)
+
+ActionScores = dict[int, list[tuple[float, dict[str, float]]]]  # as behavior.actions.predict
+
+
+def write_action_scores(scores: ActionScores, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        for pid, seq in sorted(scores.items()):
+            for t, probs in seq:
+                f.write(json.dumps({"track_id": int(pid), "t": float(t), "probs": probs}) + "\n")
+
+
+def read_action_scores(path: Path) -> ActionScores:
+    out: ActionScores = {}
+    for n, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        probs = {str(k): float(v) for k, v in r["probs"].items()}
+        _check_probs(np.array([list(probs.values())]), f"{path}:{n}")
+        out.setdefault(int(r["track_id"]), []).append((float(r["t"]), probs))
+    for seq in out.values():
+        seq.sort(key=lambda x: x[0])
+    return out
+
+
+def fuse_action_scores(a: ActionScores, b: ActionScores, w: float, tol_s: float) -> ActionScores:
+    """w * a + (1 - w) * b per person track, each score of `a` paired with the score of `b` for the
+    same person nearest in time (at most `tol_s` away). A window only one model scored keeps that
+    model's probabilities (the other abstains, as `empty` rows offline). Both must use the same
+    classes."""
+    if not 0.0 <= w <= 1.0:
+        raise ValueError(f"fusion weight {w} is not in [0, 1]")
+    out: ActionScores = {}
+    for pid in sorted(set(a) | set(b)):
+        sa, sb = a.get(pid, []), b.get(pid, [])
+        used = set()
+        tb = np.array([t for t, _ in sb], dtype=float)
+        for t, pa in sa:
+            j = int(np.argmin(np.abs(tb - t))) if len(tb) else -1
+            if j >= 0 and abs(tb[j] - t) <= tol_s:
+                pb = sb[j][1]
+                if set(pa) != set(pb):
+                    raise ValueError(
+                        f"person {pid}: class lists differ {sorted(pa)} vs {sorted(pb)}"
+                    )
+                used.add(j)
+                fused = {c: round(w * pa[c] + (1.0 - w) * pb[c], 4) for c in pa}
+                out.setdefault(pid, []).append((t, fused))
+            else:
+                out.setdefault(pid, []).append((t, dict(pa)))
+        for j, (t, pb) in enumerate(sb):
+            if j not in used:
+                out.setdefault(pid, []).append((t, dict(pb)))
+        out[pid].sort(key=lambda x: x[0])
+    return out
+
+
+def pipeline_weight(final_cfg: dict, run: str) -> float:
+    """The frozen weight of keypoint run `run` with P2's `fuse_with` model (decision 0010 rule 1:
+    chosen on val and committed). Refuses while it is not frozen: no default weight exists."""
+    name = final_cfg["fuse_with"]
+    w = ((final_cfg.get("frozen_fusion_weights") or {}).get(name) or {}).get(run)
+    if not isinstance(w, int | float):
+        raise PermissionError(
+            f"no frozen fusion weight for {run} with {name} in configs/actions/p1_final.yaml "
+            "(frozen_fusion_weights); run the val check (SEQUENCE fusion) and commit its weights "
+            "first"
+        )
+    return float(w)
 
 
 def main(argv: list[str] | None = None) -> None:

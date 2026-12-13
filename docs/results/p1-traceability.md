@@ -15,7 +15,31 @@ Status values:
 - **reported**: final seeds, test split
 - **blocked**
 
-## Current status (2026-12-11; supersedes the per-row Status column below, kept as history)
+## Current status (2026-12-13; supersedes the 2026-12-12 table and the per-row Status column below)
+
+"Real" = run on MEVA data with results on disk / Drive; "synthetic" = code and CPU tests only.
+Test numbers wait for decision 0010: approved by P1 only (P2, P3, golden owner, Team 1 pending).
+Its rule 1 (fusion weight frozen on val and committed) is **met** since a01e56c.
+
+| ID | Real evidence | Not done / synthetic only | Waiting on |
+|---|---|---|---|
+| A1 pose extraction | train + val, 27,436 windows; Team 1's tracks carry RTMPose-m body7 keypoints on 100 % of person boxes (same model, input size and threshold as P1) | test poses | 0010 accepted |
+| A2 same pose model as Team 1 | settings identical (`run.json` of Team 1 run 133f92b); detector-box shift measured: W32-s0 macro-F1 0.740 → 0.502 on 64 paired val windows (drop 0.238, CI 0.070–0.369), 0.650 → 0.387 over all 110 (`p1-real-data-validation.md` §3) | — | — |
+| A3 keypoint model | W32 base frozen, 3 seeds, val 0.7235 ± 0.0031 | — | — |
+| A6 test macro-F1, per class | — | `final_eval.py` ready; refuses until 0010 is accepted | 0010 approvals |
+| A7 / C2 model table | val: keypoint 0.7235 ± 0.0031, MViTv2-S (blurred) 0.8398, fusion 0.8574 ± 0.0012 out-of-fold, all on the same 5,120 windows (`p1-val-comparison.md`) | test table; Qwen3-VL row | P2's `test_probs.npz` and Qwen3-VL run; 0010 |
+| A8 three seeds | val for every seed | test per seed | 0010 |
+| B1 person size | val per bin for keypoint and RGB: < 50 px 0.239 vs 0.603 … ≥ 200 px 0.782 vs 0.861; Team 1 person recall by height (0.34 under 50 px) | test per bin | 0010 |
+| C1 late fusion | **weight frozen: 0.5 per seed** (val; same in all 5 clip folds); val fusion − RGB +0.017 (CI 0.007–0.026) | test; fusion inside the pipeline on real tracks (`--rgb-scores`, synthetic tests only) | 0010; P2's per-person RGB scores on tracks |
+| C3 privacy gap | val: RGB − keypoint +0.118 (paired CI 0.102–0.141), 0.36 under 50 px, 0.08 at ≥ 200 px | test | 0010 |
+| Blur / data-size ablation | P2 only, split v1, 35 % of train: blur costs 0.044 (her branch `mariam/mvit-actions`, Dec 7) | not on split v2 | P2 |
+| D1–D4 event engine | ran end to end on Team 1's real tracks (9 val clips × 2 ownership models) with W32 scores in every event's evidence, no fallback, outputs contract-valid; 4 of 7 indicators fire on real data | zone indicators only synthetic (no MEVA zone files) | zone files for the demo cameras |
+| D5 rules on GT | P3: 265 val clips, handoff F1 rules 0.38 / transformer 0.435; here 9 clips: transformer 1/6 handoffs, rules 0/6 | abandoned / unattended / zone types have no MEVA labels | golden events |
+| D6 Team 1 tracks | 9 val clips: steal found (1/1, both ownership models), 0/6 handoffs; transformer raises 30 abandoned + 15 unattended on fragmented bag tracks (unscored: no labels) | golden clips (G330, G331 Golden C) | Team 1 tracks for golden C; golden event labels |
+| Throughput | Team 2 stage, laptop CPU: 15× real time with transformer + W32, 203× rules only | RGB per-person cost | P2's per-person scorer |
+| X3 W&B | 13 offline runs on Drive | not synced | W&B key |
+
+## Current status (2026-12-12, history)
 
 "Real" = run on MEVA data (dataset v2, split df71769) with results on Drive; "synthetic" = code and
 CPU tests on generated data only. Test numbers wait for decision 0010 (approved by P1 only) and its
@@ -32,11 +56,11 @@ rule 1 (fusion weight frozen on val first), enforced by `final_eval.require_froz
 | A7 keypoint vs RGB table | keypoint side on val | table not filled; Dec 6 gate missed | Mariam's v2 probabilities |
 | A8 three seeds | W32 base seeds 0, 1, 2 (val) | test per seed | 0010 + rule 1 |
 | B1 person size | val, bins fixed on train (< 50 px: 0.24 … ≥ 200 px: 0.78) | test per bin | 0010 + rule 1 |
-| C1 late fusion | — | `fusion.py`, `run_fusion`, `check_p2_val` (synthetic tests) | Mariam's val/test probabilities |
+| C1 late fusion | — | `fusion.py`, `run_fusion`, `check_p2_val` offline; in the pipeline `behavior.run --rgb-scores` fuses per person and time at the frozen weight, refused until it is frozen (synthetic tests) | Mariam's val/test probabilities; her per-person RGB scores in the pipeline |
 | C2 four-model table | — | `run_fusion` reports each P2 model on matched windows (synthetic) | Mariam (MViTv2-S, Qwen3-VL) |
 | C3 privacy gap | — | — | C2 |
-| D1–D4 event engine | frozen checkpoint runs inside `behavior.run`; outputs pass `contracts.validate`; `--ownership-model` runs P3's learned/classic ownership in place of the rules (2026-12-12) | events checked on fixtures and a synthetic scene only | real tracks; P3's selected ownership checkpoint |
-| D5 rules on ground truth | — | `meva_pairs.py` + scorer exist (Tia's) | golden events (Nour), Tia's run |
+| D1–D4 event engine | W32-s0 and P3's pair transformer (`transformer-s0/model.pt`, sha256 cc3e8fd1…, threshold 0.3, hold 0.5 s from `configs/ownership/pipeline.yaml`) run together in `behavior.run`, no fallback (checked with warnings as errors); outputs pass `contracts.validate` | seven-indicator scenario check (`evaluation.team2.event_scenarios`, 160 synthetic val scenes, commit 096f171): events with rules / transformer ownership vs with the scripted ownership, micro F1 0.839 / 0.842, macro 0.633 / 0.684; two engine fixes from it (below) | real tracks |
+| D5 rules on ground truth | handoff on MEVA val GT tracks (P3's run with this engine; 96 transfers, 265 clips, ±2 s, one seed): rules P 0.587 R 0.281 F1 0.38; transformer at 0.3 / 0.5 s P 0.320 R 0.677 F1 0.435 (`switch_hold_sweep_val.json`, Drive). MEVA has no abandon / steal labels, so the other indicators have no real GT | — | golden events (Golden C, `evaluation/team2/GOLDEN_EVENTS.md`); rerun after the engine fixes needs the MEVA annotation pack |
 | D6 event F1, GT and Team 1 tracks | — | — | Team 1 tracks, golden events |
 | X1 no tuning on test/golden | no test file read by any run (`eval_test: false`, verified) | — | — |
 | X2 design doc + review | doc written and updated with results | teammate comment not recorded | Tia |
@@ -118,3 +142,5 @@ rule 1 (fusion weight frozen on val first), enforced by `final_eval.require_froz
 - 2026-12-11: thinning study on v2 complete (Kaggle `20261211-113443`, 11 runs): **W32 base selected and frozen** by D-W5 (val macro-F1 0.7235 ± 0.0031, 3 seeds; `configs/actions/p1_final.yaml`). A3 and A8 reach **full run, 3 seeds (val)**; B1 has val numbers per height bin (< 50 px: 0.24). Crop thinning dropped at screening (−0.013 original, no gain on full windows); full-window proxy drops the model to 0.40 (pick_up/put_down ≈ 0). Results: `p1-thinning-study-v2.md`. Test evaluation prepared, not run: `final_eval.py`, `hz-test-poses` / `hz-final-eval` (driver sequences `test-poses`, `final-eval`), refused until decision 0010 is accepted; fusion reads P2's `mvit_train.py` probs format. GPU resume fix `db6824c`.
 - 2026-12-11 (later): decision 0010 approved by @HananZ29 (approvals table in the decision; others pending). Real val files of W32-s{0,1,2} verified (`study_report.verify_runs`: every number recomputed from `val_probs.npz`). Report figures drawn by `study_report.figures`; kept on Drive `results/p1-figures/` and locally (`docs/results/figures/README.md`), not in this repository's git (CI blocks `.png`). Event engine checked with the frozen checkpoint (loads, scores, evidence, contract-valid outputs). Fusion split into its own step (`run_fusion`, from saved test probabilities; `check_p2_val` on val any time) for both P2 models (`p2_runs`: MViTv2-S, Qwen3-VL); driver sequence `fusion` (`hz-fusion`). matplotlib added to the `behavior` extra for the figures.
 - 2026-12-11 (night): "Current status" table added (real vs synthetic per requirement). Test-pose extraction and test scoring now also require decision 0010 rule 1: the fusion weight with MViTv2-S chosen on val and committed (`frozen_fusion_weights` in `p1_final.yaml`, block printed by `hz-fusion`). W&B: 13 offline runs on Drive, not synced.
+- 2026-12-12: P3's ownership checkpoint verified (sha256 matches `team2-ownership.md`) and run with the frozen W32-s0 model in `behavior.run`. Seven-indicator synthetic scenario check added (`evaluation/team2/event_scenarios.py`, val seed only; scripted ownership as reference, so it measures ownership effects with the engine fixed, not real accuracy). It found two engine faults, fixed with regression tests: a passer-by next to the new owner after a handoff raised taken_by_non_owner; and tracks missing for 1–3 s (bags detected in bursts) ended unattended stretches and zone stays, so unattended almost never fired and abandoned fragmented (now `defaults.max_track_gap_s` = tracker `lost_track_seconds`, 3 s). Remaining, not changed: when the giver is not detected during an exchange, a handoff is reported as taken_by_non_owner (observability limit). Late fusion usable in the pipeline (`--rgb-scores`, frozen weight only). Golden event label format written for Golden C. Nothing retrained; test and golden untouched.
+- 2026-12-13: P2 delivered MViTv2-S on split v2 (val only; no commit hash, one seed, no test probs). Checked against ours (5,120 / 5,120 windows, labels and class order identical), compared on val (`val_compare.py`, `p1-val-comparison.md`) and **fusion weight frozen at 0.5 per seed** (decision 0010 rule 1). Team 1's val tracks (run 133f92b, 9 clips) validated, matched to MEVA boxes, and run through the full Team 2 stage with W32-s0 and both ownership models; detector-box shift and MEVA-labelled events reported (`p1-real-data-validation.md`); throughput measured. Five figures added (`figures/README.md`). Nothing retrained; test and golden untouched; 0010 still Proposed.

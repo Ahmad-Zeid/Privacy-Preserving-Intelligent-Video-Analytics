@@ -55,6 +55,12 @@ class Scene:
         return float(self.defaults["max_gap_s"])
 
     @property
+    def max_track_gap_s(self) -> float:
+        """How long a track may miss boxes without ending a stay or a still / unattended stretch
+        (the tracker keeps the ID that long); defaults to max_gap_s."""
+        return float(self.defaults.get("max_track_gap_s", self.defaults["max_gap_s"]))
+
+    @property
     def min_off_s(self) -> float:
         return float(self.defaults["min_off_s"])
 
