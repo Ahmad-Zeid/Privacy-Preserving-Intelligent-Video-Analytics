@@ -1,0 +1,15 @@
+# Team 1's frozen perception pipeline, as it produced the val tracks of run 20261212-133f92b
+# (Drive faceblind-va/data/tracks/team1/20261212-133f92b/run.json), to run unchanged on the golden
+# event clips for D6 (evaluation/team2/golden_tracks.py). Every value below is copied from that
+# run.json; nothing here was chosen by Team 2 or after seeing golden results.
+team1_commit: 133f92b # git commit of the code that made the val tracks
+perception_config_sha256: 3f695213a566c8bdb1bf15ce30375a78be19550737240a12320a469dfc7dc722 # configs/perception.yaml at that commit
+weights: # the only two values replaced in that config: where the files sit on this machine
+  detector: # RF-DETR-M fine-tuned, run rfdetr-m-pipeline-final-v1-s0 (Ward's Drive, faceblind-va/runs/)
+    key: [detector, weights]
+    sha256: 5c7b1b2d3b02d03f32dd23e5f039e140f8b91ae29e2f3a021ec5c473bc6ff1a3
+  reid: # DINOv2 ViT-S/14 fine-tuned on MEVID, blurred (used by tracklet stitching)
+    key: [tracking, reid, weights]
+    sha256: accab1997f581da9aaa5d95b0238f8c12737b3322009e1d921ddc42c4b0891a9
+sample_fps: 10 # must equal the config's sample_fps (checked)
+min_frame_coverage: 0.98 # a clip whose tracks.jsonl has fewer than this share of the expected frames fails

@@ -82,12 +82,17 @@ sequences: # pull: Drive -> local before the run; push: local -> Drive during an
     min_free_gb: 10
     gpu: false
   final-eval: # GPU optional (inference only, minutes); fuses too if p2_runs is set (p1_final.yaml)
-    pull: [poses/rtmpose-m-v2, poses/rtmpose-m-v2-test, runs/study-v2, runs/p2-mvitv2-v2, runs/p2-qwen3vl-v2, results/p1-final]
+    pull: [poses/rtmpose-m-v2, poses/rtmpose-m-v2-test, runs/study-v2, runs/p2-rgb-actions-mariam, results/p1-final]
     push: [results/p1-final, results/p1-driver]
     min_free_gb: 10
     gpu: true
   fusion: # P2's val check (any time), then fusion on test from final-eval's saved probabilities
-    pull: [runs/study-v2, runs/p2-mvitv2-v2, runs/p2-qwen3vl-v2, results/p1-final]
+    pull: [runs/study-v2, runs/p2-rgb-actions-mariam, results/p1-final]
     push: [results/p1-final, results/p1-driver]
     min_free_gb: 5
     gpu: false
+  golden: # hz-golden-tracks.ipynb: Team 1's weights must be in models/team1-pipeline-final first
+    pull: [models/team1-pipeline-final, runs/p2-rgb-actions-mariam, tracks/team1/20261212-133f92b, manifests]
+    push: [tracks/team1-pipeline-by-p1, results/p1-rgb-runtime, results/p1-driver]
+    min_free_gb: 25
+    gpu: true

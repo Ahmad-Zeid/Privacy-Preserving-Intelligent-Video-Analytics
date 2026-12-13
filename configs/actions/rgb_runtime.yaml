@@ -1,0 +1,11 @@
+# P2's RGB model (MViTv2-S, heads blurred) run per person on Team 1's tracks, for late fusion inside
+# the pipeline (behavior/actions/rgb_runtime.py -> behavior.run --rgb-scores). Frozen 2026-12-13
+# before any golden or test use; every value is P2's (behavior/actions/mvit_train.py,
+# data/scripts/extract_clips.py) or P1's window (stgcn_pose.yaml), none chosen on results.
+checkpoint_sha256: 2fb8f5a5218a04022573740117ab04e28971b78701280ccb3d33403fc3993762 # Drive runs/p2-rgb-actions-mariam/best.pt (md5 3831d417… = Drive), checked 2026-12-13
+crop_pad: 0.2 # extract_clips.PAD: union of the person's boxes in the window, padded 20 % per side
+size: 224 # extract_clips --size, cv2.INTER_AREA
+min_box_frames: 8 # windows whose person is boxed in fewer grid points are skipped (= stgcn_pose inference.min_pose_frames)
+batch_size: 8
+# window length, fps, stride and end times are stgcn_pose.yaml's (data.frames, data.fps,
+# inference.stride_s), so every RGB score pairs with a keypoint score of the same window.

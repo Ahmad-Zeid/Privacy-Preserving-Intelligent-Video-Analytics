@@ -96,7 +96,11 @@ def run(
     actions_model: Path | None = None,
     rerun_reason: str | None = None,
     pipeline_cfg: Path = PIPELINE_CFG,
+    rgb_dir: Path | None = None,
 ) -> dict:
+    """`rgb_dir`: P2's per-person RGB scores on the Team 1 tracks (behavior/actions/rgb_runtime.py,
+    <rgb_dir>/<clip>/rgb_scores.jsonl), fused with the keypoint scores at the frozen weight. Action
+    scores are event evidence only, so they do not change which events are found."""
     clips = clips_file.read_text().split()
     check_clips(clips)
     check_committed()
@@ -136,7 +140,15 @@ def run(
             inventory[clip][src]["actions_model"] = None if am is None else str(am)
             for own, kw in ownerships.items():
                 d = out / "runs" / src / own / clip
-                run_behavior(tracks, d, None, am, **kw)
+                rgb = (
+                    None
+                    if rgb_dir is None or src != "team1" or am is None
+                    else rgb_dir / clip / "rgb_scores.jsonl"
+                )
+                if rgb is not None and not rgb.exists():
+                    raise SystemExit(f"{rgb} missing: score every Team 1 golden clip or none")
+                inventory[clip][src]["rgb_scores"] = None if rgb is None else str(rgb)
+                run_behavior(tracks, d, None, am, **kw, rgb_scores=rgb)
                 preds.setdefault(f"{src}/{own}", []).extend(
                     iter_records("events", d / "events.jsonl")
                 )
@@ -186,6 +198,7 @@ def run(
             "rules": "rules",
         },  # fmt: skip
         "actions_model": None if actions_model is None else str(actions_model),
+        "rgb_dir": None if rgb_dir is None else str(rgb_dir),
         "event_match_tolerance_s": indicators_cfg["defaults"]["event_match_tolerance_s"],
         "results": results,
     }
@@ -203,8 +216,18 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--pred-tracks", type=Path)
     p.add_argument("--actions-model", type=Path)
     p.add_argument("--rerun-reason")
+    p.add_argument("--rgb-dir", type=Path, help="P2's per-person RGB scores on the Team 1 tracks")
     a = p.parse_args(argv)
-    res = run(a.truth, a.clips, a.ann_dir, a.out, a.pred_tracks, a.actions_model, a.rerun_reason)
+    res = run(
+        a.truth,
+        a.clips,
+        a.ann_dir,
+        a.out,
+        a.pred_tracks,
+        a.actions_model,
+        a.rerun_reason,
+        rgb_dir=a.rgb_dir,
+    )
     for key, r in res["results"].items():
         m = r["micro"]
         m, macro = r["micro"], r["macro_f1_supported_types"]
