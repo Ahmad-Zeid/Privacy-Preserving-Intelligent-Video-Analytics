@@ -38,6 +38,7 @@ import subprocess
 import tarfile
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -392,36 +393,95 @@ FOLDER = "application/vnd.google-apps.folder"
 DRIVE_API = "https://www.googleapis.com/drive/v3/files"
 
 
+def _rfc3339_seconds(s: str | None) -> float | None:
+    """Epoch seconds of rclone's token expiry (Go RFC 3339, nanoseconds), or None."""
+    if not s:
+        return None
+    import datetime as dt
+    import re
+
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)$", s.strip())
+    if not m:
+        return None
+    tz = "+00:00" if m.group(3) == "Z" else m.group(3)
+    return dt.datetime.fromisoformat(m.group(1) + tz).timestamp() + float(m.group(2) or 0)
+
+
 class DriveAPI:
     """The few Drive calls rclone cannot do by id: list a folder's children, move a file between
     folders, rename. Drive allows two folders with the same name (two sync threads both created
     `packs` on 2026-12-10); rclone then resolves a path to either one. The access token is the one
-    rclone keeps in its config (refreshed by an rclone call first); it is never printed."""
+    rclone keeps in its config (refreshed by an rclone call first); it is never printed.
 
-    def __init__(self, rclone, conf, remote, runner=subprocess.run, opener=urllib.request.urlopen):
+    An access token lives about an hour, and a sequence's pulls can take longer: the token is
+    refreshed again when it is about to expire, and once after a 401. Until 2026-12-14 the first
+    token was kept for the whole session, so a later folder check failed with 401 (reproduced:
+    the check of `packs/poses/rtmpose-m-v2-test` after a 6-min val pull). Rate limits (403/429 with
+    a rate reason) and server errors are retried with backoff, as rclone does for its own calls."""
+
+    REFRESH_BEFORE_S = 120  # refresh a token that expires within this many seconds
+    RETRIES = 5
+    RATE_REASONS = ("rateLimitExceeded", "userRateLimitExceeded", "backendError")
+
+    def __init__(self, rclone, conf, remote, runner=subprocess.run, opener=urllib.request.urlopen,
+                 sleep=time.sleep, now=time.time):  # fmt: skip
         self.rclone, self.conf, self.remote = str(rclone), Path(conf), remote
-        self.runner, self.opener, self._token = runner, opener, None
+        self.runner, self.opener, self.sleep, self.now = runner, opener, sleep, now
+        self._token: dict | None = None
 
-    def _access_token(self) -> str:
-        if self._token is None:  # any call makes rclone refresh an expired token and save it
+    def _read_token(self) -> dict | None:
+        for line in self.conf.read_text().splitlines():
+            if line.startswith("token = "):
+                return json.loads(line[len("token = ") :])
+        return None
+
+    def _expires_soon(self, tok: dict) -> bool:
+        exp = _rfc3339_seconds(tok.get("expiry"))
+        return exp is not None and exp - self.now() < self.REFRESH_BEFORE_S
+
+    def _access_token(self, refresh: bool = False) -> str:
+        if refresh or self._token is None or self._expires_soon(self._token):
+            # any rclone call refreshes an expired token and saves it in the config
             cmd = [self.rclone, "--config", str(self.conf), "lsf", "--dirs-only", f"{self.remote}:"]
             self.runner(cmd, capture_output=True, text=True)
-            for line in self.conf.read_text().splitlines():
-                if line.startswith("token = "):
-                    self._token = json.loads(line[len("token = ") :])["access_token"]
-        if not self._token:
+            self._token = self._read_token()
+        if not self._token or not self._token.get("access_token"):
             raise RuntimeError(f"no Drive token in {self.conf}")
-        return self._token
+        return self._token["access_token"]
+
+    def _retryable(self, e: urllib.error.HTTPError) -> bool:
+        if e.code == 429 or 500 <= e.code < 600:
+            return True
+        if e.code != 403:
+            return False
+        try:
+            err = json.loads(e.read() or b"{}").get("error", {})
+        except ValueError:
+            return False
+        return any(x.get("reason") in self.RATE_REASONS for x in err.get("errors", []))
 
     def _call(self, url: str, method: str = "GET", body: dict | None = None) -> dict:
-        req = urllib.request.Request(
-            url, method=method, data=json.dumps(body).encode() if body else None
-        )
-        req.add_header("Authorization", f"Bearer {self._access_token()}")
-        if body:
-            req.add_header("Content-Type", "application/json")
-        with self.opener(req, timeout=60) as r:
-            return json.loads(r.read() or b"{}")
+        refresh = False
+        for attempt in range(self.RETRIES + 1):
+            req = urllib.request.Request(
+                url, method=method, data=json.dumps(body).encode() if body else None
+            )
+            req.add_header("Authorization", f"Bearer {self._access_token(refresh)}")
+            if body:
+                req.add_header("Content-Type", "application/json")
+            try:
+                with self.opener(req, timeout=60) as r:
+                    return json.loads(r.read() or b"{}")
+            except urllib.error.HTTPError as e:
+                last = attempt == self.RETRIES
+                if e.code == 401 and not refresh and not last:  # expired or revoked: refresh once
+                    refresh = True
+                    continue
+                if last or not self._retryable(e):
+                    raise
+                refresh = False
+                self.sleep(min(60, 2**attempt))
+        raise AssertionError("unreachable")
 
     def children(self, folder_id: str) -> list[dict]:
         q = urllib.parse.quote(f"'{folder_id}' in parents and trashed = false")
