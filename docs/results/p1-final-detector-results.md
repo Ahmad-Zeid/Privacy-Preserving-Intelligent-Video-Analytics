@@ -12,6 +12,24 @@ Recorded from the completed notebook saved on December 8, 2026. Run directory:
 The notebook records initial code snapshot `4da9f7e` and preparation repair `fb3164b`.
 These runtime snapshots preceded the publication commit containing this summary.
 
+## Use the fine-tuned detector (for P2, P3, P4 and Team 2 re-scoring)
+
+1. **Get the file.** `checkpoint_best_total.pth` (about 130 MB) is in Ward's Drive, run folder
+   `faceblind-va/runs/rfdetr-m-pipeline-final-v1-s0/`. Ask Ward to share it with you (Viewer), then in
+   Google Drive: Shared with me → right-click the file → Organize → Add shortcut → somewhere in your
+   My Drive (e.g. `faceblind-va/`). Never commit it to git.
+2. **Point the pipeline at it**, one of:
+   - `configs/perception.yaml` → `detector.weights: /content/drive/MyDrive/faceblind-va/checkpoint_best_total.pth`
+     (your local copy of the config; don't commit a personal path), or
+   - the environment variable `FACEBLIND_DETECTOR_WEIGHTS=<path>`, no config edit (the AWS server uses this).
+3. **Nothing else changes.** It detects the same 4 classes the pipeline keeps (person, backpack, handbag,
+   suitcase), loads with `RFDETRMedium.from_checkpoint` in `perception/detector/rfdetr_detector.py`, and
+   restores its own 704 px input size from the checkpoint. If RF-DETR warns that the checkpoint has no
+   `model_config`, pass `resolution=704`.
+4. **Report which detector you used**: "COCO RF-DETR-M" vs "fine-tuned RF-DETR-M (run
+   rfdetr-m-pipeline-final-v1-s0)", so numbers stay comparable. Expect more people and bags found:
+   golden A AP50 person 0.83 → 0.92, backpack 0.48 → 0.68 (tables below).
+
 ## Setup and completion
 
 - Four detector classes: person, backpack, handbag and suitcase.
