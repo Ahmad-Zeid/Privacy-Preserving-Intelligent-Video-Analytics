@@ -127,6 +127,34 @@ Re-ID: fine-tuned DINOv2. Full pipeline tracker (`+drop_ghosts`):
   bridge); their effect shows on long footage (G331 above).
 - Outputs: `$DATA_ROOT/golden_B/dec12_finetuned/`.
 
+## Dec 13: ids that jump between people, and people lost without leaving (MEVA G506)
+
+- **Found on:** the full pipeline on MEVA `2018-03-07.11-00-01.11-05-01.bus.G506` (test split, never
+  used for training or tuning before; a bus-stop porch with two pillars and a bench). 154 person
+  ids in 5 minutes. A man in red got 3 ids; the man sitting next to his bag got a new id when a
+  woman sat down beside him, so his bag was raised "abandoned" while he sat there.
+- **Why:** ByteTrack matches boxes by position only. (1) When a box changes shape (sitting down,
+  half hidden by a pillar) the person gets a new id at the same spot: 37 of 154 ids started within
+  3 s and half a body height of where another ended. (2) When two people cross, an id can jump to
+  the other person (id 165: a man crouching behind a pillar, then the man in red). Stitching could
+  not repair either: a jumped id holds two people, so it is "on screen together" with both and
+  blocks their joins; and among lookalikes (road workers in yellow vests) the look rule refuses.
+- **Fix** (`perception/tracking/stitch.py`, settings in `tracking.stitch`):
+  - *split*: cut a piece where the mean look of 6 sampled crops before and after drops below 0.3
+    (same person: ~0.9; id 165 at the jump: 0.07);
+  - *near*: join a piece that starts <= 3 s after and <= half a body height from where another
+    ended, if they look at least 0.5 alike (no stranger margin: the place rules out most strangers);
+  - *hand-over*: an overlap of <= 0.5 s is one person's old and new id, not two people.
+  Values set by reasoning (3 s = `lost_track_seconds`; 0.5 and 0.3 between the same-person and
+  stranger similarities measured on G331), not tuned on G506.
+- **Golden B:** no change at all (variants `+handover+near`, `+split`): its 10 s windows have no such
+  cases. So golden B neither confirms nor refutes the gain; the evidence is the long clip below.
+- **G506 after the fix:** the man in red keeps id 109 from 2:01 to 4:50; the bench owner keeps his
+  bag; the false "abandoned" alert is gone (8 events -> 4). 13 cuts, 33 joins; person ids 154 -> 141
+  (most of the rest are small, distant road workers). Every join checked by eye was right.
+- **Caveat:** G506 is no longer unseen for the tracker (I looked at it while fixing). Report the
+  tracker on another clip, and use golden B for numbers.
+
 ## Limits
 
 - 6 windows, 25 people, 18 bags: differences of a few points are noise; bag scores come from 4

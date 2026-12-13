@@ -120,3 +120,84 @@ def test_rewrite_ids_keeps_tracks_jsonl_valid(tmp_path):
     after = [json.loads(line) for line in path.open()]
     assert len(after) == len(before)
     assert ids[-1] not in {t["track_id"] for r in after for t in r["tracks"]}
+
+
+def test_old_behaviour_when_new_steps_are_off():
+    off = {"max_overlap_seconds": 0.0, "near": {"enabled": False}, "split": {"enabled": False}}
+    s = stitcher(**off)
+    # an id that jumps from a red to a blue person is left as it is
+    run(s, [(40, [(1, 100, RED)]), (40, [(1, 300, BLUE)])])
+    assert s.cuts == [] and s.relabel(1, 1) == s.relabel(1, 80) == 1
+
+
+def test_id_that_jumps_to_another_person_is_cut():
+    s = stitcher()
+    run(s, [(40, [(1, 100, RED), (2, 400, GREEN)]), (40, [(1, 300, BLUE), (2, 400, GREEN)])])
+    assert len(s.cuts) == 1 and s.cuts[0]["id"] == 1
+    assert s.relabel(1, 10) == 1 and s.relabel(1, 70) not in (1, 2)
+    assert s.relabel(2, 70) == 2
+
+
+def test_cut_lets_the_right_pieces_join():
+    # Id 1 is a red person, then jumps to a blue one; the red person comes back as id 5. Before
+    # cutting, id 1 was "on screen with" nobody red, but it held blue too: the red-red join needs
+    # the cut to be clean, and the blue piece must not join red.
+    s = stitcher()
+    run(s, [(40, [(1, 100, RED)]), (40, [(1, 300, BLUE)]), (40, []), (20, [(5, 100, RED)])])
+    assert s.relabel(5, 125) == 1
+    assert s.relabel(1, 60) != 1
+
+
+def test_piece_that_starts_where_another_ended_is_joined_despite_lookalikes():
+    # A red stranger (3) is always on screen, so the look alone cannot join 1 and 2; but 2 starts
+    # right where 1 ended, a moment later: the tracker lost a person who never left.
+    s = stitcher()
+    run(s, [(20, [(1, 100, RED), (3, 400, RED)]), (5, [(3, 400, RED)]),
+            (20, [(2, 105, RED), (3, 400, RED)])])  # fmt: skip
+    assert s.relabel(2, 30) == 1 and s.links[0]["by"] == "place"
+    assert s.relabel(3, 30) == 3
+
+
+def test_piece_far_away_or_much_later_is_not_joined_by_place():
+    s = stitcher()
+    run(s, [(20, [(1, 100, RED), (3, 400, RED)]), (5, [(3, 400, RED)]),
+            (20, [(2, 250, RED), (3, 400, RED)])])  # fmt: skip
+    assert s.relabel(2, 30) == 2
+    s = stitcher()
+    run(s, [(20, [(1, 100, RED), (3, 400, RED)]), (40, [(3, 400, RED)]),
+            (20, [(2, 100, RED), (3, 400, RED)])])  # fmt: skip
+    assert s.relabel(2, 70) == 2
+
+
+def test_short_overlap_is_a_hand_over():
+    # For one frame the tracker shows the old (1) and the new (2) id of one person.
+    story = [(20, [(1, 100, RED), (9, 400, BLUE)]),
+             (1, [(1, 100, RED), (2, 100, RED), (9, 400, BLUE)]),
+             (20, [(2, 100, RED), (9, 400, BLUE)])]  # fmt: skip
+    s = stitcher()
+    run(s, story)
+    assert s.relabel(2, 30) == 1
+    s = stitcher(max_overlap_seconds=0.0, near={"enabled": False})
+    run(s, story)
+    assert s.relabel(2, 30) == 2
+
+
+def test_rewrite_ids_relabel_keeps_one_box_per_id(tmp_path):
+    import json
+
+    from contracts.validate import validate_file
+    from perception.run import rewrite_ids
+
+    def track(tid, x, score):
+        return {"track_id": tid, "cls": "person", "bbox": [x, 0, x + 10, 30], "score": score}
+
+    rows = [{"video_id": "v", "frame": 0, "t": 0.0, "tracks": [track(1, 0, 0.9)]},
+            {"video_id": "v", "frame": 3, "t": 0.1, "tracks": [track(1, 0, 0.6), track(2, 1, 0.8)]},
+            {"video_id": "v", "frame": 6, "t": 0.2, "tracks": [track(2, 2, 0.9)]}]  # fmt: skip
+    path = tmp_path / "tracks.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    rewrite_ids(path, {}, relabel=lambda tid, frame: 1)
+    validate_file("tracks", path)
+    after = [json.loads(line)["tracks"] for line in path.open()]
+    assert [[(t["track_id"], t["score"]) for t in r] for r in after] == [[(1, 0.9)], [(1, 0.8)],
+                                                                       [(1, 0.9)]]  # fmt: skip
