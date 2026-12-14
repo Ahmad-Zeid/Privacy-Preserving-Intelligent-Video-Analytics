@@ -18,6 +18,7 @@ import copy
 import csv
 import json
 import urllib.request
+from itertools import groupby
 from pathlib import Path
 
 import numpy as np
@@ -75,11 +76,31 @@ def perceive(video: Path, window: dict, cfg: dict, detector, blurrer):
     return frames, labeled_frames(first, fps, window), fps / step, w
 
 
+def interrupt(frames, gap_frames: int):
+    """Simulate two outages at the thirds of a window without changing any labeled frame.
+
+    Only the tracker clock advances. No inserted frame can contribute a box or a score.
+    This isolates repeated ID recovery on real crops, not changes in pose during an actual exit.
+    """
+    if gap_frames < 0:
+        raise ValueError("gap_frames must be non-negative")
+    if not gap_frames:
+        return frames
+    if len(frames) < 3:
+        raise ValueError("need at least three frames for two gaps")
+    out = []
+    for i, (f, image, det) in enumerate(frames):
+        if i in (len(frames) // 3, 2 * len(frames) // 3):
+            out.extend([(None, None, det[:0])] * gap_frames)
+        out.append((f, image, det))
+    return out
+
+
 def track(frames, fps: float, tcfg: dict, embedder):
     """Run one tracker version: [(source frame, id, class, box, conf)] and the stitching joins."""
     from perception.tracking.grouped_bytetrack import GroupedTracker
     from perception.tracking.reid_relink import ReidRelinker
-    from perception.tracking.short_tracks import short_track_ids
+    from perception.tracking.short_tracks import duplicate_person_ids, short_track_ids
     from perception.tracking.stitch import TrackletStitcher
 
     tracker = GroupedTracker(tcfg, fps)
@@ -100,29 +121,45 @@ def track(frames, fps: float, tcfg: dict, embedder):
             stitcher.observe(d, frame)
         if d is not None:
             ids, cls = d.tracker_id.tolist(), d.data["cls"]
-            rows = zip(ids, cls, d.xyxy, d.confidence, strict=True)
-            rows = [(f, t, c, b, s) for t, c, b, s in rows]
+            poses = d.data.get("kpts", [None] * len(ids))
+            rows = zip(ids, cls, d.xyxy, d.confidence, poses, strict=True)
+            rows = [(f, t, c, b, s, k) for t, c, b, s, k in rows]
             out += rows
             nums += [n] * len(rows)
     if stitcher is not None:
         stitcher.solve()
         pairs = zip(nums, out, strict=True)
-        out = [(f, stitcher.relabel(t, n), c, b, s) for n, (f, t, c, b, s) in pairs]
+        out = [(f, stitcher.relabel(t, n), *rest) for n, (f, t, *rest) in pairs]
         best = {}  # a stitched hand-over can give two boxes of a frame one id: keep the surer one
         for row in out:
             if row[:2] not in best or row[4] > best[row[:2]][4]:
                 best[row[:2]] = row
         out = [row for row in out if best[row[:2]] is row]
-    drop = short_track_ids(((t, c) for _, t, c, _, _ in out), tcfg.get("min_track_seconds"),
+
+    def poses_by_frame():
+        for _, rows in groupby(out, key=lambda row: row[0]):
+            yield [
+                dict(
+                    track_id=t,
+                    cls=c,
+                    bbox=b.round(1),
+                    score=round(float(s), 3),
+                    kpts=k.round(2) if k is not None else None,
+                )
+                for _, t, c, b, s, k in rows
+            ]
+
+    drop = short_track_ids(((t, c) for _, t, c, *_ in out), tcfg.get("min_track_seconds"),
                            tcfg["groups"], fps)  # fmt: skip
-    out = [row for row in out if row[1] not in drop]
+    drop |= duplicate_person_ids(poses_by_frame(), tcfg.get("duplicate_pose"))
+    out = [row[:5] for row in out if row[1] not in drop]
     if stitcher is None:
         return out, []
     return out, stitcher.links
 
 
 def run(gt_root: Path, videos_dir: Path, out_dir: Path, config: Path, variants: Path,
-        finetuned_weights: str | None) -> dict:  # fmt: skip
+        finetuned_weights: str | None, reentry_gap_s: float = 0.0) -> dict:  # fmt: skip
     from perception.detector.rfdetr_detector import Detector
     from perception.labeling.sam3_labels import clip_url
     from perception.privacy.head_blur import HeadBlurrer
@@ -130,6 +167,10 @@ def run(gt_root: Path, videos_dir: Path, out_dir: Path, config: Path, variants: 
     from serving.pipeline.run import git_commit
 
     cfg = yaml.safe_load(config.read_text())
+    if reentry_gap_s < 0:
+        raise ValueError("reentry gap cannot be negative")
+    if reentry_gap_s:
+        out_dir = out_dir / f"simulated-gaps-{reentry_gap_s:g}s"
     versions = yaml.safe_load(variants.read_text())["variants"]
     windows = list(csv.DictReader(open(REPO / "data/splits/golden_tracking_windows.csv")))
     reid = cfg["tracking"]["reid"]
@@ -149,6 +190,7 @@ def run(gt_root: Path, videos_dir: Path, out_dir: Path, config: Path, variants: 
             urllib.request.urlretrieve(clip_url(window["clip"]), video)
         frames, frame_map, fps, width = perceive(video, window, cfg, detector, blurrer)
         print(f"{seq}: {len(frames)} frames", flush=True)
+        frames = interrupt(frames, round(reentry_gap_s * fps))
         for name, v in versions.items():
             tcfg = deep_merge(cfg["tracking"], v.get("tracking", {}))
             emb = embedders[v.get("reid_weights", "frozen")]
@@ -165,6 +207,7 @@ def run(gt_root: Path, videos_dir: Path, out_dir: Path, config: Path, variants: 
     }
     result = {
         "git_commit": git_commit(), "config": cfg, "variants": versions,
+        "simulated_gap_seconds": reentry_gap_s,
         "finetuned_weights": finetuned_weights, "scores": scores, "stitch_joins": joins,
     }  # fmt: skip
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -189,8 +232,22 @@ def main(argv: list[str] | None = None) -> None:
     variants = REPO / "configs/tracking/golden_b_variants.yaml"
     p.add_argument("--variants", type=Path, default=variants)
     p.add_argument("--finetuned-weights", help="model.pth of a train_dinov2.py run")
+    p.add_argument(
+        "--reentry-gap-s",
+        type=float,
+        default=0.0,
+        help="Stress test only. Insert two simulated detection outages of this duration.",
+    )
     a = p.parse_args(argv)
-    run(a.gt_root, a.videos_dir, a.out_dir, a.config, a.variants, a.finetuned_weights)
+    run(
+        a.gt_root,
+        a.videos_dir,
+        a.out_dir,
+        a.config,
+        a.variants,
+        a.finetuned_weights,
+        a.reentry_gap_s,
+    )
 
 
 if __name__ == "__main__":

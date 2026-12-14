@@ -12,13 +12,14 @@ the clip:
    enough, not cut off by the picture's edge). Crops come from head-blurred frames only.
 2. `solve()` joins an earlier tracklet A to a later tracklet B when
    - they are never on screen at the same time (one person cannot be in two places; an overlap of
-     at most `max_overlap_seconds` is a hand-over, not two people), and B starts at most
+     at most `max_overlap_seconds` is allowed only for overlapping boxes), and B starts at most
      `max_gap_seconds` after A ends;
    - cosine similarity(A, B) >= `min_similarity`; and
    - similarity(A, B) beats, by at least `min_margin`, how alike A and B each look to someone they
      surely are not: any tracklet on screen at the same time as them, in this same video. In a
      crowd where blurred strangers look alike (MEVA G423: up to 0.90), that bar rises by itself.
-   Candidates are taken from the most similar down; a tracklet gets at most one successor and one
+   If A matches both B and C, and B also matches C, try A-B and B-C before the shortcut A-C.
+   Otherwise take the strongest match first. A tracklet gets at most one successor and one
    predecessor, and two chains are joined only if no piece of one overlaps a piece of the other.
 3. Every tracklet in a chain takes the chain's first id.
 
@@ -58,6 +59,7 @@ class Tracklet:
     any_n: int = 0
     feature: np.ndarray | None = field(default=None, repr=False)
     samples: list = field(default_factory=list, repr=False)  # (frame, embedding, at edge, box)
+    boxes: dict[int, np.ndarray] = field(default_factory=dict, repr=False)
     first_box: np.ndarray | None = field(default=None, repr=False)
     last_box: np.ndarray | None = field(default=None, repr=False)
 
@@ -77,6 +79,7 @@ class TrackletStitcher:
         self.edge = cfg["edge_margin_px"]
         self.min_good = cfg["min_good_crops"]
         self.frame_no = 0
+        self.max_id = -1
         self.tracklets: dict[int, Tracklet] = {}
         self.links: list[dict] = []  # every join made, for inspection
         split = cfg.get("split") or {}
@@ -97,6 +100,8 @@ class TrackletStitcher:
         self.frame_no += 1
         if tracked is None or len(tracked) == 0:
             return
+        # Split pieces must not reuse a bag ID, even if the bag disappeared long ago.
+        self.max_id = max(self.max_id, int(tracked.tracker_id.max()))
         h, w = frame.shape[:2]
         rows, crops, at_edge, boxes = [], [], [], []
         for i in np.flatnonzero(np.isin(tracked.data["cls"], list(self.classes))):
@@ -107,6 +112,7 @@ class TrackletStitcher:
             if t.first_box is None:
                 t.first_box = tracked.xyxy[i].copy()
             t.last_box = tracked.xyxy[i].copy()
+            t.boxes[self.frame_no] = t.last_box
             x1, y1, x2, y2 = tracked.xyxy[i]
             if (t.sightings - 1) % self.every or y2 - y1 < self.min_height:
                 continue
@@ -148,6 +154,12 @@ class TrackletStitcher:
         # frame or two ByteTrack can show the old and the new id of one person)
         shared = np.minimum(end[:, None], end[None, :]) - np.maximum(start[:, None], start[None, :])
         together = shared + 1 > self.overlap
+        # A short overlap is not a hand-over if the boxes are in different places.
+        # Mark these pairs as strangers too, including across a chain of joins.
+        for a, b in zip(*np.triu((shared >= 0) & ~together, k=1).nonzero(), strict=True):
+            left, right = T[ids[a]], T[ids[b]]
+            if not _handover(left, right):
+                together[a, b] = together[b, a] = True
         np.fill_diagonal(together, False)
         # how alike each tracklet looks to the people it surely is not (on screen at the same time)
         stranger = np.where(together, sim, -np.inf).max(axis=1)
@@ -165,13 +177,18 @@ class TrackletStitcher:
                 bar = max(stranger[a], stranger[b])
                 if s >= self.min_similarity and s - bar >= self.min_margin:
                     cands.append((s, a, b, float(bar), "look"))
-                elif self.near_on and gap <= self.near_gap and s >= self.near_sim:
-                    if _near(T[ids[a]].last_box, T[ids[b]].first_box, self.near_dist):
+                elif self.near_on and s >= self.near_sim:
+                    left, right = T[ids[a]], T[ids[b]]
+                    if not _near(left.last_box, right.first_box, self.near_dist):
+                        continue
+                    if gap <= self.near_gap:
                         cands.append((s, a, b, float(bar), "place"))
+                    elif s >= self.min_similarity and self._agree(left, right, F, a, b):
+                        cands.append((s, a, b, float(bar), "views"))
 
         chain = {a: [a] for a in range(len(ids))}  # member indices, shared list per chain
         has_next, has_prev = set(), set()
-        for s, a, b, bar, why in sorted(cands, key=lambda c: (c[4] != "place", -c[0], c[1], c[2])):
+        for s, a, b, bar, why in _join_order(cands):
             if a in has_next or b in has_prev or chain[a] is chain[b]:
                 continue
             if together[np.ix_(chain[a], chain[b])].any():
@@ -196,6 +213,33 @@ class TrackletStitcher:
         self.remap = remap
         return remap
 
+    def _agree(self, left, right, features, a, b) -> bool:
+        """Long gap at the same spot. Require independent, reciprocal matches in both halves.
+
+        A similar bystander can block the whole-track margin. Only rescue the pair if every
+        early/late view prefers BOTH views of its partner to every other track in the clip.
+        Ties, edge crops, short pieces and inconsistent views give no extra evidence.
+        """
+        views = []
+        for t in (left, right):
+            good = [f for _, f, edge, _ in t.samples if not edge]
+            if len(good) < 2 * self.split_window:
+                return False
+            for half in np.array_split(good, 2):
+                mean = half.mean(axis=0)
+                views.append(mean / max(float(np.linalg.norm(mean)), 1e-12))
+        v = np.stack(views)
+        scores = v[:2] @ v[2:].T
+        weakest = np.concatenate([scores.min(axis=1), scores.min(axis=0)])
+        competitors = v @ features.T
+        competitors[:, [a, b]] = -np.inf
+        rival = competitors.max(axis=1)
+        return bool(
+            (weakest >= self.min_similarity).all()
+            and (weakest > rival).all()
+            and not np.isclose(weakest, rival).any()
+        )
+
     def relabel(self, track_id: int, frame: int) -> int:
         """Id to write for `track_id` seen at sampled frame `frame` (1 = first), after `solve()`."""
         piece = track_id
@@ -207,7 +251,7 @@ class TrackletStitcher:
     def _split(self) -> None:
         """Cut tracklets where their look changes; each piece gets a new, unused id."""
         w, T = self.split_window, self.tracklets
-        next_id = max(T, default=0) + 1
+        next_id = self.max_id + 1
         for tid in sorted(T):
             todo = [T[tid].samples]
             pieces = []
@@ -229,8 +273,9 @@ class TrackletStitcher:
             for k, (p, nxt) in enumerate(zip(pieces, bounds, strict=True)):
                 start = orig.start if k == 0 else p[0][0]
                 t = Tracklet(start, nxt - 1, samples=p)
-                t.first_box = orig.first_box if k == 0 else p[0][3]
-                t.last_box = orig.last_box if k == len(pieces) - 1 else p[-1][3]
+                t.boxes = {f: orig.boxes[f] for f in range(start, nxt) if f in orig.boxes}
+                t.end = max(t.boxes)
+                t.first_box, t.last_box = t.boxes[start], t.boxes[t.end]
                 for _, f, edge, _ in p:
                     t.any_sum = f if t.any_sum is None else t.any_sum + f
                     t.any_n += 1
@@ -243,6 +288,31 @@ class TrackletStitcher:
                     T[next_id] = t
                     self.splits[tid].append((start, next_id))
                     next_id += 1
+
+
+def _handover(a: Tracklet, b: Tracklet) -> bool:
+    """Require positive box intersection whenever both IDs are actually visible."""
+    for frame in range(max(a.start, b.start), min(a.end, b.end) + 1):
+        if frame in a.boxes and frame in b.boxes:
+            x, y = a.boxes[frame], b.boxes[frame]
+            if (np.minimum(x[2:], y[2:]) <= np.maximum(x[:2], y[:2])).any():
+                return False
+    return True
+
+
+def _join_order(candidates):
+    """Keep a strong first-to-last match from stranding a valid middle appearance."""
+    successors, predecessors = {}, {}
+    for _, a, b, _, _ in candidates:
+        successors.setdefault(a, set()).add(b)
+        predecessors.setdefault(b, set()).add(a)
+
+    def priority(candidate):
+        similarity, a, b, _, reason = candidate
+        shortcut = not successors[a].isdisjoint(predecessors[b])
+        return shortcut, reason != "place", reason == "views", -similarity, a, b
+
+    return sorted(candidates, key=priority)
 
 
 def cut_sim(samples, i: int, w: int) -> float:

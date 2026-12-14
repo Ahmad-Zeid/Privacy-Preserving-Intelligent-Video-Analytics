@@ -25,7 +25,7 @@ from perception.detector.rfdetr_detector import Detector
 from perception.privacy.head_blur import HeadBlurrer
 from perception.tracking.grouped_bytetrack import GroupedTracker
 from perception.tracking.reid_relink import ReidRelinker
-from perception.tracking.short_tracks import short_track_ids
+from perception.tracking.short_tracks import duplicate_person_ids, short_track_ids
 from perception.tracking.stitch import TrackletStitcher
 from perception.tracks_writer import frame_record
 
@@ -126,8 +126,15 @@ def run(
         print(f"stitching joined {len(stitcher.links)} track pieces: {stitcher.links}")
     drop = short_track_ids(sightings(out), cfg["tracking"].get("min_track_seconds"),
                            cfg["tracking"]["groups"], src_fps / step)  # fmt: skip
+    with out.open(encoding="utf-8") as records:
+        duplicates = duplicate_person_ids(
+            (json.loads(line)["tracks"] for line in records), cfg["tracking"].get("duplicate_pose")
+        )
+    if duplicates:
+        print(f"dropped duplicate person tracks: {sorted(duplicates)}")
+    if drop or duplicates:
+        rewrite_ids(out, {}, drop | duplicates)
     if drop:
-        rewrite_ids(out, {}, drop)
         print(f"dropped {len(drop)} ghost tracks (shorter than min_track_seconds): {sorted(drop)}")
     return n
 

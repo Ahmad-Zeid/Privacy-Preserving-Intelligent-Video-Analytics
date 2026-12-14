@@ -28,6 +28,8 @@ tracking:
   # bag keeps one ID. People keep 0.5 / 0.9 / 2 (IDF1 86.5).
   group_overrides:
     bag:
+      # Preserve the previous effective 1 s at 10 fps. Weak bag boxes can revive stale IDs.
+      lost_track_seconds: 1.0
       track_activation_threshold: 0.2
       high_conf_det_threshold: 0.2
       minimum_consecutive_frames: 5
@@ -43,6 +45,10 @@ tracking:
   # wait 0.5 s for an id (minimum_consecutive_frames above).
   min_track_seconds:
     person: 0.5
+  # A second partial box can outlive the ghost filter. Drop it only if the same higher-score
+  # person explains its body pose in every frame. Require at least half of the 12 non-head joints
+  # and a median offset within 5% of the shorter box height. Set null to disable.
+  duplicate_pose: { min_score: 0.3, min_joints: 6, max_distance: 0.05 }
   # Appearance re-linking (perception/tracking/reid_relink.py): when ByteTrack starts a new person id,
   # compare its head-blurred crop with people lost recently and give back the old id if it matches.
   reid:
@@ -77,13 +83,15 @@ tracking:
     sample_every_frames: 3 # embed every 3rd sighting of a piece (sampled frames)
     edge_margin_px: 4 # a crop this close to the picture's edge is cut off: not used if enough others
     min_good_crops: 2 # fewer uncut crops than this: average all crops instead
-    # An overlap this short is a hand-over, not two people: for a frame or two ByteTrack can show a
+    # Short overlaps with intersecting boxes can be hand-overs. ByteTrack can briefly show a
     # person's old and new id at once (MEVA G506, Dec 13: it blocked every join of a man in red).
     max_overlap_seconds: 0.5
     # Join by place: B starts <= max_gap_seconds after A ends, feet <= max_distance box heights from
     # A's last feet, and looks at least this alike. For people the tracker lost without them leaving
     # (sat down, cut by a pillar). Chosen by reasoning, not tuned: 3 s = lost_track_seconds; half a
     # body height; 0.5 = between same-person (median 0.73) and stranger (0.38) crops on G331.
+    # For longer gaps at the same spot, require both halves of each piece to independently
+    # prefer both halves of the other to every competing ID. Needs split samples and uncut views.
     near: { enabled: true, max_gap_seconds: 3.0, max_distance: 0.5, min_similarity: 0.5 }
     # Cut a piece where its look changes (an id that jumped to another person): mean of `window`
     # sampled crops before vs after below min_similarity. Same reasoning as above for 0.3.

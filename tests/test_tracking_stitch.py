@@ -201,3 +201,53 @@ def test_rewrite_ids_relabel_keeps_one_box_per_id(tmp_path):
     after = [json.loads(line)["tracks"] for line in path.open()]
     assert [[(t["track_id"], t["score"]) for t in r] for r in after] == [[(1, 0.9)], [(1, 0.8)],
                                                                        [(1, 0.9)]]  # fmt: skip
+
+
+def test_strongest_match_does_not_skip_a_valid_middle_visit():
+    # The first and last views are identical. Both also clear the bar for the middle view.
+    s = stitcher()
+    story = [
+        (15, [(1, 100, RED)]),
+        (120, []),
+        (15, [(4, 200, (0, 100, 255))]),
+        (120, []),
+        (15, [(8, 300, RED)]),
+    ]
+    assert run(s, story) == {4: 1, 8: 1}
+    assert {(link["old"], link["new"]) for link in s.links} == {(1, 4), (4, 8)}
+
+
+def test_disjoint_boxes_even_for_one_frame_are_two_people():
+    s = stitcher()
+    # Even close enough for a place match (65 pixels < half a box height).
+    story = [
+        (15, [(1, 100, RED)]),
+        (1, [(1, 100, RED), (2, 165, RED)]),
+        (15, [(2, 165, RED)]),
+    ]
+    assert run(s, story) == {}
+
+
+def test_new_piece_cannot_take_a_bags_id():
+    s = stitcher()
+    step(s, [(2, 200, GREEN)], cls="backpack")
+    run(s, [(40, [(1, 100, RED)]), (40, [(1, 300, BLUE)])])
+    assert s.relabel(1, 75) > 2
+    assert s.relabel(2, 1) == 2
+
+
+def test_return_at_same_spot_requires_agreement_in_both_halves():
+    # A similar bystander blocks the usual 0.20 margin. Both halves of each long
+    # piece must prefer the return to the bystander, even after a long absence.
+    rival = (0, 120, 255)
+    start = [(42, [(1, 100, RED), (2, 300, rival)]), (120, [])]
+    assert run(stitcher(), start + [(42, [(3, 110, RED)])]) == {3: 1}
+    assert run(stitcher(), start + [(42, [(3, 450, RED)])]) == {}
+    assert run(stitcher(), start + [(15, [(3, 110, RED)])]) == {}
+    mixed = [(21, [(3, 110, rival)]), (21, [(3, 110, RED)])]
+    assert run(stitcher(), start + mixed) == {}
+
+
+def test_long_return_never_breaks_a_tie_between_identical_people():
+    story = [(42, [(1, 100, RED), (2, 300, RED)]), (120, []), (42, [(3, 110, RED)])]
+    assert run(stitcher(), story) == {}

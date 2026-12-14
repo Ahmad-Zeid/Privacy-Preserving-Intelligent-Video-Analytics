@@ -58,3 +58,16 @@ def test_variant_overrides_merge_nested_keys_and_replace_empty_dicts():
     assert base["stitch"]["enabled"] is True  # base untouched
     window = {"start_s": "10", "end_s": "11", "sample_fps": "5"}
     assert labeled_frames(300, 30.0, window) == {300: 1, 306: 2, 312: 3, 318: 4, 324: 5}
+
+
+def test_simulated_outages_preserve_all_source_frames_and_have_no_detections():
+    from perception.tracking.eval_golden_b import interrupt
+
+    frames = [(i, object(), [i]) for i in range(6)]
+    assert interrupt(frames, 0) is frames
+    interrupted = interrupt(frames, 4)
+    assert len(interrupted) == 14
+    assert [row for row in interrupted if row[0] is not None] == frames
+    assert interrupted[2:6] == interrupted[8:12] == [(None, None, [])] * 4
+    with pytest.raises(ValueError, match="non-negative"):
+        interrupt(frames, -1)

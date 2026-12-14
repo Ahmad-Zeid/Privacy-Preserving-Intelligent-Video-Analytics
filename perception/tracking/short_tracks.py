@@ -36,3 +36,41 @@ def short_track_ids(
         group_by_id.setdefault(track_id, group_of.get(cls, cls))
     need = {g: math.ceil(s * fps - 1e-9) for g, s in min_track_seconds.items()}
     return {i for i, n in counts.items() if n < need.get(group_by_id[i], 0)}
+
+
+def duplicate_person_ids(frames: Iterable[list[dict]], cfg: dict | None) -> set[int]:
+    """A weaker ID must duplicate the SAME stronger body pose on every single sighting.
+
+    A partial person box can survive the duration filter and steal a bag. One independent
+    sighting, missing pose or tie is enough to keep the ID. Ignore all five COCO head points.
+    """
+    if not cfg:
+        return set()
+    import numpy as np
+
+    candidates: dict[int, set[int]] = {}
+    for tracks in frames:
+        people = [t for t in tracks if t["cls"] == "person"]
+        for t in people:
+            tid = t["track_id"]
+            if tid in candidates and not candidates[tid]:
+                continue
+            matches = set()
+            for other in people:
+                oid = other["track_id"]
+                if other["score"] <= t["score"] or (
+                    tid in candidates and oid not in candidates[tid]
+                ):
+                    continue
+                if t.get("kpts") is None or other.get("kpts") is None:
+                    continue
+                a, b = np.asarray(t["kpts"])[5:], np.asarray(other["kpts"])[5:]
+                good = np.minimum(a[:, 2], b[:, 2]) >= cfg["min_score"]
+                if good.sum() < cfg["min_joints"]:
+                    continue
+                height = min(p["bbox"][3] - p["bbox"][1] for p in (t, other))
+                distances = np.linalg.norm(a[good, :2] - b[good, :2], axis=1)
+                if np.median(distances) <= height * cfg["max_distance"]:
+                    matches.add(oid)
+            candidates[tid] = matches
+    return {tid for tid, matches in candidates.items() if matches}
