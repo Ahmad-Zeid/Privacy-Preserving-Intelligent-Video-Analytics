@@ -69,6 +69,25 @@ section with the fine-tuned re-ID checkpoint. Read the `+bag_continuity` row. Ru
 with `--reentry-gap-s 10` for the separate stress test. The `+split` row at `8b5baad`
 disables bag recovery but still includes the updated person tracker.
 
+### Same-body merge (Dec 14, `a5c1da4`)
+
+A final demo check on MEVA G331 (3:00-4:00) found a seated man under two person IDs for 17 s: a
+full box (3) and a partial box (29) on the same body, with the IDs swapping between the boxes.
+When 3 ended, his bag's owner had "left", and the bag was shown unattended, then abandoned, for
+24 s while he sat beside it (no alert fired, but it was on screen). Stitching cannot join the two
+(they overlap far longer than a hand-over), and the duplicate filter needs the same stronger box on
+every frame. The new rule (`short_tracks.py::same_body_merges`, `tracking.same_body`) merges the
+newer ID into the older one when, over at least 2 s of shared frames, the smaller box lies inside
+the other (>= 90% of its area) in >= 90% of them, the non-head joints agree (median offset <= 5%
+of the shorter box height), the older ID ends first, and neither ID pairs with anyone else.
+
+- G331: 3 and 29 merge; bag 10 is carried or attended for the whole minute (before: 114 frames
+  unattended, 129 abandoned). Events unchanged.
+- G506 (2:00-5:00) and G330 (3:20-5:00, crowded): no pair qualifies, outputs unchanged.
+- Golden B (`+same_body` row of `configs/tracking/golden_b_variants.yaml`): every score identical to
+  `+bag_continuity`, on the original footage and with simulated outages (no pair qualifies).
+  Output: `golden_B/dec14_same_body/metrics.json` (commit `a5c1da4`).
+
 ## Question
 
 How well does the pipeline follow people and bags, keeping one ID per object, and what does each

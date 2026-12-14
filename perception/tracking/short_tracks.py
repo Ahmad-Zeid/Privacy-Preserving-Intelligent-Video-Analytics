@@ -74,3 +74,67 @@ def duplicate_person_ids(frames: Iterable[list[dict]], cfg: dict | None) -> set[
                     matches.add(oid)
             candidates[tid] = matches
     return {tid for tid, matches in candidates.items() if matches}
+
+
+def same_body_merges(frames: Iterable[list[dict]], cfg: dict | None, fps: float) -> dict[int, int]:
+    """{newer id: older id} for two person IDs that are one body handing over (MEVA G331, Dec 14).
+
+    A seated man got a full box (id 3) and a partial box (id 29) for 17 s; the ids kept swapping
+    between the two boxes, then 3 ended and 29 went on. His bag's owner (3) had "left", so the bag
+    showed abandoned next to him. Stitching cannot join them (they overlap far longer than a
+    hand-over) and the duplicate filter needs the SAME stronger body on every frame.
+
+    A pair merges only if, over at least `min_shared_seconds` of frames where both are seen,
+    the smaller box lies inside the larger (intersection / smaller area >= `min_contained`) in at
+    least `min_share` of them, their non-head joints agree (median offset <= `max_distance` of the
+    shorter box height, joints with score >= `min_score`, at least `min_joints`), and the older id
+    ends while the newer one is still seen. Each id may pair with one other id only: a box inside
+    two different people (a crowd) is never merged."""
+    if not cfg:
+        return {}
+    import numpy as np
+
+    def inside(a: list[float], b: list[float]) -> float:
+        w = max(0.0, min(a[2], b[2]) - max(a[0], b[0]))
+        h = max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+        small = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+        return w * h / small if small > 0 else 0.0
+
+    def offset(a: dict, b: dict) -> float | None:
+        if a.get("kpts") is None or b.get("kpts") is None:
+            return None
+        ka, kb = np.asarray(a["kpts"])[5:], np.asarray(b["kpts"])[5:]
+        good = np.minimum(ka[:, 2], kb[:, 2]) >= cfg["min_score"]
+        if good.sum() < cfg["min_joints"]:
+            return None
+        height = min(p["bbox"][3] - p["bbox"][1] for p in (a, b))
+        return float(np.median(np.linalg.norm(ka[good, :2] - kb[good, :2], axis=1)) / height)
+
+    first: dict[int, int] = {}
+    last: dict[int, int] = {}
+    shared: dict[tuple[int, int], list] = {}
+    for n, tracks in enumerate(frames):
+        people = [t for t in tracks if t["cls"] == "person"]
+        for t in people:
+            first.setdefault(t["track_id"], n)
+            last[t["track_id"]] = n
+        for i, a in enumerate(people):
+            for b in people[i + 1 :]:
+                if inside(a["bbox"], b["bbox"]) == 0.0:
+                    continue
+                key = tuple(sorted((a["track_id"], b["track_id"])))
+                shared.setdefault(key, []).append((inside(a["bbox"], b["bbox"]), offset(a, b)))
+    pairs = []
+    for (a, b), rows in shared.items():
+        old, new = sorted((a, b), key=lambda i: (first[i], i))
+        offsets = [d for _, d in rows if d is not None]
+        if (
+            len(rows) >= math.ceil(cfg["min_shared_seconds"] * fps - 1e-9)
+            and sum(c >= cfg["min_contained"] for c, _ in rows) >= cfg["min_share"] * len(rows)
+            and len(offsets) >= cfg["min_share"] * len(rows)
+            and float(np.median(offsets)) <= cfg["max_distance"]
+            and last[old] < last[new]
+        ):
+            pairs.append((new, old))
+    partners = Counter(i for pair in pairs for i in pair)
+    return {new: old for new, old in pairs if partners[new] == 1 and partners[old] == 1}

@@ -59,6 +59,15 @@ tracking:
   # person explains its body pose in every frame. Require at least half of the 12 non-head joints
   # and a median offset within 5% of the shorter box height. Set null to disable.
   duplicate_pose: { min_score: 0.3, min_joints: 6, max_distance: 0.05 }
+  # Two person ids on ONE body that hand over (perception/tracking/short_tracks.py::same_body_merges).
+  # MEVA G331, Dec 14: a seated man had a full box (3) and a partial box (29) for 17 s, then 3 ended;
+  # his bag's owner had "left", so the bag showed abandoned beside him. Merge the newer id into the
+  # older one when, over >= 2 s of shared frames, the smaller box sits inside the other (>= 90% of
+  # its area) in >= 90% of them, the non-head joints agree as in duplicate_pose, the older id ends
+  # first, and neither id pairs with anyone else (crowds). Set null to disable.
+  same_body:
+    { min_shared_seconds: 2.0, min_contained: 0.9, min_share: 0.9,
+      min_score: 0.3, min_joints: 6, max_distance: 0.05 }
   # Appearance re-linking (perception/tracking/reid_relink.py): when ByteTrack starts a new person id,
   # compare its head-blurred crop with people lost recently and give back the old id if it matches.
   reid:

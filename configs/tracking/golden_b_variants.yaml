@@ -41,6 +41,10 @@ variants:
     reid_weights: finetuned
   +split: # + cut a piece where its look changes (an id that jumped)
     reid_weights: finetuned
-  +bag_continuity: # full pipeline, including confirmed starts and stationary returns
+  +bag_continuity: # confirmed bag starts and stationary returns (the pipeline's tracker to Dec 14)
+    tracking: { same_body: null }
+    reid_weights: finetuned
+    bag_continuity: true
+  +same_body: # full pipeline: + two person ids that hand over on one body become one
     reid_weights: finetuned
     bag_continuity: true

@@ -76,6 +76,8 @@ Three training regimes on the same test set (golden A):
   match a stronger one on every sighting is dropped), returning-person joins (both halves of each
   piece must agree), bag continuity (restore up to 4 sightings lost to the 5-sighting wait; join
   stationary bag pieces across gaps of up to 15 s).
+- Same-body merge (`a5c1da4`): two person IDs on one body that hand over become one. Fixed a
+  seated man's bag shown abandoned beside him on G331; golden B unchanged (no pair qualifies).
 - Use G331 and G506 as qualitative examples. Keep ownership and event accuracy in section 9.
 - [December 14 results, earlier ablations and limitations](../results/p4-tracker.md).
 
