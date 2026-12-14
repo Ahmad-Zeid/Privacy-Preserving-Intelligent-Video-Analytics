@@ -39,5 +39,8 @@ variants:
   +handover+near: # + short overlaps are hand-overs; join a piece that starts where another ended
     tracking: { stitch: { split: { enabled: false } } }
     reid_weights: finetuned
-  +split: # + cut a piece where its look changes (an id that jumped): the pipeline's tracker
+  +split: # + cut a piece where its look changes (an id that jumped)
     reid_weights: finetuned
+  +bag_continuity: # full pipeline, including confirmed starts and stationary returns
+    reid_weights: finetuned
+    bag_continuity: true

@@ -39,6 +39,18 @@ def deep_merge(base: dict, extra: dict) -> dict:
     return out
 
 
+def available_variants(versions: dict, finetuned_weights: str | None) -> dict:
+    """Skip only variants requiring a missing checkpoint, before running the detector."""
+    if finetuned_weights:
+        return versions
+    ready = {k: v for k, v in versions.items() if v.get("reid_weights") != "finetuned"}
+    if not ready:
+        raise ValueError("All selected tracker variants require --finetuned-weights")
+    if len(ready) < len(versions):
+        print("Skipping fine-tuned variants (no --finetuned-weights supplied)")
+    return ready
+
+
 def labeled_frames(first: int, fps: float, window: dict) -> dict[int, int]:
     """Source frame -> labeled frame number (1..n), as golden_tracking.window_frames."""
     step = round(fps / float(window["sample_fps"]))
@@ -126,6 +138,16 @@ def track(frames, fps: float, tcfg: dict, embedder):
             rows = [(f, t, c, b, s, k) for t, c, b, s, k in rows]
             out += rows
             nums += [n] * len(rows)
+    if tracker.bags:
+        bags = tracker.bags
+        remap = bags.solve()
+        for n, recovered in bags.recovered.items():
+            for tid, box in recovered:
+                out.append((frames[n - 1][0], tid, box.cls, np.asarray(box.xyxy), box.score, None))
+                nums.append(n)
+        pairs = sorted(zip(nums, out, strict=True), key=lambda pair: pair[0])
+        nums = [n for n, _ in pairs]
+        out = [(f, remap.get(t, t), *rest) for _, (f, t, *rest) in pairs]
     if stitcher is not None:
         stitcher.solve()
         pairs = zip(nums, out, strict=True)
@@ -153,9 +175,10 @@ def track(frames, fps: float, tcfg: dict, embedder):
                            tcfg["groups"], fps)  # fmt: skip
     drop |= duplicate_person_ids(poses_by_frame(), tcfg.get("duplicate_pose"))
     out = [row[:5] for row in out if row[1] not in drop]
-    if stitcher is None:
-        return out, []
-    return out, stitcher.links
+    links = stitcher.links if stitcher else []
+    if tracker.bags:
+        links = links + [dict(link, by="stationary_bag") for link in tracker.bags.links]
+    return out, links
 
 
 def run(gt_root: Path, videos_dir: Path, out_dir: Path, config: Path, variants: Path,
@@ -171,7 +194,9 @@ def run(gt_root: Path, videos_dir: Path, out_dir: Path, config: Path, variants: 
         raise ValueError("reentry gap cannot be negative")
     if reentry_gap_s:
         out_dir = out_dir / f"simulated-gaps-{reentry_gap_s:g}s"
-    versions = yaml.safe_load(variants.read_text())["variants"]
+    versions = available_variants(
+        yaml.safe_load(variants.read_text())["variants"], finetuned_weights
+    )
     windows = list(csv.DictReader(open(REPO / "data/splits/golden_tracking_windows.csv")))
     reid = cfg["tracking"]["reid"]
     embedders = {"frozen": embedder_from_config(reid | {"weights": None})}
@@ -193,6 +218,9 @@ def run(gt_root: Path, videos_dir: Path, out_dir: Path, config: Path, variants: 
         frames = interrupt(frames, round(reentry_gap_s * fps))
         for name, v in versions.items():
             tcfg = deep_merge(cfg["tracking"], v.get("tracking", {}))
+            # Preserve earlier ablations unless the variant explicitly enables bag recovery.
+            if not v.get("bag_continuity"):
+                tcfg.pop("bag_continuity", None)
             emb = embedders[v.get("reid_weights", "frozen")]
             boxes, joins[name][seq] = track(frames, fps, tcfg, emb)
             for set_name, group in SETS.items():
