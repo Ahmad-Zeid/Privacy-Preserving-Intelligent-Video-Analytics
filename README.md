@@ -10,7 +10,7 @@ recognition**. From a recorded clip, it:
 - flags events: unattended or abandoned object, handoff, object taken by a non-owner, object left
   in a zone, restricted-zone entry, and loitering.
 
-Built by two teams for the AUB course CMPS 364 (Advanced Machine Learning / Deep Learning, Fall 2026),
+Built by two teams for the AUB course CMPS 364 (Advanced Machine Learning, Fall 2026),
 as an industry project with Airbus.
 
 ```

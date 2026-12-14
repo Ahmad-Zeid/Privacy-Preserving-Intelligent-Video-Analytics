@@ -25,7 +25,7 @@
 \usepackage{fancyhdr}
 \pagestyle{fancy}
 \fancyhf{}
-\fancyhead[L]{\small CMPS 364 -- Deep Learning -- Final Project Report}
+\fancyhead[L]{\small CMPS 364 -- Advanced Machine Learning -- Final Project Report}
 \fancyhead[R]{\small American University of Beirut}
 \fancyfoot[C]{\small\thepage}
 \renewcommand{\headrulewidth}{0.4pt}
@@ -685,9 +685,9 @@ and we design against it rather than adding it. (i)~No face detection features, 
 emotion, demographic or appearance attributes are computed; CI and code review enforce this.
 (ii)~Heads are blurred before any later model sees a frame, and our re-ID is trained to work without
 faces. (iii)~IDs live inside one video, and changed-outfit re-ID is near chance (2--5\% mAP), so the
-system cannot follow a person across days even if misused. (iv)~The remaining privacy hole is
-measured: 7.5\% of heads stay visible, mostly people the detector misses, so blurred outputs still
-need access control. (v)~Bias: blur and detection quality depend on person size and posture
+system cannot follow a person across days even if misused. (iv)~The remaining privacy gap is
+measured: 7.5\% of heads stay visible, 40 of these 56 on detected people whose blur
+covers under half the estimated head, so blurred outputs still need access control. (v)~Bias: blur and detection quality depend on person size and posture
 (seated and far-away people are missed more often), and an operator must not treat a missing alert
 as proof that nothing happened. (vi)~Data: only public, consented, CC~BY data. No video, weights or
 outputs are stored in the repository.
