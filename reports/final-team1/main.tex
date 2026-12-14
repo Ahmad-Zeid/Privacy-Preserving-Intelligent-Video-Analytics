@@ -297,7 +297,9 @@ after errors we found in end-to-end runs, using fixed values rather than values 
   $\geq 0.5$ (sitting down or passing a pillar).
   \item \emph{Ghosts and duplicates.} A person ID seen for under 0.5\,s in the whole clip is removed,
   since the shortest event timer is 10\,s. A weaker person ID whose body keypoints match the same
-  stronger person on every sighting is a duplicate box on one body, and it is dropped.
+  stronger person on every sighting is a duplicate box on one body, and it is dropped. Two IDs that
+  share one body for $\geq 2$\,s (one box inside the other, joints agreeing, the older ID ending
+  first, neither overlapping anyone else) are merged into the older ID.
   \item \emph{Returning people.} Consecutive pieces of a return sequence are joined first. A longer
   gap at the same place is joined only if both halves of each piece prefer both halves of the other
   over every competing ID, so several head-blurred views must agree.
@@ -534,6 +536,9 @@ events, so we also checked full clips by eye. Figure~\ref{fig:g331} shows the de
   \item \emph{G506, bus porch.} A man sitting by his bag got a new ID when someone sat next to him,
   which raised a false abandoned alert. Split and near-join fixed it: alerts fell from 8 to 4, and
   the man in red kept one ID for almost 3 minutes.
+  \item \emph{G331, seated man.} A full and a partial box on one seated man held two IDs for 17\,s;
+  when the older ended, his bag showed \emph{abandoned} beside him for 24\,s. The same-body merge
+  fixed it, and changed no golden~B score (no such pair there).
 \end{itemize}
 A better score once broke the demonstration. Letting weak bags in split the G331 bag into 7 IDs, and
 its alert vanished. Since then, every tracker change is checked on golden~B \emph{and} on the
@@ -642,7 +647,7 @@ member trained and compared models and owned one systems piece. Team~2 built own
   \todo{Rozan: check and complete}
   \item \textbf{Ahmad Zeid (P4, transformer re-ID; tracking):} frozen and fine-tuned DINOv2 re-ID and
   the three-model comparison; the tracker (per-class ByteTrack, bag settings, tracklet stitching,
-  split and near-join, ghost and duplicate filters, returning-person and bag continuity); golden~B
+  split and near-join, ghost, duplicate and same-body filters, returning-person and bag continuity); golden~B
   evaluation and the outage test; the end-to-end runner, the \texttt{tracks.jsonl} contract and
   integration with Team~2; repository and CI setup.
   \item \textbf{All:} report sections for their own components, poster and demonstration.
