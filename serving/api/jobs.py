@@ -93,17 +93,19 @@ class Jobs:
                 continue
             self._update(job_id, status="running", started=time.time())
             folder = self.root / job_id
+            result = {"status": "failed", "error": "stopped before it finished"}
             try:
                 summary = self.run(folder / job["video"], folder, job["start_s"], job["end_s"])
                 if self.web_video:
                     to_web_video(folder / "annotated.mp4", folder / "annotated_web.mp4")
-                self._update(job_id, status="done", summary=summary)
+                result = {"status": "done", "summary": summary}
             except Exception as e:  # a bad video must not stop the queue
-                self._update(job_id, status="failed", error=f"{type(e).__name__}: {e}")
+                result = {"status": "failed", "error": f"{type(e).__name__}: {e}"}
             finally:
+                # The upload (faces visible) is gone before the job is reported finished.
                 if not self.keep_upload:
                     (folder / job["video"]).unlink(missing_ok=True)
-                self._update(job_id, finished=time.time())
+                self._update(job_id, finished=time.time(), **result)
                 if self.store:
                     try:
                         self.store.save(job_id, folder, skip={job["video"]})
