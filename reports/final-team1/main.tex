@@ -734,9 +734,12 @@ member trained and compared models and owned one systems piece. Team~2 built own
   with checksums; the active-learning experiment (frame pool, least-confident and disagreement
   strategies, CVAT round trip with labeling-time logging, 3 rounds $\times$ 3 seeds, raw-label control)
   and its analysis (paired bootstrap, labeling cost, analysis of the picked frames).
-  \item \textbf{Rozan Wehbe (P3, CNN re-ID; privacy):} OSNet re-ID on MEVID with and without head blur;
-  the head-blur module, the missed-head evaluation on golden~A and the small-person blur rule.
-  \todo{Rozan: check and complete}
+    \item \textbf{Rozan Wehbe (P3, CNN re-ID; privacy):} OSNet re-ID on MEVID with and without head
+  blur: the MEVID loader and scoring (same-camera matches ignored, outfit splits), the OSNet training
+  loop later shared with DINOv2 (checkpoint resume, collapse guard) and the three OSNet runs; the
+  missed-head evaluation on golden~A (exact blur coverage, Wilson intervals, detector misses vs.\ blur
+  misses), the small-person blur rule and its re-measurement with the fine-tuned detector; a visual
+  check of the end-to-end blurred video.
   \item \textbf{Ahmad Zeid (P4, transformer re-ID; tracking):} frozen and fine-tuned DINOv2 re-ID and
   the three-model comparison; the tracker (per-class ByteTrack, bag settings, tracklet stitching,
   split and near-join, ghost, duplicate and same-body filters, returning-person and bag continuity); golden~B
