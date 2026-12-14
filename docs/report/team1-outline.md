@@ -1,8 +1,14 @@
 # Team 1 final report: outline and evidence map
 
-Working outline for Team 1's report and poster (Video AI & System Integration). Each section says what
+Evidence map for Team 1's report and poster (Video AI & System Integration). Each section says what
 it argues, which result file backs it, and whether the evidence is ready. Numbers are copied from the
 result files; when a result file changes, the report follows it, not this page.
+
+**The report itself:** [`reports/final-team1/main.tex`](../../reports/final-team1/main.tex), in the
+course template. Its sections follow the course rubric (Abstract, Introduction, Related Work,
+Methodology, Experiments, Analysis and Discussion, Conclusion, two appendices), not the numbering
+below. Open items are red `\todo` marks; who fills what is in
+[its README](../../reports/final-team1/README.md).
 
 **Headline (scope §3):** label-efficient, face-blind perception: how few labels and how little identity
 information good tracks need.
@@ -66,6 +72,10 @@ Three training regimes on the same test set (golden A):
 - Report the two simulated outages separately. Person switches fell from 18 to 16 and bag
   switches from 26 to 10. All avoided bag switches came from one scene. Real exits remain
   an open question.
+- Dec 14 tracker changes to describe: duplicate-body filter (a weaker person ID whose keypoints
+  match a stronger one on every sighting is dropped), returning-person joins (both halves of each
+  piece must agree), bag continuity (restore up to 4 sightings lost to the 5-sighting wait; join
+  stationary bag pieces across gaps of up to 15 s).
 - Use G331 and G506 as qualitative examples. Keep ownership and event accuracy in section 9.
 - [December 14 results, earlier ablations and limitations](../results/p4-tracker.md).
 
@@ -80,8 +90,10 @@ Three training regimes on the same test set (golden A):
 
 - One API call: upload clip → annotated head-blurred video, `tracks.jsonl`, ownership, events.
 - AWS architecture and cost (about $10–15 a month at our usage).
-- **Needed:** measured throughput (seconds of processing per minute of video, CPU and GPU) and cost per
-  video-minute (scope §2, `serving/AGENTS.md`). Not in any result file yet.
+- Laptop throughput measured Dec 14 (Apple M5, all trained models, `084d6b0`): 3.6-3.8 frames/s on
+  bus-stop clips, 0.8 frames/s on the crowded school clip G330 (pose runs per person).
+- **Needed:** AWS GPU throughput and cost per video-minute (scope §2, `serving/AGENTS.md`). The
+  progress check-in quoted 4.8 frames/s and $0.04/video-minute, but no result file backs it.
 - **Needed:** confirmation that the server runs the fine-tuned detector and re-ID weights (S3
   `models/`).
 

@@ -1,0 +1,28 @@
+% G331 (2018-03-15.15-15-00 bus, 180-240 s) timeline for Figure "fig:g331". x = seconds after 180.
+% Source: two runs at commit 084d6b0 with the fine-tuned detector, re-ID and ownership models
+% (README.md in this folder): the full pipeline, and perception with stitching, bag continuity and
+% the ghost filter disabled. The owner's pieces were matched box-for-box (IoU > 0.8) between the runs.
+% Bag state: Team 2's ownership transformer on the final tracks (bag IDs 24 then 41, owner ID 22).
+\tikzset{piece/.style={line width=4.2pt}}
+% ByteTrack only: three IDs
+\draw[piece, blue!70] (7.3,4.2) -- (11.5,4.2);   \node[above, font=\scriptsize] at (9.4,4.35) {ID 23};
+\draw[piece, teal!80] (24.0,4.2) -- (32.5,4.2);  \node[above, font=\scriptsize] at (28.25,4.35) {ID 38};
+\draw[piece, violet!80] (52.4,4.2) -- (59.9,4.2); \node[above, font=\scriptsize] at (56.15,4.35) {ID 56};
+% With stitching: one ID
+\draw[piece, blue!70] (7.3,3.0) -- (11.5,3.0);
+\draw[piece, blue!70] (24.0,3.0) -- (32.5,3.0);
+\draw[piece, blue!70] (52.4,3.0) -- (59.9,3.0);
+\draw[densely dotted, blue!70] (11.5,3.0) -- (24.0,3.0);
+\draw[densely dotted, blue!70] (32.5,3.0) -- (52.4,3.0);
+\node[below, font=\scriptsize] at (42.5,2.9) {one ID (22), off screen in the gaps};
+% Bag state (ownership output on the final tracks)
+\draw[piece, green!60!black] (7.8,1.6) -- (11.4,1.6);
+\draw[piece, orange]         (11.4,1.6) -- (21.5,1.6);
+\draw[piece, red!80!black]   (21.5,1.6) -- (24.0,1.6);
+\draw[piece, green!60!black] (24.0,1.6) -- (28.2,1.6);
+\draw[piece, orange]         (28.2,1.6) -- (58.1,1.6);
+\draw[piece, green!60!black] (58.1,1.6) -- (59.3,1.6);
+\node[font=\scriptsize, anchor=west] at (0,0.75) {%
+  \textcolor{green!60!black}{$\blacksquare$}\,attended/carried \;
+  \textcolor{orange}{$\blacksquare$}\,unattended \;
+  \textcolor{red!80!black}{$\blacksquare$}\,abandoned};
