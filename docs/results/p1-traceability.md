@@ -4,7 +4,7 @@ Living document, updated at every stage. Sources:
 - **WP** = *Team 2 Work Plan* (Nov 26, 2026), pages 1–8.
 - **SC** = *Privacy-Preserving Intelligent Video Analytics: Scope and Team Split*, pages 1–3.
 
-Repo rules in `AGENTS.md`, `CONTRIBUTING.md` and `behavior/AGENTS.md` apply to every row.
+The project rules (privacy, licenses, no data in git, configs not constants) apply to every row.
 
 Status values:
 - **not started**
@@ -107,7 +107,7 @@ rule 1 (fusion weight frozen on val first), enforced by `final_eval.require_froz
 | D3 | Input tracks + actions + ownership + config → `events.json` | WP p5 | `behavior/run.py`; contracts `Event` | — | — | Output validates with `contracts.validate events` | ported to restart branch | P3's ownership model output; P1/P2 action probabilities |
 | D4 | Event times, people, objects, confidence and evidence | SC p1 | `Event.evidence` (values, rule, model_scores) | — | — | Every event carries evidence | ported to restart branch | — |
 | D5 | Rules-on-ground-truth baseline number (Gate Nov 29) | WP p7 | Run on MEVA GT tracks | Baseline | Event P/R/F1 per indicator | Scored with P3's command | not done | Golden events (2 deliberate clips so far, Nour's branch); Tia's `evaluation/team2/score.py` (unmerged) |
-| D6 | Event F1 on hand-corrected and on Team 1's tracks (end to end) | WP p2, p7; behavior/AGENTS.md | Two runs | Golden set only for final scoring | Event P/R/F1, ±2 s | Reported twice | done: D5 (`b4f53fe`) and D6 (`08ab1cf`), each run once; RGB-fused D6 (`6124df8`) identical P/R/F1 | — |
+| D6 | Event F1 on hand-corrected and on Team 1's tracks (end to end) | WP p2, p7 | Two runs | Golden set only for final scoring | Event P/R/F1, ±2 s | Reported twice | done: D5 (`b4f53fe`) and D6 (`08ab1cf`), each run once; RGB-fused D6 (`6124df8`) identical P/R/F1 | — |
 
 ## Cross-cutting practices (WP pp. 5–6)
 

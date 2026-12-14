@@ -1,6 +1,6 @@
 # Team split and scope proposal
 
-Drafted Nov 10, 2026. Status: **agreed by the team** (recorded in `docs/decisions/0001-pipeline-team-split.md`). Team members are listed in `AGENTS.md`. It replaces sections 2 and 5 of `docs/background/planning-notes-2026-11-10.md` (the Custody / Behavior split and the repo layout). Everything else in that file (datasets, tools, compute, recording day, privacy rules) still stands unless noted in section 8 below.
+Drafted Nov 10, 2026. Status: **agreed by the team** (recorded in `docs/decisions/0001-pipeline-team-split.md`). Team members are listed in the README. It replaces the team structure and repo layout of the first planning notes (the Custody / Behavior split).
 
 ## 1. Decision in brief
 
@@ -156,15 +156,14 @@ repo/
 ├── behavior/      # TEAM 2  ownership/ actions/ events/                    → ownership.jsonl, events.jsonl
 ├── eval/          # one subfolder per team, shared matching utilities
 ├── data/          # download and selection scripts only, never data
-├── docs/
-└── CODEOWNERS
+└── docs/
 ```
 
 Why one repo:
 
 - **One copy of the schemas.** Two repos need a third shared one, or copies that drift. Five weeks is too short to manage version skew.
 - **CI can run the whole pipeline** on a sample clip on every merge, so integration breaks show up the same day.
-- **Authorship stays provable.** `CODEOWNERS` assigns each folder to one team, and `git log -- perception/` or `-- behavior/` shows who did what.
+- **Authorship stays provable.** Each folder belongs to one team, and `git log -- perception/` or `-- behavior/` shows who did what.
 - **Airbus sees one system.**
 
 If the professor needs a separate submission per team, `git subtree split --prefix=behavior` (or `perception`) exports that folder with its full history into its own repo on submission day. No need to work in two repos to get there.

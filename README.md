@@ -156,13 +156,13 @@ Notebooks in [`notebooks/team1/`](notebooks/team1) run the same commands on Cola
 
 Team 2 (ownership, actions, events): results and reproduction steps are in
 [`docs/results/`](docs/results) (`p1-final-results.md`, `p2-mvit-actions.md`, `team2-ownership.md`,
-`p1-golden-events.md`) and [`behavior/AGENTS.md`](behavior/AGENTS.md).
+`p1-golden-events.md`).
 <!-- Team 2: add your main results table and reproduction commands here. -->
 
-## Contributing
+## Development
 
-Read [AGENTS.md](AGENTS.md) for the shared rules and [CONTRIBUTING.md](CONTRIBUTING.md) for
-branches, pull requests and the Colab workflow. Run `make check` before every pull request.
+`make setup` installs the environment and pre-commit hooks; `make check` runs the linter and the
+tests, as CI does on every pull request.
 
 ## Credits and licenses
 

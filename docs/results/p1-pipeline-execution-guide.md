@@ -4,7 +4,7 @@ Owner: @HananZ29 (Team 2, P1). How to run the whole chain behind P1's results, s
 what was checked to show that the reported numbers really come from it (§6). Results themselves are
 in [p1-final-results.md](p1-final-results.md); commands there (§11) are the same as here.
 
-Data, videos, weights and run folders are never in git (AGENTS.md rule 2). They live on the shared
+Data, videos, weights and run folders are never in git. They live on the shared
 Drive (`faceblind-va-p1/data/…`, mirrored with rclone or the Kaggle Secrets `RCLONE_DRIVE_TOKEN` and
 `DRIVE_DATA_FOLDER_ID`). Paths below use `$DATA_ROOT` for a local copy of that folder.
 

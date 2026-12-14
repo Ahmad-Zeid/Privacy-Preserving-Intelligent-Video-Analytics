@@ -56,7 +56,7 @@ OSNet run folders.
    (24.1 → 16.7). The blurred models still find the right person first about 40–48% of the time
    among 54 people, against 5–10% untrained.
 5. **Changed outfit stays at the floor (2–5% mAP) for every model**, as in the MEVID paper. This is
-   by design for us: re-ID only reconnects a person inside one video (AGENTS.md rule 1: track IDs are
+   by design for us: re-ID only reconnects a person inside one video (a project privacy rule: track IDs are
    never linked across videos or days), where the outfit does not change.
 
 Same-outfit mAP is the column that matters for the tracker. Fine-tuned DINOv2 with heads blurred is
