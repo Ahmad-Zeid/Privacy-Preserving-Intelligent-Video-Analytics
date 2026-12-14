@@ -34,6 +34,16 @@ tracking:
       high_conf_det_threshold: 0.2
       minimum_consecutive_frames: 5
       duplicate_iou: 0.5
+  # Offline bag recovery. Null restores the original behavior. Reuse measured boxes only.
+  bag_continuity:
+    recover_start: true # recover the confirmation wait only for an unambiguous detection chain
+    start_iou: 0.5
+    min_peak_score: 0.5 # a strong sighting in the confirmation window and on each side of a join
+    join_stationary: true # same class and stable position on both sides of a gap
+    max_gap_seconds: 15
+    window: 5 # measured sightings at each end
+    min_iou: 0.65
+    conflict_iou: 0.3 # reject if a third bag occupied the same spot during the gap
   # Two boxes of one group overlapping at least this much are one object drawn twice (G331: one bag got
   # two IDs, IoU 0.98, for 14 s); the less confident one is dropped. Real people in a crowd overlap up
   # to ~0.8 (MEVA G423), so stay well above that. null: keep every box.

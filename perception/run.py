@@ -2,8 +2,9 @@
 
 Order (must not change): decode at sample_fps -> detect -> pose -> BLUR HEADS -> track -> write.
 With `tracking.stitch.enabled`, the track pieces of one person are joined after the last frame and
-tracks.jsonl is rewritten with the joined ids (same format). Then ids seen for less than
-`tracking.min_track_seconds` in the whole clip (ghost boxes) are removed from it.
+tracks.jsonl is rewritten with the joined ids (same format). With `tracking.bag_continuity`,
+the same pass restores confirmed bags' first sightings and joins stationary pieces. Then ids
+seen for less than `tracking.min_track_seconds` in the whole clip (ghost boxes) are removed.
 
 python -m perception.run VIDEO --out tracks.jsonl [--blurred-video b.mp4] [--start 180 --end 200]
 """
@@ -120,10 +121,22 @@ def run(
         print(f"re-ID gave {len(relinker.links)} lost people their old id back")
     if stitcher is not None:
         stitcher.solve()
-        rewrite_ids(out, {}, relabel=stitcher.relabel)
         if stitcher.cuts:
             print(f"stitching cut {len(stitcher.cuts)} ids where the look changed: {stitcher.cuts}")
         print(f"stitching joined {len(stitcher.links)} track pieces: {stitcher.links}")
+    bags = tracker.bags
+    remap = bags.solve() if bags else {}
+    if bags:
+        print(
+            f"bags: recovered {sum(map(len, bags.recovered.values()))} detections, "
+            f"joined {len(remap)} stationary pieces: {bags.links}"
+        )
+    rewrite_ids(
+        out,
+        remap,
+        relabel=stitcher.relabel if stitcher else None,
+        recovered=bags.recovered if bags else None,
+    )
     drop = short_track_ids(sightings(out), cfg["tracking"].get("min_track_seconds"),
                            cfg["tracking"]["groups"], src_fps / step)  # fmt: skip
     with out.open(encoding="utf-8") as records:
@@ -148,20 +161,31 @@ def sightings(path: Path):
 
 
 def rewrite_ids(path: Path, remap: dict[int, int], drop: set[int] = frozenset(),
-                relabel=None) -> None:  # fmt: skip
-    """Rewrite tracks.jsonl in place with `remap` ({old id: new id}) or `relabel(id, frame)` (frame
-    = line number, from 1), removing the tracks whose (new) id is in `drop`; every line stays valid,
+                relabel=None, recovered=None) -> None:  # fmt: skip
+    """Rewrite tracks.jsonl in place with `remap` ({old id: new id}) after `relabel(id, frame)`
+    (frame = line number, from 1), including any recovered bag detections at their original
+    frames. Remove tracks whose new id is in `drop`. Every line stays valid,
     frames left with no track keep `tracks: []`. If two boxes of a frame end up with one id (a
     stitched hand-over), the more confident one is kept."""
-    if not remap and not drop and relabel is None:
+    if not remap and not drop and relabel is None and not recovered:
         return
     tmp = path.with_suffix(path.suffix + ".tmp")
     with open(path, encoding="utf-8") as src, open(tmp, "w", encoding="utf-8") as dst:
         for n, line in enumerate(src, 1):
             rec = json.loads(line)
+            if recovered:
+                for tid, box in recovered.get(n, ()):
+                    rec["tracks"].append(
+                        dict(
+                            track_id=tid,
+                            cls=box.cls,
+                            bbox=[round(float(v), 1) for v in box.xyxy],
+                            score=round(float(np.clip(box.score, 0.0, 1.0)), 3),
+                        )
+                    )
             for t in rec["tracks"]:
-                tid = t["track_id"]
-                t["track_id"] = relabel(tid, n) if relabel else remap.get(tid, tid)
+                tid = relabel(t["track_id"], n) if relabel else t["track_id"]
+                t["track_id"] = remap.get(tid, tid)
             best = {}
             for t in rec["tracks"]:
                 if t["track_id"] not in drop:

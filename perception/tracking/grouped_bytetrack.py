@@ -6,6 +6,8 @@ from typing import Any
 
 import numpy as np
 
+from perception.tracking.bags import BagContinuity, Box
+
 
 class GroupedTracker:
     def __init__(self, cfg: dict[str, Any], fps: float):
@@ -16,9 +18,12 @@ class GroupedTracker:
         if unknown := set(overrides) - set(self.groups):
             raise ValueError(f"group_overrides for unknown groups: {sorted(unknown)}")
         self.trackers = {}
+        self.bags = None
         self.duplicate_iou = {}  # per group; None: keep every box
         for g in self.groups:
             c = cfg | overrides.get(g, {})
+            if g == "bag" and (bag_cfg := cfg.get("bag_continuity")):
+                self.bags = BagContinuity(bag_cfg, fps, c["minimum_consecutive_frames"])
             self.duplicate_iou[g] = c.get("duplicate_iou")
             self.trackers[g] = ByteTrackTracker(
                 frame_rate=fps,
@@ -45,13 +50,26 @@ class GroupedTracker:
             if (iou := self.duplicate_iou[g]) is not None:
                 d = d[keep_non_duplicates(d.xyxy, d.confidence, iou)]
             d = self.trackers[g].update(d)
+            if g == "bag" and self.bags is not None:
+                pending = _boxes(d[d.tracker_id < 0])
             d = d[d.tracker_id >= 0]  # -1 = not confirmed yet
             if len(d):
                 d.tracker_id = np.array(
                     [self._ids.setdefault((g, int(t)), len(self._ids)) for t in d.tracker_id]
                 )
                 parts.append(d)
+            if g == "bag" and self.bags is not None:
+                self.bags.observe(pending + _boxes(d))
         return sv.Detections.merge(parts) if parts else None
+
+
+def _boxes(d) -> list[tuple[int, Box]]:
+    if not len(d):
+        return []
+    return [
+        (int(tid), Box(str(d.data["cls"][i]), tuple(d.xyxy[i]), float(d.confidence[i])))
+        for i, tid in enumerate(d.tracker_id)
+    ]
 
 
 def keep_non_duplicates(
