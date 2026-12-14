@@ -38,12 +38,15 @@ the keypoint (P1, ST-GCN) vs RGB comparison, and its per-class probabilities fee
 ## Results (validation, 5,120 windows)
 | Run | Blur | Epochs | Val macro-F1 | Val acc |
 |---|---|---|---|---|
-| Qwen3-VL-4B zero-shot (baseline) | no | – | 0.26* | – |
+| Qwen3-VL-4B zero-shot (baseline)† | Team 1 | – | 0.264 | 0.273 |
 | MViTv2-S | none | 4 | 0.863 | 0.890 |
 | MViTv2-S | Team 1 | 4 | 0.837 | 0.867 |
 | **MViTv2-S (final model)** | **Team 1** | **8** | **0.840** | **0.871** |
 
-\* Earlier 6-class version of the split, 148 val windows; not directly comparable.
+† Balanced sample of val (50 windows per class, 400; `qwen_actions.py`, seed 0), not the full
+val; no training. 8 frames of the same centred window, head-blurred; the class probabilities are
+the model's scores for the 8 answer letters. Test, same kind of sample: macro-F1 0.260, acc 0.275.
+Chance is 0.125. An earlier run on a 6-class version of the split (148 val windows) gave 0.26.
 
 Val macro-F1 per epoch:
 - no blur, 4 epochs: 0.797, 0.831, 0.853, 0.863
@@ -60,6 +63,17 @@ Same model, same data, same settings and epochs (4), only the blur differs:
 epoch, so it is a steady difference rather than noise; one seed each. The blurred model keeps about
 97% of the unblurred score (0.837 / 0.863). A likely reason for the gap: head direction helps tell
 enter from exit and the direction of an action, and the blur removes it.
+
+### Training-data size (blurred, 4 epochs, val)
+Same settings, only the share of train used (random sample, seed 0, `--train-fraction`):
+
+| Train share | Train clips | Val macro-F1 per epoch | Best val macro-F1 | Val acc |
+|---|---|---|---|---|
+| 35% | 7,811 | 0.577, 0.704, 0.760, 0.800 | 0.800 | 0.830 |
+| 100% | 22,319 | 0.764, 0.803, 0.821, 0.837 | 0.837 | 0.867 |
+
+With about a third of the data the model loses 0.037 macro-F1, and it is still rising at epoch 4,
+so more data still helps but with diminishing returns. One seed each.
 
 ### Per class (final model: blurred, 8 epochs, val)
 | Class | n | Precision | Recall | F1 |
@@ -85,6 +99,18 @@ exit → enter 46, enter → exit 44, put_down → carry 39.
 - **Time direction** remains the main error (put_down ↔ pick_up, enter ↔ exit): the same motion in
   opposite directions.
 
+## Results (test, 5,463 windows, scored once)
+Final model (blurred, 8 epochs, chosen on val), scored once on the full test split including the
+golden clips (decision 0010): **macro-F1 0.853, accuracy 0.873** (val: 0.840 / 0.871).
+
+| Class | pick_up | put_down | carry | transfer | enter | exit | sit_down | stand_up |
+|---|---|---|---|---|---|---|---|---|
+| Test F1 | 0.82 | 0.79 | 0.80 | 0.70 | 0.94 | 0.93 | 0.93 | 0.91 |
+
+Top confusions (true → predicted): put_down → pick_up 102, pick_up → put_down 82, enter → exit 60,
+exit → enter 53, carry → pick_up 36, carry → put_down 32. Same pattern as val: time direction is
+the main error, transfer the weakest class.
+
 ## Earlier runs (superseded)
 The first runs used split v1, where 6,616 object-action windows were centred on the object instead of
 the person, and only 35% of train: 0.772 (blur) and 0.816 (no blur) val macro-F1, carry recall 0.44.
@@ -97,13 +123,15 @@ They were replaced after the v2 fix; with the person-centred clips carry recall 
   deployment; it covers the same pixels or more.
 - No background class: every window is forced into one of the 8 classes.
 - One seed per run.
-- **Test not scored yet:** it is scored once, at the end, in the team's final evaluation
-  (decision 0010). The model was chosen on val only.
+- Test was scored once (decision 0010), after the model was chosen on val only; test is slightly
+  above val, within what the adjacent test hours above could explain.
 
 Code: `behavior/actions/mvit_train.py` as committed on `mariam/mvit-actions` (git blob 7c0947d); the
 runs used the same code before it was reformatted for the line-length check (identical syntax tree).
 Run outputs (not in git): Drive folder `p2-rgb-actions-mariam` (`best.pt`, `val_probs.npz`,
-`metrics.json`, `history.csv`, `MODEL_CARD.txt`).
+`metrics.json`, `history.csv`, `MODEL_CARD.txt`, `test_metrics.json`, `test_probs.npz`); the 35% run
+`mvit-blur-v11-35pct-4ep-s0` (`metrics.json`, `history.csv`); Qwen3-VL `qwen3vl-v2-bal50`
+(`{val,test}_probs.npz`, `{val,test}_predictions.csv`, `{val,test}_metrics.json`).
 
 ## Reproduce
 ```
@@ -114,5 +142,11 @@ python behavior/actions/mvit_train.py --clips CLIPS --out RUN --eval-test
 Outputs per run: `best.pt`, `last.pt`, `history.csv`, `metrics.json`, `val_probs.npz` (and
 `test_metrics.json`, `test_probs.npz` after `--eval-test`).
 
+## Runtime scores for fusion
+`behavior/actions/rgb_scores.py` scores each person track in Team 1's `tracks.jsonl` on the
+head-blurred video, on the same time grid as P1's `predict.score_tracks` (1 s stride, t = window
+end), and writes the JSONL read by `behavior.actions.fusion`. Not yet run: waiting for Team 1's
+tracks and blurred videos for the golden clips.
+
 ## Next
-One test evaluation in the team's final evaluation (decision 0010), late fusion with P1.
+Late fusion with P1 (`test_probs.npz` is shared); runtime scores on the golden clips.
