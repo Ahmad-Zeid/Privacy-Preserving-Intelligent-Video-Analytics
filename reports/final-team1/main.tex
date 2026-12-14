@@ -81,7 +81,8 @@ labels and how little identity information good tracks need.
 
 An RF-DETR detector distilled from SAM~3 pseudo-labels, with no human training labels, raises
 mean AP on our hand-labeled test frames from 0.437 to 0.521 (+0.085, 95\% bootstrap interval
-$+0.034$ to $+0.131$). With it, the share of heads left visible falls from 28.9\% to 7.5\%. A DINOv2
+$+0.034$ to $+0.131$). Choosing which frames a person corrects did not help at our budget: with up
+to 60 corrected frames, no active-learning strategy beat random selection. With the distilled detector, the share the share of heads left visible falls from 28.9\% to 7.5\%. A DINOv2
 transformer fine-tuned on head-blurred MEVID crops re-identifies people at 20.6 mAP and 47.5\%
 rank-1. That beats a CNN trained the same way (16.7, 39.6\%) and frozen DINOv2 (2.7). Our tracker
 reaches 91.6 IDF1 for people and 74.3 for bags on held-out MEVA windows, up from 86.5 and 4.0 for
@@ -116,7 +117,7 @@ Our main contributions are:
 \begin{itemize}
   \item \textbf{Label-efficient detection:} RF-DETR-M fine-tuned on SAM~3 pseudo-labels, with no
   human training labels, beats the COCO model on a hand-labeled test set. We also compare three
-  active-learning strategies for choosing frames to correct by hand.
+  active-learning strategies for choosing frames to correct by hand; none beats random selection within 60 frames.
   \item \textbf{Measured privacy:} head blur driven by pose keypoints, with a missed-head rate on
   750 hand-labeled people. The rate falls from 28.9\% to 7.5\%, and detection recall turns out to be
   the main lever.
@@ -145,8 +146,10 @@ distillation~\cite{hinton2015distilling}, and on unlabeled images it becomes
 self-training~\cite{xie2020noisystudent}. Our teacher is SAM~3~\cite{carion2025sam3}, an
 open-vocabulary segmenter prompted with class names. Active learning~\cite{settles2009active} picks
 the most useful frames to label, for example by uncertainty~\cite{lewis1994sequential}, disagreement
-between models~\cite{seung1992qbc} or diversity~\cite{sener2018coreset}. We use a teacher--student
-disagreement criterion and test it in a deployment-like setting: 20 frames per round, one per clip.
+between models~\cite{seung1992qbc} or diversity~\cite{sener2018coreset}. Detectors score boxes, so
+a frame score must aggregate them~\cite{brust2019active}. With very few labels, uncertainty sampling is often no better than random~\cite{hacohen2022budget}. We test uncertainty and a teacher--student
+disagreement criterion in that low-budget regime (20 frames per round, at most one per clip) and
+measure the labeling minutes each strategy costs.
 
 \textbf{Privacy-preserving vision.} Face blurring at scale~\cite{frome2009streetview} and generative
 face replacement~\cite{hukkelas2019deepprivacy} protect identity in released images. Learned
@@ -192,6 +195,14 @@ test clips only, sampled with a fixed seed and never used for training or model 
   \item \textbf{Golden B} (tracking): 6 windows of 10\,s (3 school, 2 bus, 1 hospital) labeled at
   5\,fps with identities. It has 25 people (1,040 boxes) and 18 bags (761 boxes, in 4 windows).
 \end{itemize}
+
+One annotator labeled both sets in CVAT by correcting SAM~3 drafts (ByteTrack draft IDs for B) in
+91 and 83 minutes. Every recognizable person and bag is boxed, as in COCO~\cite{lin2014coco};
+inseparable groups and unrecognizable objects are ignore regions, which are neither rewarded nor
+penalized (COCO crowd regions on A, the Caltech rule on B~\cite{dollar2012pedestrian}). Correcting a
+draft took 0.67\,min per frame against 3.1\,min from scratch on A's first 10 frames, which also
+included learning the rules.
+
 Two longer clips serve as checked case studies without identity labels. G331 (bus stop) is a woman
 who leaves her bag and returns, and G423 is a crowded school hallway. Both are outside the golden sets.
 
@@ -235,13 +246,15 @@ $\geq 0.5$ and removes duplicate boxes at IoU $\geq 0.7$. Briefcases and shoppin
 RF-DETR-M is fine-tuned on these labels at 704\,px. Rationale: SAM~3 is too slow for a pipeline but
 good enough to teach a fast student on in-domain frames. Each class starts from its own COCO
 classifier row, so nothing is learned from scratch.
-(3)~\textbf{Active learning, human-corrected frames}: a fixed pool of SAM~3-labeled training frames
-from which a strategy picks 20 frames per round for 3 rounds (at most one per clip). Humans correct
-the frames in CVAT, and we log the minutes spent. The strategies are \emph{random}, \emph{least
-confident} (frames whose RF-DETR scores are closest to 0.5) and \emph{teacher--student
-disagreement} (frames where SAM~3's and RF-DETR's boxes do not match). A \emph{control} trains on
-random's frames with raw SAM~3 labels, which isolates the value of the human correction. Each point
-is trained with 3 seeds.
+(3)~\textbf{Active learning, human-corrected frames}: a fixed pool of SAM~3-labeled training frames from which a strategy picks 20 frames per round for 3 rounds (at most one per clip). One annotator
+corrects the frames in CVAT and logs the active minutes. The strategies are \emph{random},
+\emph{least confident} (the frame's most uncertain detection, $\max \min(p,1-p)$ over boxes with
+confidence $p \geq 0.05$) and \emph{teacher--student disagreement} ($1-\mathrm{F1}$ of a one-to-one
+match between SAM~3's and RF-DETR's boxes at IoU $\geq 0.5$). A \emph{control} trains on random's
+frames with raw SAM~3 labels, which isolates the value of the human correction. Every model is
+trained from the COCO model on all frames corrected so far, with 3 seeds; each strategy's seed-0
+model picks its next round.
+
 
 \subsection{Privacy: head blur}
 RTMPose-m~\cite{jiang2023rtmpose} (body-7 weights, $256{\times}192$) finds the head keypoints (nose,
@@ -316,11 +329,15 @@ after errors we found in end-to-end runs, using fixed values rather than values 
 \textbf{Detection.} Regime~2: 19,662 training and 2,316 validation pseudo-labeled frames, RF-DETR~1.12
 Medium at 704\,px, AdamW with learning rate $10^{-4}$ (encoder $1.5{\times}10^{-4}$), 1 warm-up epoch,
 cosine schedule, 16 images per update, EMA weights. Training had a 40-epoch budget and stopped early
-after 16 epochs, with patience 10 on validation AP against the SAM~3 labels. Regime~3: frozen encoder,
-10 epochs, final EMA weights (never best-on-validation). 40\% of frames are degraded to look like a
-poor camera. Seed 0 picks the next round's frames. The metric is COCO mAP@[.5:.95] on golden~A,
-reported on clean frames and on the same frames degraded. The 95\% interval of a gain is a bootstrap
-over test videos~\cite{efron1993bootstrap}.
+after 16 epochs, with patience 10 on validation AP against the SAM~3 labels. Regime~3: RF-DETR-M at its
+default 576\,px, frozen encoder, 10 epochs, 8 images per update, final EMA weights (never
+best-on-validation, since validation labels come from SAM~3); 40\% of frames are degraded to look like
+a poor camera. The recipe was chosen on SAM~3 validation frames, never on golden~A. The metric is COCO
+mAP@[.5:.95] on golden~A, reported on clean frames and on the same frames degraded. The 95\% interval
+of a gain is a bootstrap over test videos~\cite{efron1993bootstrap}. For active learning it is paired
+(2,000 resamples, seed-0 models), and the primary comparison was fixed before the analysis: each
+strategy and the control minus random at 60 frames, clean. A difference counts only if its interval
+excludes zero \emph{and} it has the same sign in all three seeds.
 
 \textbf{Privacy.} No head boxes were drawn by hand, so each golden~A head is approximated by the top
 15\% of its person box. A head counts as hidden when $\geq 50\%$ of its area is blurred, and we also
@@ -373,10 +390,69 @@ of the overall gain excludes zero on clean and on degraded frames.
   \end{tabular}
 \end{table}
 
-\textbf{Active learning.} \todo{Nour: mAP on golden A vs.\ number of corrected frames (20/40/60) for
-random, least-confident, disagreement and the raw-label control, mean $\pm$ std over 3 seeds;
-labeling minutes per round; the three comparisons against random with their intervals. Results are
-in Drive \texttt{runs/al-v1/analysis/}; one table or one pgfplots figure, about 8 lines of text.}
+\textbf{Active learning.} Table~\ref{tab:al}. At 576\,px the COCO model scores 0.357 (Table~\ref{tab:det}
+uses 704\,px), so we compare gains over that baseline. No strategy convincingly beats random at 60
+frames. Least confident is ahead in all three seeds, but its interval includes zero, and the control
+cannot be told apart from random, so correcting SAM~3's labels did not measurably help. The only robust effect is
+negative, as disagreement falls below COCO at 40 and 60 frames ($-0.029$ at 60, interval $-0.062$ to
+$-0.005$), and on degraded frames at every budget. Labeling cost differed almost $5\times$ (24 to 115
+minutes for 60 frames; Figure~\ref{fig:al}). Only least confident ends above COCO on average (+0.009, within noise), and only
+from 75 labeling minutes on.
+
+\begin{table}[t]
+  \centering\footnotesize
+  \caption{Active learning on golden~A (clean, 576\,px; COCO model: 0.357). mAP@[.5:.95], mean of 3
+  seeds (std 0.002--0.010) after 20/40/60 corrected frames; cumulative labeling minutes per round.
+  $\Delta$: seed-0 difference from random at 60 frames, with its paired 95\% bootstrap interval.
+  Control: random's frames with raw SAM~3 labels.}
+  \label{tab:al}
+  \setlength{\tabcolsep}{2.5pt}
+  \begin{tabular}{lccccc}
+    \toprule
+    \textbf{Strategy} & \textbf{20} & \textbf{40} & \textbf{60} & \textbf{Minutes} & \textbf{$\Delta$ [95\% CI]} \\
+    \midrule
+    Random          & .346 & .354 & .348 & 25/40/50 & -- \\
+    Least conf.     & .343 & .359 & \textbf{.366} & 35/75/115 & $+.013$ [$-.019$, $.036$] \\
+    Disagreement    & .344 & .339 & .333 & 13/19/24 & $-.017$ [$-.054$, $.007$] \\
+    Control (raw)   & .354 & .350 & .352 & 0 & $+.013$ [$-.014$, $.031$] \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+        width=0.96\columnwidth, height=4.3cm,
+        xmin=0, xmax=120, ymin=0.325, ymax=0.373,
+        xlabel={cumulative labeling minutes}, ylabel={golden~A mAP},
+        label style={font=\footnotesize}, tick label style={font=\footnotesize},
+        yticklabel style={/pgf/number format/fixed, /pgf/number format/precision=2},
+        legend style={font=\scriptsize, at={(0.98,0.03)}, anchor=south east, draw=none, fill=white, fill opacity=0.8, text opacity=1},
+        legend cell align=left, axis lines*=left,
+        error bars/y dir=both, error bars/y explicit]
+      \addplot[black!50, dashed, thick, forget plot] coordinates {(0,0.3568) (120,0.3568)};
+      \node[font=\scriptsize, text=black!60, anchor=south west] at (axis cs:1,0.3568) {COCO, no labels};
+      \addplot[blue!70!black, thick, mark=*, mark size=1.6pt] coordinates {
+        (25,0.3461) += (0,0.0036) -= (0,0.0056)
+        (40,0.3544) += (0,0.0115) -= (0,0.0080)
+        (50,0.3475) += (0,0.0014) -= (0,0.0027)};
+      \addplot[orange!85!black, thick, mark=square*, mark size=1.6pt] coordinates {
+        (35,0.3431)  += (0,0.0060) -= (0,0.0034)
+        (75,0.3594)  += (0,0.0050) -= (0,0.0047)
+        (115,0.3659) += (0,0.0043) -= (0,0.0085)};
+      \addplot[teal!70!black, thick, mark=diamond*, mark size=2pt] coordinates {
+        (13,0.3435) += (0,0.0050) -= (0,0.0047)
+        (19,0.3394) += (0,0.0058) -= (0,0.0035)
+        (24,0.3329) += (0,0.0094) -= (0,0.0051)};
+      \legend{random, least confident, disagreement}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{Golden~A mAP (clean, 576\,px) against cumulative labeling minutes after 20, 40 and 60
+  corrected frames: mean of 3 seeds, bars show the range. The control needs no minutes and is not
+  shown (0.352 at 60 frames).}
+  \label{fig:al}
+\end{figure}
 
 \textbf{Privacy.} Table~\ref{tab:blur} shows the missed-head rate. The small-person rule cuts misses
 among detected people from 11.6\% to 7.4\%. The fine-tuned detector finds 704 of 750 people instead
@@ -491,7 +567,11 @@ pseudo-labels, has the largest effect on three different goals (Figure~\ref{fig:
 person is detected, and a bag can be tracked only if it is seen. Before fine-tuning, 75\% of the bag
 boxes in golden~B were never found, so no tracker setting could fix them. Distillation reached this
 gain with zero human labels. The SAM~3 teacher cost GPU hours but no annotator time.
-\todo{Nour: one or two sentences on what active learning adds on top of distillation, per labeling minute.}
+
+By comparison, active learning gained little per labeling minute, as its best strategy added +0.009 mAP
+over its own COCO baseline after 115 minutes. Disagreement mostly picked frames with almost no
+objects (30 of its 60 held none after correction), which hurt the detector. Least confident picked
+crowded frames, which cost the most time to correct.
 
 \begin{figure}[t]
   \centering
@@ -591,6 +671,11 @@ the face.
   from MEVA's three sites. Airbus cameras are untested.
   \item \emph{Approximate privacy measure.} The missed-head rate uses a top-15\% head approximation,
   not hand-drawn head boxes.
+    \item \emph{Active learning at a small budget.} 60 frames per strategy and one selection run; with
+  100 test frames, differences below about 0.03 mAP are not resolvable. Its models start from COCO at
+  576\,px, not from the distilled detector.
+  \item \emph{One annotator.} Both golden sets were labeled by one person from SAM~3 drafts, with no
+  agreement measure; drafts may pull labels toward SAM~3.
   \item \emph{Offline only.} Stitching needs the whole clip. That is fine for uploaded recordings,
   but a live camera would need the online re-linker.
 \end{itemize}
@@ -612,12 +697,14 @@ outputs are stored in the repository.
 Team~1 built a face-blind perception pipeline that turns a recorded clip into person and bag tracks
 for the event engine, without any model after the detector seeing a face. On our research question:
 (1)~\emph{no} human training labels are needed to beat the COCO detector on MEVA (+8.5 AP), because a
-SAM~3 teacher can be distilled into a fast RF-DETR. (2)~Head-blurred body crops are enough to
+SAM~3 teacher can be distilled into a fast RF-DETR, while choosing which 60 frames a person corrects
+did not beat random selection. (2)~Head-blurred body crops are enough to
 reconnect a person inside one video once DINOv2 is fine-tuned (20.6 mAP, ahead of OSNet's 16.7).
 (3)~Detection recall, not the tracker, limited both bag tracking and privacy. (4)~ID errors matter
 through events: whole-clip stitching with a crowd-adaptive margin, plus continuity repairs, keeps a
 returning owner's ID and removes false abandoned-bag alerts.
-Future work: hand-drawn head boxes and more seeds; labeled long clips to score re-ID inside the
+Future work: hand-drawn head boxes and more seeds; active learning on top of the distilled detector,
+with frame scores that do not depend on object count; labeled long clips to score re-ID inside the
 tracker; a higher input resolution for tiny bags; online stitching for live cameras; and testing on
 Airbus footage, the true unseen domain.
 
@@ -644,9 +731,11 @@ member trained and compared models and owned one systems piece. Team~2 built own
   intervals; the class-index bug fix; AWS deployment (infrastructure as code, HTTPS, idle stop, GPU
   server), upload API and dashboard; the GPU pose fix that made serving 2.5$\times$ faster; a GPU speed
   test and an on-demand L40S training machine.
-  \item \textbf{Nour Sakr (P2, active learning; labeling):} active-learning experiment (three
-  strategies plus control, 3 rounds, 3 seeds) and its analysis; CVAT labeling workflow and
-  labeling-time measurement; labeling of golden test sets A and B. \todo{Nour: check and complete}
+  \item \textbf{Nour Sakr (P2, active learning; labeling):} golden test sets A and B: seeded,
+  site-stratified sampling, SAM~3 drafts, labeling rules, hand labeling in CVAT and frozen ground truth
+  with checksums; the active-learning experiment (frame pool, least-confident and disagreement
+  strategies, CVAT round trip with labeling-time logging, 3 rounds $\times$ 3 seeds, raw-label control)
+  and its analysis (paired bootstrap, labeling cost, analysis of the picked frames).
   \item \textbf{Rozan Wehbe (P3, CNN re-ID; privacy):} OSNet re-ID on MEVID with and without head blur;
   the head-blur module, the missed-head evaluation on golden~A and the small-person blur rule.
   \todo{Rozan: check and complete}
