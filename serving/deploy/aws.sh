@@ -6,6 +6,7 @@
 #   serving/deploy/aws.sh weights --none     back to the COCO-pretrained detector
 #   serving/deploy/aws.sh weights reid model.pth        fine-tuned DINOv2 re-ID (--none: frozen)
 #   serving/deploy/aws.sh weights ownership model.pt    Team 2 ownership model (--none: pipeline.yaml / rules)
+#   serving/deploy/aws.sh weights actions best.pt       Team 2 keypoint action model (--none: no action evidence)
 #   serving/deploy/aws.sh start | stop       the server stops itself after an idle hour
 #   serving/deploy/aws.sh status             state, address and the release that is live
 #   serving/deploy/aws.sh logs               the last log lines from CloudWatch
@@ -63,6 +64,7 @@ case "${1:-}" in
       detector) kind=detector; key=detector.pth; shift ;;
       reid) kind=reid; key=reid.pth; shift ;;
       ownership) kind=ownership; key=ownership.pt; shift ;;
+      actions) kind=actions; key=actions.pt; shift ;;
     esac
     if [ "${2:-}" = "--none" ]; then aws s3 rm "s3://$BUCKET/models/$key"
     else aws s3 cp "${2:?path to the $kind weights file}" "s3://$BUCKET/models/$key"; fi
@@ -75,7 +77,8 @@ case "${1:-}" in
     echo "release: $(aws s3 cp "s3://$BUCKET/code/current.txt" - 2>/dev/null || echo none)"
     echo "weights: $(aws s3 ls "s3://$BUCKET/models/detector.pth" >/dev/null 2>&1 && echo fine-tuned || echo COCO-pretrained)"
     echo "re-ID:   $(aws s3 ls "s3://$BUCKET/models/reid.pth" >/dev/null 2>&1 && echo fine-tuned || echo frozen)"
-    echo "owners:  $(aws s3 ls "s3://$BUCKET/models/ownership.pt" >/dev/null 2>&1 && echo trained model || echo rules)" ;;
+    echo "owners:  $(aws s3 ls "s3://$BUCKET/models/ownership.pt" >/dev/null 2>&1 && echo trained model || echo rules)"
+    echo "actions: $(aws s3 ls "s3://$BUCKET/models/actions.pt" >/dev/null 2>&1 && echo keypoint model || echo none)" ;;
   logs) aws logs tail /faceblind-va/server --since 1h ;;
   train-ssh)
     [ -n "$TRAIN" ] || { echo "no training computer: see serving/deploy/terraform/train.tf"; exit 1; }
