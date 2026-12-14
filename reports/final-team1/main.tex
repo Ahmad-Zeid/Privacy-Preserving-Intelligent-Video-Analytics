@@ -82,7 +82,8 @@ labels and how little identity information good tracks need.
 An RF-DETR detector distilled from SAM~3 pseudo-labels, with no human training labels, raises
 mean AP on our hand-labeled test frames from 0.437 to 0.521 (+0.085, 95\% bootstrap interval
 $+0.034$ to $+0.131$). Choosing which frames a person corrects did not help at our budget: with up
-to 60 corrected frames, no active-learning strategy beat random selection. With the distilled detector, the share the share of heads left visible falls from 28.9\% to 7.5\%. A DINOv2
+to 60 corrected frames, no active-learning strategy beat random selection. With the distilled detector and a blur rule for small people, the share of heads left visible falls
+from 28.9\% to 7.5\%. A DINOv2
 transformer fine-tuned on head-blurred MEVID crops re-identifies people at 20.6 mAP and 47.5\%
 rank-1. That beats a CNN trained the same way (16.7, 39.6\%) and frozen DINOv2 (2.7). Our tracker
 reaches 91.6 IDF1 for people and 74.3 for bags on held-out MEVA windows, up from 86.5 and 4.0 for
@@ -479,7 +480,7 @@ of 544, so the share of \emph{all} heads left visible drops from about 1 in 3.5 
 \textbf{Re-ID.} Table~\ref{tab:reid}. Untrained features are near chance. Fine-tuning gives
 $\times 6$ (OSNet) and $\times 7.6$ (DINOv2). With heads blurred, DINOv2 beats OSNet by 3.9 mAP and
 7.9 rank-1 points, and its blurred rank-1 (47.5\%) passes OSNet's with heads visible (45.9\%).
-Blurring costs OSNet 7.4 mAP. Changed-outfit matching stays at 2--5\% mAP for every model.
+Blurring costs OSNet 7.4 mAP. Changed-outfit matching stays at 2--5\% mAP for every fine-tuned model.
 
 \begin{table}[t]
   \centering\footnotesize
@@ -508,7 +509,7 @@ switches 10 against 26) and slightly more person identities (switches 16 against
 
 \begin{table}[t]
   \centering\footnotesize
-  \caption{Tracking ablation on golden~B (6 windows, 300 scored frames). IDF1/HOTA in \%; IDs: ID
+  \caption{Tracking ablation on golden~B (6 windows, 300 scored frames). IDF1/HOTA in \%; IDs: bag ID
   switches. Rows 1--4 use the COCO detector; stitching changes nothing on golden~B (see text).}
   \label{tab:track}
   \setlength{\tabcolsep}{3pt}
@@ -552,8 +553,8 @@ contract. On a laptop (Apple M5, all trained models, commit \texttt{084d6b0}) th
 processes 3.6--3.8 frames/s on the bus-stop clips, so a minute of video takes about 2.7 minutes.
 On the crowded school clip G330 it drops to 0.8 frames/s, because pose runs once per person.
 On AWS (\texttt{g4dn.xlarge}, one NVIDIA T4, \$0.658/h on demand in Frankfurt, commit
-\texttt{aba1226}, all four trained models checked by SHA-256) it processes 3.6 frames/s on a bus-stop
-clip, so a minute of video takes about 3.5 minutes and costs about \$0.04. Running pose on the GPU had
+\texttt{aba1226}, all four trained models checked by SHA-256) a 20\,s bus-stop clip takes 70\,s end
+to end (with Team~2's models and rendering): about 3.5 minutes and \$0.04 per video-minute. Running pose on the GPU had
 made the server 2.5$\times$ faster (1.9 to 4.8 frames/s with the COCO detector alone).
 
 % =====================================================================
@@ -575,11 +576,12 @@ crowded frames, which cost the most time to correct.
   \centering
   \begin{tikzpicture}
     \begin{axis}[
-        ybar, bar width=9pt, width=\columnwidth, height=4.1cm,
-        ymin=0, ymax=108, ytick={0,20,40,60,80,100}, ylabel={\%}, ylabel style={font=\footnotesize},
+        ybar=2pt, bar width=9pt, width=\columnwidth, height=4.1cm,
+        ymin=0, ymax=118, ytick={0,20,40,60,80,100}, ylabel={\%}, ylabel style={font=\footnotesize},
         symbolic x coords={mAP, Bag IDF1, Person IDF1, Heads visible},
         xtick=data, tick label style={font=\footnotesize},
-        nodes near coords, nodes near coords style={font=\scriptsize},
+        nodes near coords, nodes near coords style={font=\scriptsize, rotate=90, anchor=west},
+        area legend,
         legend style={font=\footnotesize, at={(0.5,1.03)}, anchor=south, legend columns=2, draw=none},
         enlarge x limits=0.18, axis lines*=left]
       \addplot[fill=black!25, draw=black!60] coordinates {(mAP,43.7) (Bag IDF1,37.5) (Person IDF1,86.5) (Heads visible,25.5)};
@@ -756,8 +758,7 @@ the models we use, and write some of the code.
 The repository README lists the setup, the trained model files (shared Drive folder, with SHA-256
 checksums) and one command per result: golden~A detection and missed-head rate, MEVID re-ID, golden~B
 tracking and the outage test (\texttt{perception.tracking.eval\_golden\_b}), and the end-to-end demo
-(\texttt{serving.pipeline.run}). Detailed per-component results with commits:
-\texttt{docs/results/} (\texttt{p1-final-detector-results.md}, \texttt{p3-reid-head-blur.md},
-\texttt{p4-reid-comparison.md}, \texttt{p4-tracker.md}). Design decisions: \texttt{docs/decisions/}.
+(\texttt{serving.pipeline.run}). Per-component results, with the commit of each run, and our design
+decisions are in the repository's \texttt{docs/} folder as of commit \texttt{19eae79}.
 
 \end{document}

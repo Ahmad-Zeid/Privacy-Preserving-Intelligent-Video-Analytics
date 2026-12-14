@@ -142,12 +142,12 @@ Notebooks in [`notebooks/team1/`](notebooks/team1) run the same commands on Cola
 |---|---|---|
 | SAM 3 pseudo-labels | `python -m perception.labeling.sam3_labels` with `configs/labeling/sam3_pseudo_v1.yaml` | `wh-rfdetr-pseudolabel.ipynb` |
 | Detector training + golden A mAP (Table 1) | `python -m perception.detector.final_run {prepare,train,score} --config configs/detector/rfdetr_m_pipeline_final.yaml --data-root DATA --drive RUNS`; scoring `evaluation/team1/detection_map.py` with `configs/detector/golden_A_scoring.yaml` | `wh-rfdetr-pseudolabel.ipynb` |
-| Active learning | `perception/active_learning/` with `configs/active_learning/al_v1.yaml` ([README](perception/active_learning/README.md)) | `ns-active-learning.ipynb` |
-| Missed heads (Table 2) | `python -m perception.privacy.eval_missed_heads --config configs/privacy/missed_heads.yaml --dataset-dir GOLDEN_A --split test --out-dir runs/missed-heads` | – |
-| OSNet re-ID (Table 3) | `python -m perception.reid.train_osnet --config configs/reid/osnet_mevid.yaml --data-root MEVID --out-dir runs/osnet-s0` | `rw-reid-osnet.ipynb` |
-| DINOv2 re-ID (Table 3) | `python -m perception.reid.train_dinov2 --config configs/reid/dinov2_vits14_mevid_blur.yaml --data-root MEVID --out-dir runs/dinov2-s0`; frozen: `python -m perception.reid.eval_dinov2 --config configs/reid/dinov2_vits14_frozen.yaml ...` | `az-reid-dinov2.ipynb` |
-| Tracking ablation (Table 4) | `python -m perception.tracking.eval_golden_b --gt-root GOLDEN_B/ground_truth --videos-dir MEVA --out-dir runs/golden-b --finetuned-weights REID.pth` (one row per variant in `configs/tracking/golden_b_variants.yaml`) | – |
-| Simulated outages (Table 5) | the same command with `--reentry-gap-s 10` | – |
+| Active learning (Table 2) | `perception/active_learning/` with `configs/active_learning/al_v1.yaml` ([README](perception/active_learning/README.md)) | `ns-active-learning.ipynb` |
+| Missed heads (Table 3) | `python -m perception.privacy.eval_missed_heads --config configs/privacy/missed_heads.yaml --dataset-dir GOLDEN_A --split test --out-dir runs/missed-heads` | – |
+| OSNet re-ID (Table 4) | `python -m perception.reid.train_osnet --config configs/reid/osnet_mevid.yaml --data-root MEVID --out-dir runs/osnet-s0` | `rw-reid-osnet.ipynb` |
+| DINOv2 re-ID (Table 4) | `python -m perception.reid.train_dinov2 --config configs/reid/dinov2_vits14_mevid_blur.yaml --data-root MEVID --out-dir runs/dinov2-s0`; frozen: `python -m perception.reid.eval_dinov2 --config configs/reid/dinov2_vits14_frozen.yaml ...` | `az-reid-dinov2.ipynb` |
+| Tracking ablation (Table 5) | `python -m perception.tracking.eval_golden_b --gt-root GOLDEN_B/ground_truth --videos-dir MEVA --out-dir runs/golden-b --finetuned-weights REID.pth` (one row per variant in `configs/tracking/golden_b_variants.yaml`) | – |
+| Simulated outages (Table 6) | the same command with `--reentry-gap-s 10` | – |
 
 [`docs/results/`](docs/results) explains each result, with the commit that produced it.
 [`docs/decisions/`](docs/decisions/README.md) explains why each design choice was made.
