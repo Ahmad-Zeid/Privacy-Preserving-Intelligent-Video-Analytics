@@ -10,7 +10,7 @@ uv run python -m evaluation.team2.score --true-events golden_events.jsonl \
 `golden_events.jsonl` is one JSON object per line in the `Event` contract
 (`contracts/schemas.py`), the same format the pipeline writes. Check it with
 `uv run python -m contracts.validate events golden_events.jsonl` before scoring. Labels
-stay on the shared Drive, never in git (AGENTS.md rule 2).
+stay on the shared Drive, never in git.
 
 | Field | What to write |
 |---|---|

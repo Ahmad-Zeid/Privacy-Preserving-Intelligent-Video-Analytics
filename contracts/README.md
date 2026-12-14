@@ -23,7 +23,7 @@ uv run python -m contracts.validate tracks outputs/<video>/tracks.jsonl
 
 ## Status: draft v0.1
 
-The fields follow the proposal in `docs/background/planning-notes-2026-11-10.md` §4, with one change:
+The fields follow the proposal in our first planning notes, with one change:
 `events.team` was dropped, because under the pipeline split Team 2 produces every event.
 **Both teams must confirm v0.1 (or amend it) before it counts as frozen.** Record the freeze as a
 decision in `docs/decisions/`.

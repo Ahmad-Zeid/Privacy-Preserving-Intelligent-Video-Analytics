@@ -69,5 +69,5 @@ Dec 14–16 buffer.
   pairs, the only link is the re-ID interface.
 - The golden test set is the one shared week-1 dependency; P2 coordinates it.
 - Serving is the systems piece most likely to grow; if it does, the dashboard moves from P1 to P2.
-- P1–P3 owners are picked at kickoff; update this table in `perception/AGENTS.md` (this record stays
-  as written).
+- P1–P3 owners are picked at kickoff; the final roles are in the report's contribution statement (this
+  record stays as written).

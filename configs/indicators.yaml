@@ -3,7 +3,7 @@
 # Every threshold lives here so Airbus can plug in their own indicators without code changes.
 # Keys under `indicators:` are the `type` values written to events.jsonl.
 # Distances are metres on the floor plane; times are seconds of video.
-# Start values come from docs/background/planning-notes-2026-11-10.md §3 (PETS 2006 uses 30 s;
+# Start values come from our planning notes (PETS 2006 uses 30 s;
 # we start at 10 s for demo-length staged scenes).
 
 version: 1

@@ -29,8 +29,7 @@ Never use MEVA `drop-4-hadcv22`.
 ([decision 0003](../docs/decisions/0003-data-and-experiment-storage.md)).
 
 **From Colab.** A shared folder appears under "Shared with me", so each person adds a shortcut to My
-Drive once: right-click → Organize → Add shortcut. After mounting Drive, `DATA_ROOT` (as defined in
-[CONTRIBUTING.md](../CONTRIBUTING.md)) points at `/content/drive/MyDrive/faceblind-va/data`.
+Drive once: right-click → Organize → Add shortcut. After mounting Drive, `DATA_ROOT` points at `/content/drive/MyDrive/faceblind-va/data`.
 
 **Golden set A** (`$DATA_ROOT/labels/golden_A/`; how it was made:
 [golden detection guide](../docs/labeling/golden_detection_guide.md)):

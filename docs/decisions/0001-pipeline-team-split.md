@@ -18,7 +18,7 @@ Pipeline split (option A).
 - The only interface is `tracks.jsonl` → `ownership.jsonl` + `events.jsonl` (`contracts/`).
 
 ## Consequences
-- Every folder has exactly one owning team (`.github/CODEOWNERS`).
+- Every folder has exactly one owning team.
 - Team 2 must never wait on Team 1: it trains on MEVA ground-truth tracks and develops against
   `contracts/fixtures/` until tracks v0 exist.
 - Team 2 reports results on corrected tracks and on system tracks.

@@ -159,7 +159,7 @@ intervals or tracking windows, and do not pass `--start` or `--end`. The reasons
 - The detector-box comparison needs tracks outside the MEVA activities too. Detector tracks exist
   there and ground-truth boxes do not (audit §7b).
 
-## 6. Output files and layout (shared Drive, never git: AGENTS.md rule 2)
+## 6. Output files and layout (shared Drive, never git)
 
 ```
 $DATA_ROOT/tracks/team1/<run_tag>/          # run_tag = <YYYYMMDD>-<perception commit short hash>

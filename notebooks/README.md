@@ -2,7 +2,7 @@
 
 Thin drivers for Colab, Kaggle and quick exploration. **All reusable logic goes in the packages**
 (`perception/`, `behavior/`, `serving/`, `evaluation/`); a notebook clones the repo, installs it, sets
-paths and secrets, and calls functions. See CONTRIBUTING.md §3.
+paths and secrets, and calls functions.
 
 - Start from `colab_template.ipynb`.
 - Name: `team1/<initials>-<topic>.ipynb` or `team2/<initials>-<topic>.ipynb`. One owner per notebook.

@@ -16,5 +16,4 @@ MViTv2-S via torchvision (BSD-3), Qwen3-VL (Apache 2.0), CVAT self-hosted (MIT),
 MEVA (CC BY 4.0, credit required), MEVID.
 
 ## Consequences
-Any new model or dataset needs its license stated in the PR. Details and sources:
-`docs/background/planning-notes-2026-11-10.md` §6–7.
+Any new model or dataset needs its license stated in the PR.
