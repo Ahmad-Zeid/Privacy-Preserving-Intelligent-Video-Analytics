@@ -475,8 +475,12 @@ switches 10 against 26) and slightly more person identities (switches 16 against
 contract. On a laptop (Apple M5, all trained models, commit \texttt{084d6b0}) the whole pipeline
 processes 3.6--3.8 frames/s on the bus-stop clips, so a minute of video takes about 2.7 minutes.
 On the crowded school clip G330 it drops to 0.8 frames/s, because pose runs once per person.
-\todo{Ward: AWS frames/s on the GPU server with the fine-tuned weights, and cost per video-minute,
-with the instance type and commit.}
+On AWS (\texttt{g4dn.xlarge}, one NVIDIA T4, \$0.658/h on demand in Frankfurt, commit
+\texttt{5508686}) it processes 4.8 frames/s, so a minute of video takes about 3.2 minutes and costs
+about \$0.035. Running pose on the GPU made the server 2.5$\times$ faster (1.9 frames/s before).
+This was measured with the COCO detector; the distilled one has the same architecture at 704\,px, and
+detection is only 36 of about 210\,ms per frame, so we expect a similar rate (not re-measured: AWS had
+no free GPU capacity in Frankfurt for several days).
 
 % =====================================================================
 \section{Analysis and Discussion}
@@ -637,8 +641,9 @@ member trained and compared models and owned one systems piece. Team~2 built own
 \begin{itemize}
   \item \textbf{Ward Hashish (P1, detection by distillation; serving):} SAM~3 pseudo-labeling of the
   MEVA splits; RF-DETR-M fine-tuning on pseudo-labels and its golden~A evaluation with bootstrap
-  intervals; the class-index bug fix; AWS deployment, upload API and dashboard.
-  \todo{Ward: check and complete}
+  intervals; the class-index bug fix; AWS deployment (infrastructure as code, HTTPS, idle stop, GPU
+  server), upload API and dashboard; the GPU pose fix that made serving 2.5$\times$ faster; a GPU speed
+  test and an on-demand L40S training machine.
   \item \textbf{Nour Sakr (P2, active learning; labeling):} active-learning experiment (three
   strategies plus control, 3 rounds, 3 seeds) and its analysis; CVAT labeling workflow and
   labeling-time measurement; labeling of golden test sets A and B. \todo{Nour: check and complete}
