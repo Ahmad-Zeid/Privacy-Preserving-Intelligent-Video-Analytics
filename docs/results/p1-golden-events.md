@@ -175,7 +175,7 @@ same labels, scorer, ownership models and thresholds as D5. Nothing was chosen o
 | Coverage, contract | 8 / 8 clips, `tracks` contract valid, frame coverage 1.000–1.001 of 3,000, max gap 0.1 s, keypoints on every person box. People 4–648 ids per clip; objects 6–442 |
 | Run | `golden_eval.py` at `08ab1cf`, `-W error::UserWarning`, `--pred-tracks` the delivery, `--actions-model` W32-s0 (`best.pt` md5 `dbb8b7c1…`, same as Drive) → `outputs/p1-golden-events-d6/golden_eval.json` (16.7 min, CPU) |
 | Analysis | `evaluation/team2/golden_d6_analysis.py` → `analysis.json`, figure `p1_golden_d6.png` (reads finished outputs only) |
-| RGB fusion | Not in this run: RGB scores on the golden tracks need a GPU (28,553 person windows, about 21 h on CPU). The event rules decide which events fire; action probabilities, keypoint or fused, are only attached as evidence (`behavior/events/engine.py`). So the P/R/F1 below hold with RGB fusion too, and the RGB run adds only evidence values (§3.4) |
+| RGB fusion | Run separately on 2026-12-14 (§3.4): same TP / FP / FN, evidence values only. RGB scores on the golden tracks need a GPU (28,553 person windows) |
 
 ### 3.1 Results
 
@@ -243,21 +243,53 @@ Same 11 labels, 8 clips, scorer and ownership models. Only the track source diff
 - D6 rescored only Team 1's tracks, because P1's local annotation copy has no `geom.yml`. D5's result is
   the original run and was not repeated.
 
-### 3.4 RGB fusion (pending GPU run, does not change §3.1)
+### 3.4 RGB fusion (run once, 2026-12-14; P/R/F1 unchanged, as expected)
 
-Kaggle `SEQUENCE = "golden"` (GPU) verifies the delivery again. It checks adapter parity on one val video
-(must equal P2's saved probabilities), then writes `results/p1-rgb-runtime/golden/<clip>/rgb_scores.jsonl`.
-Then once, into a new folder:
+**Inputs.**
+- Kaggle `golden` ran at `6f84b00`, 2026-12-13 23:13 → 2026-12-14 00:18. Driver status `ok`, 4/4
+  cells, T4 GPU.
+- It re-verified Ahmad's delivery: commit `133f92b`, same config and weights as the frozen val run,
+  8/8 clips.
+- Adapter parity on one val video (G638, 15-30-00), against P2's saved probabilities: argmax agreement
+  22/22, mean |Δp| 0.0011, max 0.054. Checkpoint sha256 `2fb8f5a5…` is P2's model.
+- It then scored every person window on the 8 golden clips with Team 1's blur: 28,553 windows,
+  1.6 GPU hours.
+- Every clip's `rgb_scores.jsonl` was checked:
+  - its person ids exist in the delivered tracks;
+  - probabilities are finite and sum to 1;
+  - one row per (person, end time): 28,537 rows. 16 windows were built twice with the same key and
+    scored once; the scorer refuses any unscored window.
 
-```bash
-python -W error::UserWarning -m evaluation.team2.golden_eval --truth team2_golden_events.jsonl \
-    --clips team2_golden_events.jsonl.clips.txt --ann-dir <MEVA ann> \
-    --pred-tracks <Drive>/tracks/team1-golden --actions-model <W32-s0/best.pt> \
-    --rgb-dir <Drive>/results/p1-rgb-runtime/golden --out outputs/p1-golden-events-d6-rgb
-```
+**Run.** `golden_eval.py` with the command above, at `6124df8` (the event code is unchanged since
+`08ab1cf`), into `outputs/p1-golden-events-d6-rgb/` (35 min, CPU). The keypoint-only D6 in
+`outputs/p1-golden-events-d6/` is kept as run.
 
-Expected: the same TP / FP / FN (an assertion worth checking). The fused `action:*` values replace the
-keypoint ones as evidence.
+**Result** (`d6_rgb_vs_keypoint.json` in the RGB run's folder):
+
+| | Rules | Transformer |
+|---|---|---|
+| TP / FP / FN | 1 / 70 / 10 (same) | 0 / 170 / 11 (same) |
+| Events identical except `model_scores` | 71 / 71 | 170 / 170 |
+| Events carrying an action score | 52 (same) | 159 (same) |
+| Change in action score, fused − keypoint | mean −0.000, range −0.50 to +0.49 (80 scores) | mean +0.000, range −0.50 to +0.49 (197 scores) |
+
+- **Why nothing moved.** The indicators fire from ownership and object state
+  (`behavior/events/engine.py`). The action model only adds a score to `evidence.model_scores`. This
+  is by design: no indicator threshold reads an action probability. So D6 measures ownership and
+  tracking, not action recognition.
+- **What fusion changes in the evidence** (rules; transformer similar):
+  - handoff `action:transfer` 0.33 → 0.45 mean;
+  - taken_by_non_owner `action:carry` 0.84 → 0.65 and `action:pick_up` 0.08 → 0.18;
+  - left-object `action:put_down` 0.08 → 0.16.
+  - On val, fusion is the better action model (§4 of `p1-final-results.md`). Here 70 of 71 rule
+    events are false positives, so no claim is possible about whether the fused evidence separates
+    true events better.
+- **The one true positive** (G331 abandoned bag, 241.1 s): `action:put_down` is 0.21 from the
+  keypoint model and 0.11 fused. Neither model sees a clear put-down at the moment the rule fires.
+  The rule fires when the owner moves away, after the drop. This is one event, and nothing
+  general follows from it.
+- **Not done, on purpose:** using fused action scores to gate or confirm events. The rule would be
+  designed on these 8 clips, which are the held-out set.
 
 ## 4. What the indicators can and cannot say here
 

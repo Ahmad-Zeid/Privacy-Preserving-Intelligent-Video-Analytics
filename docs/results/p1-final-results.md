@@ -1,9 +1,15 @@
 # P1 final results: appearance-free action recognition and its place in the behaviour pipeline
 
-Owner: @HananZ29 (Team 2, P1). Status on 2026-12-13. Every number below is traced to a file and a commit;
-"val" = validation split v2, "golden" = decision 0008's held-out event clips, "test" = the action test split
-(not scored yet: decision 0010 is Proposed; P1's independent evaluation mode is ready,
-[p1-independent-evaluation.md](p1-independent-evaluation.md)). Detailed results: [p1-thinning-study-v2.md](p1-thinning-study-v2.md)
+Owner: @HananZ29 (Team 2, P1). Status on 2026-12-14. Every number below is traced to a file and a commit.
+- "val" = validation split v2.
+- "golden" = decision 0008's held-out event clips.
+- "test" = the action test split. **Not scored yet.**
+  - Decision 0010 is Proposed, so the run is P1's independent evaluation
+    ([p1-independent-evaluation.md](p1-independent-evaluation.md)).
+  - Test poses are extracted and verified (5,463 / 5,463).
+  - Two `final-eval-independent` launches stopped before scoring
+    ([p1-independent-launches.md](p1-independent-launches.md)). The fix is `2427911`.
+  - **Every test number in this document is pending that run.** Nothing below is a test result. Detailed results: [p1-thinning-study-v2.md](p1-thinning-study-v2.md)
 (model selection), [p1-val-comparison.md](p1-val-comparison.md) (models and fusion),
 [p1-real-data-validation.md](p1-real-data-validation.md) (Team 1 tracks), [p1-golden-events.md](p1-golden-events.md)
 (golden events). Status per requirement: [p1-traceability.md](p1-traceability.md).
@@ -358,7 +364,10 @@ pipeline (`evaluation/team2/golden_tracks.py`, `configs/golden_tracks.yaml`, Kag
   boxes on the windows a track follows, and 40 % of labelled people are not detected (9 val clips).
 - **Honest status:**
   - The pipeline runs end to end at 15× real time (behaviour stage, CPU).
-  - Held-out event accuracy is pending Team 1's golden tracks.
+  - Held-out event accuracy on Team 1's golden tracks is very low: rules 1 of 11 events found, 70 false
+    alarms; the learned transformer 0 of 11, 170 false alarms. RGB fusion does not change this,
+    because actions are evidence, not triggers (`p1-golden-events.md` §3).
+  - Test-split action scores are pending one Kaggle run.
   - On annotation-only boxes, the engine's false alarms are real exchanges of non-bag objects, a scoping
     question for Airbus (which objects matter).
 
@@ -374,7 +383,7 @@ decision 0010; **partial**; **blocked** (by whom); **not done**.
 | A3 | Keypoint model from scratch, no pixels | ST-GCN (`stgcn.py`, `train.py`) | W32 0.7235 ± 0.0031 val | done | — |
 | A4 | P2's split and classes | split v2, manifest `69ff8212…` | identical ids, labels, class order to P2 (5,120 / 5,120) | done | — |
 | A5 | Shared loader | P2's manifest read as is | separate entry points by design | done | — |
-| A6 | Test macro-F1, per class | `final_eval.py`; `test_compare.py` (confusion, CIs, size, golden overlap, shared vs full set); independent mode `independent_eval.py` | — | **ready, not run**: 0010 Proposed (P1, P2 approved); P1's documented independent mode runs the same frozen protocol | Kaggle `test-poses-independent`, then `final-eval-independent` (one scoring run) |
+| A6 | Test macro-F1, per class | `final_eval.py`; `test_compare.py` (confusion, CIs, size, golden overlap, shared vs full set); independent mode `independent_eval.py` | test poses 5,463 / 5,463 verified (2026-12-13); whole notebook dry-run locally with random test probabilities (all cells pass; val re-check 2.4e-6) | **outstanding**: two launches stopped before scoring (gate: manifest not pulled; fixed `2427911`, not yet pushed) | push, then Kaggle `final-eval-independent` (one scoring run) |
 | A7 | Keypoint vs RGB table | `val_compare.py` | +0.118 val gap | done (val) | test |
 | A8 | Three seeds | W32 s0–s2 | seed SD 0.0031 | done (val) | test per seed |
 | B1 | Accuracy by person size | bins fixed on train | val per bin for 3 models; Team 1 recall by height | done (val) | test per bin |
@@ -387,21 +396,20 @@ decision 0010; **partial**; **blocked** (by whom); **not done**.
 | D3 | Tracks + actions + ownership → events | `behavior/run.py` (`--rgb-scores`) | contract-valid on 9 val + 8 golden clips; RGB fusion at 0.5 on Team 1 val tracks (§6a) | done | — |
 | D4 | Evidence on every event | `Event.evidence` | W32 scores on 7/7 and 49/49 val events | done | — |
 | D5 | Rules / models on ground-truth tracks | `golden_eval.py` (`b4f53fe`) | 0/11 on MEVA boxes; 9/11 cannot be evaluated; golden B GT checked and unusable (10-s windows, no labelled event inside) | **partial**: structurally limited | whole-clip GT tracks (none exist) |
-| D6 | Event F1 on Team 1's tracks | Ahmad's golden tracks (verified: commit, config, both weight hashes, 8 / 8 clips, coverage) → `golden_eval.py` at `08ab1cf` → `golden_d6_analysis.py` | rules micro F1 0.024 (1 TP, 70 FP, 10 FN); transformer 0.000 (0 TP, 170 FP); per type, per clip, failures (`p1-golden-events.md` §3) | **done** (golden, held out, run once); RGB evidence pending | Kaggle `golden` (GPU) for RGB scores; one `--rgb-dir` run into `-d6-rgb` (evidence only; P/R/F1 unchanged by construction) |
+| D6 | Event F1 on Team 1's tracks | Ahmad's golden tracks (verified: commit, config, both weight hashes, 8 / 8 clips, coverage) → `golden_eval.py` at `08ab1cf` → `golden_d6_analysis.py`; RGB-fused rerun at `6124df8` with Kaggle `golden`'s RGB scores (parity 22/22 on val) | rules micro F1 0.024 (1 TP, 70 FP, 10 FN); transformer 0.000 (0 TP, 170 FP); RGB-fused: identical events and P/R/F1, only evidence values change (`p1-golden-events.md` §3.4) | **done** (golden, held out, keypoint-only and RGB-fused, each run once) | — |
 | — | Throughput | `p1-throughput` | 15× real time (Team 2 stage) | done (stage only) | end-to-end is Team 1's |
 | X1 | No tuning on test/golden | guards in `final_eval.py`, `meva_events.py`, `golden_eval.py` | `eval_test: false`; golden run once, committed first | done | — |
 | X2 | Design doc + review | `p1-design-keypoint-action-model.md` | teammate comment not recorded | partial | P3 comment |
-| X3 | W&B logging | offline runs on Drive | 13 runs, copied to `outputs/wandb-offline/` for one `wandb sync` | partial | P1's W&B login |
+| X3 | W&B logging | offline runs on Drive | 13 offline training runs, the same 13 on Drive `wandb/` and in `outputs/wandb-offline/`; this machine has no W&B login | partial | P1: `wandb login`, then `wandb sync` (§11) |
 | X7 | "Why" note | `behavior/actions/README.md` | — | done | — |
 | X8 | Privacy in outputs | crops never saved; no images in git | CI + decision 0003 | done | — |
 
 **Missing from P1's original responsibilities:**
 
-1. The test-split scores (A6/A8/B1/C1–C3 on test). The code is ready, and so is the independent mode;
-   the Kaggle run has not been launched.
-2. RGB evidence on the D6 golden events: GPU run of Kaggle `golden`. D6's P/R/F1 are final without it
-   (§6, `p1-golden-events.md` §3.4).
-3. Valid whole-clip ground-truth tracks for D5.
+1. The test-split scores (A6/A8/B1/C1–C3 on test). Poses are extracted and verified, and the notebook
+   was dry-run end to end. The scoring run is waiting for `2427911` to be pushed and one Kaggle launch.
+2. Valid whole-clip ground-truth tracks for D5.
+3. W&B sync of the offline runs (needs P1's login).
 
 Everything else is complete on val or synthetic data, with the limits above.
 
@@ -461,6 +469,9 @@ uv run --extra behavior python -m evaluation.team2.golden_d6_analysis --d6 outpu
     --d5 outputs/p1-golden-events --truth L.jsonl --tracks <Drive>/tracks/team1-golden \
     --out outputs/p1-golden-events-d6/analysis.json --figure docs/results/figures/p1_golden_d6.png
 ```
+
+**W&B** (once, by P1, after `wandb login`), PowerShell:
+`Get-ChildItem outputs\wandb-offline -Directory | ForEach-Object { .venv\Scripts\wandb sync -p faceblind-va $_.FullName }`
 
 **RGB evidence** (GPU). In `hz-p1-kaggle.ipynb` set `SEQUENCE = "golden"`, then GPU T4 x1, Internet on,
 the same two Secrets, and Save & Run All (about 1–1.5 h).
