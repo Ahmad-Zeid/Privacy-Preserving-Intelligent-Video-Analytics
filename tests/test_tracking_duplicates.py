@@ -107,3 +107,27 @@ def test_duplicate_iou_can_differ_per_group():
                 ids["person" if c == "person" else "bag"].add(int(t))
     assert len(ids["bag"]) == 1
     assert len(ids["person"]) == 2
+
+
+@pytest.mark.parametrize("fps", [5, 10, 15, 30])
+@pytest.mark.parametrize("seconds, reconnect", [(2, True), (4, False)])
+def test_memory_is_in_seconds_at_any_sample_rate(fps, seconds, reconnect):
+    sv = pytest.importorskip("supervision")
+    pytest.importorskip("trackers")
+    from perception.tracking.grouped_bytetrack import GroupedTracker
+
+    tracker = GroupedTracker(CFG["tracking"] | {"lost_track_seconds": 3}, fps)
+    person = sv.Detections(
+        xyxy=np.array([[10, 10, 50, 150]], float),
+        confidence=np.array([0.9]),
+        data={"cls": np.array(["person"])},
+    )
+
+    def visible():
+        tracker(person)
+        return tracker(person).tracker_id[0]
+
+    first = visible()
+    for _ in range(seconds * fps):
+        assert tracker(person[:0]) is None
+    assert (visible() == first) == reconnect

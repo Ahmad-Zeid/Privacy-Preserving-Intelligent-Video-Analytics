@@ -22,7 +22,9 @@ class GroupedTracker:
             self.duplicate_iou[g] = c.get("duplicate_iou")
             self.trackers[g] = ByteTrackTracker(
                 frame_rate=fps,
-                lost_track_buffer=round(c["lost_track_seconds"] * fps),
+                # ByteTrack takes a buffer in 30 fps units and scales it to frame_rate itself.
+                # Passing sampled frames here shrinks a 3 s budget to 1 s at 10 fps.
+                lost_track_buffer=round(c["lost_track_seconds"] * 30),
                 track_activation_threshold=c["track_activation_threshold"],
                 high_conf_det_threshold=c["high_conf_det_threshold"],
                 minimum_consecutive_frames=c["minimum_consecutive_frames"],
