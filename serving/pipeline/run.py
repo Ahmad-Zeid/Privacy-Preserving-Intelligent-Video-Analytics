@@ -133,7 +133,12 @@ def run(
     validate_file("events", out_dir / "events.jsonl")
     times["behavior_s"], t = time.perf_counter() - t, time.perf_counter()
 
-    render(out_dir / "blurred.mp4", out_dir, out_dir / "annotated.mp4")
+    render(
+        out_dir / "blurred.mp4",
+        out_dir,
+        out_dir / "annotated.mp4",
+        gap_s=cfg["tracking"]["lost_track_seconds"],
+    )
     times["render_s"] = time.perf_counter() - t
 
     total = sum(times.values())
