@@ -1,6 +1,6 @@
 # P1 results: serving speed and cost on AWS
 
-Owner: Ward (P1). Measured Dec 5-6, 2026. Source for the "End-to-end system" numbers in the final report.
+Owner: Ward (P1). Measured Dec 5-6 and Dec 14, 2026. Source for the "End-to-end system" numbers in the final report.
 
 ## Setup
 
@@ -27,10 +27,28 @@ one person at a time), video decoding 4 ms. `onnxruntime-gpu` 1.32 needs CUDA 13
 to the CPU next to PyTorch cu126; pinning `onnxruntime-gpu==1.22.0` (CUDA 12) moved pose to the GPU:
 320 → 96 ms per frame, so the whole pipeline became 2.5× faster (101 s → 48 s for the 15 s clip).
 
+## Deployed system with all trained models (Dec 14)
+
+- Release `HEAD-aba1226` (`main` at `aba1226`, PR #78), same `g4dn.xlarge` (NVIDIA T4), $0.658/h.
+- Models loaded from S3 and recorded in each job's `run.json` with their SHA-256: detector
+  `5c7b1b2d…` (fine-tuned RF-DETR-M, 704 px), re-ID `accab199…` (fine-tuned DINOv2), ownership
+  `cc3e8fd1…` (pair transformer), actions `4e99f121…` (keypoint model W32-s0).
+- Clip: 20 s of MEVA `2018-03-15.15-15-00.15-20-00.bus.G331` (195-215 s, a validation clip), 200 frames
+  at 10 frames/s. Two runs through the dashboard API:
+
+| Run | Total | Perception | Behavior | Render | Frames/s |
+|---|---|---|---|---|---|
+| 1 (warm-up) | 81 s | 59.3 s | 4.6 s | 3.9 s | 2.95 |
+| **2** | **70 s** | 47.1 s | 4.5 s | 4.0 s | **3.6** |
+
+So a minute of video takes about 3.5 minutes on the T4 and costs about $0.04 (compute only). Slower
+than the 4.8 frames/s above because the fine-tuned detector runs at 704 px and the action and
+ownership models now run too.
+
 ## Limits
 
-- Not re-measured with the fine-tuned detector. It is the same RF-DETR-M architecture, but runs at
-  704 px, so detection (36 of about 210 ms per frame) costs somewhat more. GPU capacity in Frankfurt
-  was unavailable for several days (`InsufficientInstanceCapacity` on T4, L4, A10G and L40S).
+- The Dec 6 numbers above used the COCO detector only; the Dec 14 numbers use all trained models.
+  GPU capacity in Frankfurt was unavailable for several days in between (`InsufficientInstanceCapacity`
+  on T4, L4, A10G and L40S).
 - One clip, one seed-free run; crowded scenes are slower because pose runs once per person.
 - Cost covers GPU compute only; disks (EBS), S3 and data transfer are billed separately.

@@ -476,11 +476,9 @@ contract. On a laptop (Apple M5, all trained models, commit \texttt{084d6b0}) th
 processes 3.6--3.8 frames/s on the bus-stop clips, so a minute of video takes about 2.7 minutes.
 On the crowded school clip G330 it drops to 0.8 frames/s, because pose runs once per person.
 On AWS (\texttt{g4dn.xlarge}, one NVIDIA T4, \$0.658/h on demand in Frankfurt, commit
-\texttt{5508686}) it processes 4.8 frames/s, so a minute of video takes about 3.2 minutes and costs
-about \$0.035. Running pose on the GPU made the server 2.5$\times$ faster (1.9 frames/s before).
-This was measured with the COCO detector; the distilled one has the same architecture at 704\,px, and
-detection is only 36 of about 210\,ms per frame, so we expect a similar rate (not re-measured: AWS had
-no free GPU capacity in Frankfurt for several days).
+\texttt{aba1226}, all four trained models checked by SHA-256) it processes 3.6 frames/s on a bus-stop
+clip, so a minute of video takes about 3.5 minutes and costs about \$0.04. Running pose on the GPU had
+made the server 2.5$\times$ faster (1.9 to 4.8 frames/s with the COCO detector alone).
 
 % =====================================================================
 \section{Analysis and Discussion}
