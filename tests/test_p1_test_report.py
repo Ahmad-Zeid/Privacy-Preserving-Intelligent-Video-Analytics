@@ -113,7 +113,7 @@ def test_dropped_windows_are_refused():
         consolidate(*_inputs(dropped=1))
 
 
-def test_cli_writes_numbers_tables_and_figures(tmp_path):
+def _write_run(tmp_path):
     final, tc, qs, vc, vn, dev = _inputs()
     run = tmp_path / "run"
     run.mkdir()
@@ -127,22 +127,20 @@ def test_cli_writes_numbers_tables_and_figures(tmp_path):
     (tmp_path / "vc.json").write_text(json.dumps(vc))
     (tmp_path / "vn.json").write_text(json.dumps(vn))
     out = tmp_path / "out"
-    main(
-        [
-            "--run",
-            str(run),
-            "--val-compare",
-            str(tmp_path / "vc.json"),
-            "--val-numbers",
-            str(tmp_path / "vn.json"),
-            "--out",
-            str(out),
-            "--figures",
-            str(out / "fig"),
-        ]
-    )
-    assert (
-        json.loads((out / "p1_test_numbers.json").read_text())["run"]["commit"]["commit"]
-        == "abc1234"
-    )
+    args = ["--run", str(run), "--val-compare", str(tmp_path / "vc.json")]
+    return args + ["--val-numbers", str(tmp_path / "vn.json"), "--out", str(out)], out
+
+
+def test_cli_writes_numbers_and_tables(tmp_path):
+    args, out = _write_run(tmp_path)
+    main(args)
+    numbers = json.loads((out / "p1_test_numbers.json").read_text())
+    assert numbers["run"]["commit"]["commit"] == "abc1234"
+    assert (out / "p1_test_tables.md").exists()
+
+
+def test_cli_draws_three_figures(tmp_path):
+    pytest.importorskip("matplotlib")
+    args, out = _write_run(tmp_path)
+    main([*args, "--figures", str(out / "fig")])
     assert len(list((out / "fig").glob("*.png"))) == 3
