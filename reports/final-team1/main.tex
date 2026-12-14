@@ -140,11 +140,11 @@ staged. These methods assume a fixed camera and do not know \emph{whose} object 
 detect and track bags and people explicitly, which gives an owner to hand to the event engine.
 
 \textbf{Detection and label efficiency.} DETR~\cite{carion2020detr} and real-time successors such as
-RT-DETR~\cite{zhao2024rtdetr} and RF-DETR~\cite{robinson2025rfdetr} remove anchors and hand-made
+RT-DETR~\cite{zhao2024rtdetr} and RF-DETR~\cite{robinson2026rfdetr} remove anchors and hand-made
 post-processing. We use RF-DETR because its N--L sizes are Apache-2.0-licensed (the popular YOLO
 releases are AGPL). Training a small student on the outputs of a large teacher is knowledge
 distillation~\cite{hinton2015distilling}, and on unlabeled images it becomes
-self-training~\cite{xie2020noisystudent}. Our teacher is SAM~3~\cite{carion2025sam3}, an
+self-training~\cite{xie2020noisystudent}. Our teacher is SAM~3~\cite{carion2026sam3}, an
 open-vocabulary segmenter prompted with class names. Active learning~\cite{settles2009active} picks
 the most useful frames to label, for example by uncertainty~\cite{lewis1994sequential}, disagreement
 between models~\cite{seung1992qbc} or diversity~\cite{sener2018coreset}. Detectors score boxes, so
