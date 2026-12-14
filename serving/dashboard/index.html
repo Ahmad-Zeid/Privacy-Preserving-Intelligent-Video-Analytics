@@ -212,8 +212,9 @@ async function show(id) {
     refresh();
     return;
   }
-  const [events, ownership, tracks] = await Promise.all(
-    ["events", "ownership", "tracks"].map((k) => json(`/jobs/${id}/${k}`)));
+  // "classes": {track id: person/backpack/...}, a few KB (not tracks.jsonl, tens of MB)
+  const [events, ownership, classes] = await Promise.all(
+    ["events", "ownership", "classes"].map((k) => json(`/jobs/${id}/${k}`)));
   const s = job.summary || {};
   const video = el("video", { src: `/jobs/${id}/video`, controls: true, preload: "metadata" });
   const seek = (t) => { video.currentTime = Math.max(0, t - offset); video.play(); };
@@ -225,7 +226,7 @@ async function show(id) {
         el("span", {}, el("b", {}, String(events.length)), " events"),
         el("span", {}, "code ", el("b", {}, s.git_commit || "?"))), deleteButton(job)),
     eventCard(events, seek),
-    ownershipCard(ownership, tracks, seek, video));
+    ownershipCard(ownership, classes, seek, video));
   refresh();
 }
 
@@ -256,9 +257,8 @@ function ticks(t0, span) {
   return out;
 }
 
-function ownershipCard(ownership, tracks, seek, video) {
-  const names = {};
-  for (const f of tracks) for (const t of f.tracks) names[t.track_id] = t.cls;
+function ownershipCard(ownership, classes, seek, video) {
+  const names = classes;
   const t0 = ownership.length ? ownership[0].t : 0, t1 = ownership.length ? ownership.at(-1).t : 1;
   const span = Math.max(t1 - t0, 0.1), lanes = {};
   for (const f of ownership) for (const o of f.objects) {

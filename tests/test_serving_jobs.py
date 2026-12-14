@@ -97,3 +97,21 @@ def test_a_running_job_cannot_be_deleted(tmp_path):
     while jobs.get(job["id"])["status"] != "running" and time.time() < end:
         time.sleep(0.01)
     assert not jobs.delete(job["id"]) and jobs.get(job["id"])
+
+
+def test_track_classes_are_small_and_cached(tmp_path):
+    import pytest
+
+    pytest.importorskip("fastapi")
+    from serving.api.app import track_classes
+
+    tracks = tmp_path / "tracks.jsonl"
+    frames = [
+        {"tracks": [{"track_id": 7, "cls": "person"}, {"track_id": 3, "cls": "backpack"}]},
+        {"tracks": []},
+        {"tracks": [{"track_id": 7, "cls": "person"}]},
+    ]
+    tracks.write_text("\n".join(json.dumps(f) for f in frames) + "\n")
+    assert track_classes(tracks) == {"7": "person", "3": "backpack"}
+    tracks.write_text("")  # the saved copy is used from now on
+    assert track_classes(tracks) == {"7": "person", "3": "backpack"}
