@@ -82,7 +82,9 @@ def test_finished_jobs_are_copied_and_deleting_removes_both(tmp_path):
     jobs = Jobs(tmp_path / "jobs", fake_pipeline, web_video=False, store=store)
     job = jobs.create("clip.mp4", upload(tmp_path))
     wait(jobs, job["id"])
-    time.sleep(0.05)  # the copy is made right after the status turns done
+    end = time.time() + 5  # the copy is made right after the status turns done: wait for it
+    while job["id"] not in store.saved and time.time() < end:
+        time.sleep(0.01)
     assert "events.jsonl" in store.saved[job["id"]] and "clip.mp4" not in store.saved[job["id"]]
     assert jobs.delete(job["id"]) and jobs.get(job["id"]) is None
     assert store.deleted == [job["id"]] and not jobs.delete(job["id"])
