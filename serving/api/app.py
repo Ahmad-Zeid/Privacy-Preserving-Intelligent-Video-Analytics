@@ -32,6 +32,24 @@ CONFIG = REPO / "configs/serving.yaml"
 VIDEO_TYPES = {".mp4", ".avi", ".mov", ".mkv", ".m4v"}
 
 
+def track_classes(tracks_file: Path) -> dict[str, str]:
+    """{track id: class} of one video, e.g. {"7": "person", "3": "backpack"}: a few KB.
+
+    The dashboard needs only this from tracks.jsonl (tens of MB: every box and keypoint of every
+    frame), so it is worked out once, saved next to it and read from there afterwards."""
+    cache = tracks_file.with_name("classes.json")
+    if cache.exists():
+        return json.loads(cache.read_text())
+    classes: dict[str, str] = {}
+    with tracks_file.open() as f:
+        for line in f:
+            if line.strip():
+                for t in json.loads(line)["tracks"]:
+                    classes[str(t["track_id"])] = t["cls"]
+    cache.write_text(json.dumps(classes))
+    return classes
+
+
 def create_app(cfg: dict[str, Any] | None = None, run=None) -> FastAPI:
     cfg = cfg or yaml.safe_load(CONFIG.read_text())
     if run is None:
@@ -92,8 +110,10 @@ def create_app(cfg: dict[str, Any] | None = None, run=None) -> FastAPI:
         if kind == "video":
             web = jobs.file(job_id, "annotated_web.mp4")
             return FileResponse(web or result(job_id, "annotated.mp4"), media_type="video/mp4")
+        if kind == "classes":
+            return track_classes(result(job_id, "tracks.jsonl"))
         if kind not in ("events", "ownership", "tracks"):
-            raise HTTPException(404, "ask for events, ownership, tracks or video")
+            raise HTTPException(404, "ask for events, ownership, tracks, classes or video")
         with result(job_id, f"{kind}.jsonl").open() as f:
             return [json.loads(line) for line in f if line.strip()]
 
