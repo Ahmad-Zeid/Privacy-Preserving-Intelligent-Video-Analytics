@@ -60,12 +60,14 @@ Three training regimes on the same test set (golden A):
 
 ## 6. Tracking with re-ID ✅
 
-- Golden B with the fine-tuned detector: people IDF1 91.6 / HOTA 80.4, bags IDF1 72.8 / HOTA 65.3
-  (COCO detector: 86.5 and 37.5). The detector was the bottleneck for bags.
-- The tracker ablation table (bag bar, duplicate boxes, 0.5 s wait) and why each step was kept.
-- Motion-only vs appearance-aware: no change on 10 s windows (nothing to reconnect); on long clips
-  (G331, G506) stitching with fine-tuned DINOv2 removes false "abandoned" alerts.
-- Source: [p4-tracker.md](../results/p4-tracker.md).
+- On Golden B, the merged tracker (`8b5baad`) reached 91.58 IDF1 and 80.41 HOTA for people,
+  and 74.31 IDF1 and 67.60 HOTA for bags. Restoring confirmed bag sightings recovered
+  21 additional matches and added five false positives. ID switch counts were unchanged.
+- Report the two simulated outages separately. Person switches fell from 18 to 16 and bag
+  switches from 26 to 10. All avoided bag switches came from one scene. Real exits remain
+  an open question.
+- Use G331 and G506 as qualitative examples. Keep ownership and event accuracy in section 9.
+- [December 14 results, earlier ablations and limitations](../results/p4-tracker.md).
 
 ## 7. Privacy measured: head blur ✅
 

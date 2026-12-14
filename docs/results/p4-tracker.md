@@ -3,6 +3,72 @@
 Ahmad Zeid (P4), Dec 2026. Code: `perception/tracking/`, `evaluation/team1/tracking_metrics.py`,
 configs `configs/perception.yaml` (`tracking`) and `configs/tracking/golden_b_variants.yaml`.
 
+## December 14 comparison on merged code
+
+On the original Golden B footage, bag IDF1 rose from 72.75 to 74.31 and bag recall
+rose from 70.70% to 73.46%. Person IDF1 fell by 0.04 points. ID switch counts stayed
+the same for both groups.
+
+We reran the previous tracker (`14aa8a5`, `+split`) and the merged tracker
+(`8b5baad`, `+bag_continuity`) on six 10-second windows. Both used the same fine-tuned
+RF-DETR Medium and DINOv2 ViT-S/14 weights, pose estimation and head blur. Each run
+processed 600 frames at 10 fps and scored the same 300 labeled frames at 5 fps.
+IDF1, HOTA, recall and precision are percentages. FP and FN count false positives and misses.
+
+### Original footage
+
+| Target | Revision | IDF1 | HOTA | Recall | Precision | ID switches | FP | FN |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| People | `14aa8a5` | 91.62 | 80.42 | 90.10 | 93.61 | 1 | 64 | 103 |
+| People | `8b5baad` | 91.58 | 80.41 | 90.10 | 93.51 | 1 | 65 | 103 |
+| Bags | `14aa8a5` | 72.75 | 65.28 | 70.70 | 77.30 | 4 | 158 | 223 |
+| Bags | `8b5baad` | 74.31 | 67.60 | 73.46 | 77.42 | 4 | 163 | 202 |
+
+The tracker waits for five sightings before confirming a bag. It can now restore up to four
+earlier detections when each has a unique match in both directions. The new pass recovered
+21 additional matches at the cost of five additional false positives and one more
+fragmentation. No stationary pieces joined on these windows. Disabling bag recovery
+at `8b5baad` reproduced the previous bag scores. The scored person tracks were identical
+with bag recovery on and off.
+
+### Simulated outages
+
+We inserted two 10-second stretches of empty detections a third and two thirds of the way
+through each window.
+Only the tracker clock advanced. The scorer evaluated the original labeled frames.
+This measures recovery after a loss of input. It cannot establish accuracy on real exits,
+where a person or bag may move or change appearance while out of view.
+
+| Target | Revision | IDF1 | HOTA | Recall | Precision | ID switches | FP | FN |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| People | `14aa8a5` | 66.27 | 66.37 | 87.69 | 93.73 | 18 | 61 | 128 |
+| People | `8b5baad` | 67.86 | 67.52 | 87.69 | 93.73 | 16 | 61 | 128 |
+| Bags | `14aa8a5` | 26.38 | 35.46 | 64.26 | 77.13 | 26 | 145 | 272 |
+| Bags | `8b5baad` | 64.24 | 63.35 | 71.22 | 77.87 | 10 | 154 | 219 |
+
+The person tracker prioritizes consecutive pieces of a return sequence and checks
+multiple head-blurred views before accepting longer matches at the same location.
+The bag tracker requires the same class, a stable location, strong evidence on each side
+and no competing track at that spot. It adds no boxes during an outage.
+Both avoided person switches came from G436. All 16 avoided bag switches came from
+the G299 gym window. Only four of the six windows contain labeled bags.
+The sample is small and earlier development used this benchmark, so these comparisons provide limited evidence about new cameras.
+They do not measure ownership or event accuracy.
+
+### Reproduction
+
+We used CPU inference with seed 0 and the Golden B v1 labels from decision 0008.
+The offline W&B runs in `faceblind-va` are `ixiwauh7` (previous) and `0ae3sprq` (merged).
+The detector checkpoint was `rfdetr-m-pipeline-final-v1-s0/checkpoint_best_total.pth`
+and the re-ID checkpoint was `dinov2-vits14-mevid-blur-s0/model.pth`.
+The earlier revision used the same interruption function from `8b5baad` for the stress test.
+
+To reproduce the merged scores, set `FACEBLIND_DETECTOR_WEIGHTS` to the detector checkpoint,
+unset `FACEBLIND_REID_WEIGHTS` for the frozen comparison, and run the evaluator in the setup
+section with the fine-tuned re-ID checkpoint. Read the `+bag_continuity` row. Run it again
+with `--reentry-gap-s 10` for the separate stress test. The `+split` row at `8b5baad`
+disables bag recovery but still includes the updated person tracker.
+
 ## Question
 
 How well does the pipeline follow people and bags, keeping one ID per object, and what does each
