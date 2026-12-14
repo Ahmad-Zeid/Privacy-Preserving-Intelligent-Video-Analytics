@@ -1,5 +1,7 @@
 # Golden event clips: label audit and the held-out event evaluation (D5, D6), 2026-12-13
 
+**D6 added the same evening (§3):** Team 1's delivered golden tracks, verified, scored once at `08ab1cf`.
+
 **Held-out results.** The 8 golden event clips of decision 0008 (6 tracking clips of part B, 2 hand-picked
 event clips of part C) were scored once, after the code and configs were committed (`b4f53fe`). No threshold,
 model or rule was chosen or changed on them before or after. Decision 0010 governs the action *test split*
@@ -161,34 +163,140 @@ accuracy: 9 of the 11 events are invisible in these boxes. What D5 does show is 
 on `other` objects are real interactions, and that the transformer over-confirms handoffs in crowded
 scenes, as on val.
 
-## 3. D6: the pipeline on Team 1's tracks
+## 3. D6: the pipeline on Team 1's tracks (run once, 2026-12-13)
 
-**Not run: Team 1 has not produced tracks for the golden event clips.**
+**Held out, run once.** Team 1's tracks for the 8 golden clips, scored once at `08ab1cf` with the
+same labels, scorer, ownership models and thresholds as D5. Nothing was chosen or changed after.
 
-- Drive holds Team 1 tracks only for the 9 val clips (run `20261212-133f92b`). Golden B results exist
-  only as 10-s windows (`$DATA_ROOT/golden_B/dec12_finetuned/`, Ahmad's Drive, not shared).
-- **What is needed:** Team 1's frozen pipeline (`perception.run`, fine-tuned RF-DETR-M `5c7b1b2d…`,
-  RTMPose-m, stitching) on the 8 whole clips of `team2_golden_events.jsonl.clips.txt`, written as
-  `<clip>/tracks.jsonl`.
-- **The command after that** (same code and configs; a new output folder, so D5 reruns there
-  identically):
+| | |
+|---|---|
+| Tracks | Ahmad (Team 1), shared folder `20261212-133f92b-golden.zip` (md5 `c9440a0b…`, 2026-12-13 21:48) with its own `run.json`; Ahmad's originals untouched. Copied to P1's Drive `tracks/team1-golden/` (rclone check: 9 / 9 files identical) |
+| Provenance | `golden_tracks.verify_delivered` → `golden_tracks_verification.json`. Team 1 commit `133f92b`, `perception.yaml` sha256 `3f695213…`, detector `5c7b1b2d…`, re-ID `accab199…`, 10 fps: all equal to the frozen val run `20261212-133f92b` |
+| Coverage, contract | 8 / 8 clips, `tracks` contract valid, frame coverage 1.000–1.001 of 3,000, max gap 0.1 s, keypoints on every person box. People 4–648 ids per clip; objects 6–442 |
+| Run | `golden_eval.py` at `08ab1cf`, `-W error::UserWarning`, `--pred-tracks` the delivery, `--actions-model` W32-s0 (`best.pt` md5 `dbb8b7c1…`, same as Drive) → `outputs/p1-golden-events-d6/golden_eval.json` (16.7 min, CPU) |
+| Analysis | `evaluation/team2/golden_d6_analysis.py` → `analysis.json`, figure `p1_golden_d6.png` (reads finished outputs only) |
+| RGB fusion | Run separately on 2026-12-14 (§3.4): same TP / FP / FN, evidence values only. RGB scores on the golden tracks need a GPU (28,553 person windows) |
 
-```bash
-python -W error::UserWarning -m evaluation.team2.golden_eval --truth team2_golden_events.jsonl \
-    --clips team2_golden_events.jsonl.clips.txt --ann-dir <MEVA ann> \
-    --pred-tracks <Team 1 golden tracks> --actions-model outputs/study-v2-review/W32-s0/best.pt \
-    --out outputs/p1-golden-events-d6
-```
+### 3.1 Results
 
-On Team 1's tracks, bags are boxed whenever the detector sees them, so all 11 events become evaluable.
-D6 is therefore the more informative of the two golden runs.
+| Run | Labels | TP | FP | FN | Precision | Recall | F1 (micro) | Macro F1 |
+|---|---|---|---|---|---|---|---|---|
+| D6, transformer (0.3, 0.5 s) | 11 | 0 | 170 | 11 | 0.000 | 0.000 | 0.000 | 0.000 |
+| D6, rules | 11 | 1 | 70 | 10 | 0.014 | 0.091 | 0.024 | 0.019 |
+
+| Indicator | Support | Transformer TP / FP | Rules TP / FP | Rules P (95 % CI) | Rules R (95 % CI) |
+|---|---|---|---|---|---|
+| unattended_object | 5 | 0 / 25 | 0 / 4 | 0.00 (0–0.49) | 0.00 (0–0.43) |
+| abandoned_object | 4 | 0 / 29 | 1 / 22 | 0.04 (0.01–0.21) | 0.25 (0.05–0.70) |
+| handoff | 1 | 0 / 78 | 0 / 16 | 0.00 (0–0.19) | 0.00 (0–0.79) |
+| taken_by_non_owner | 1 | 0 / 38 | 0 / 28 | 0.00 (0–0.12) | 0.00 (0–0.79) |
+
+- **The one true positive:** the rules find G331's abandoned handbag at 241.1 s (label 241.0 s; end error
+  7.2 s). The transformer misses it: at 240.8 s it calls the same moment `taken_by_non_owner`.
+- **Per clip:** no predictions on G419 and G340, which have no labels. G299 has no labels and gets 40
+  transformer and 2 rule predictions. G331 (6 labels) gets 67 / 23, and G330 (3 labels) gets 42 / 28.
+- With 11 labels, the intervals are wide. The supported claim is that precision is very low; recall
+  is not well determined.
+
+### 3.2 Failure analysis
+
+1. **Right time, wrong type.** The transformer has a prediction of another scored type within ±2 s of 4
+   of its 11 misses; the rules have one for 2 of their 10:
+   - G436 handoff at 178 s: both models output `taken_by_non_owner` at 177.1 s. The ownership change is
+     found at the right moment, but the receiver is not linked as the new owner first.
+   - G330 abandoned at 251 s: both output `taken_by_non_owner` at 251.7 s.
+   - G331 abandoned at 241 s: the transformer only (see above).
+   - G330 `taken_by_non_owner` at 78 s: the transformer outputs `handoff` at 76.4 s.
+2. **Near misses in time.** G331's bag left at 173–175 s is flagged by both models at 159 s, 14–16 s
+   early, outside the ±2 s tolerance. G330's unattended bag at 249 s gets a transformer
+   prediction 18 s late. These are timing failures, not detection failures.
+3. **Static objects in an empty room (G299).** 20 of the transformer's 40 G299 predictions are on objects
+   present from the first frame. The detector boxes 40 objects in this clip (most called `backpack`).
+   The transformer gives them owners and then flags them as left. The rules raise 2 there.
+4. **Over-confirmed transfers in crowds.** 78 transformer handoffs and 38 `taken_by_non_owner`, mostly
+   in G331 (271 people, 442 object ids) and G330 (648 people, 263 objects). Fragmented object tracks
+   produce new ownership episodes, and each episode can produce an alert. This matches what the val
+   clips showed (30 abandoned and 15 unattended transformer alerts on fragmented bag tracks).
+5. **Objects are no longer the bottleneck.** Every labelled interval has at least one Team 1 object
+   box in 95–100 % of its frames (left panel of the figure; this does not show it is the labelled
+   object, because the labels name none). In D5, MEVA boxed the objects of the 9 unattended and
+   abandoned labels for at most 23 % of their intervals.
+6. **False positives by object class:** transformer 102 backpack, 48 handbag, 20 suitcase; rules 46, 11,
+   13. All are carried-object classes, unlike D5, where 21 / 22 were on MEVA `other` objects.
+
+### 3.3 D5 vs D6: what can be compared
+
+Same 11 labels, 8 clips, scorer and ownership models. Only the track source differs.
+
+| Indicator | D5 transformer TP / FP | D6 transformer TP / FP | D5 rules TP / FP | D6 rules TP / FP | Comparable? |
+|---|---|---|---|---|---|
+| unattended_object | 0 / 0 | 0 / 25 | 0 / 0 | 0 / 4 | no: D5 could not see the objects (§4) |
+| abandoned_object | 0 / 0 | 0 / 29 | 0 / 0 | 1 / 22 | no: same |
+| handoff | 0 / 16 | 0 / 78 | 0 / 5 | 0 / 16 | yes |
+| taken_by_non_owner | 0 / 1 | 0 / 38 | 0 / 0 | 0 / 28 | yes |
+
+- On the two comparable types, real tracks multiply false positives: transformer 17 → 116, rules
+  5 → 44. Recall stays 0 of 2.
+- On the object types, D6 is the first evaluation at all. D5's "0 TP, 0 FP" means the objects were
+  not there, not that the system was right. D5 is kept as run, at `b4f53fe`, in
+  `outputs/p1-golden-events/`.
+- D6 rescored only Team 1's tracks, because P1's local annotation copy has no `geom.yml`. D5's result is
+  the original run and was not repeated.
+
+### 3.4 RGB fusion (run once, 2026-12-14; P/R/F1 unchanged, as expected)
+
+**Inputs.**
+- Kaggle `golden` ran at `6f84b00`, 2026-12-13 23:13 → 2026-12-14 00:18. Driver status `ok`, 4/4
+  cells, T4 GPU.
+- It re-verified Ahmad's delivery: commit `133f92b`, same config and weights as the frozen val run,
+  8/8 clips.
+- Adapter parity on one val video (G638, 15-30-00), against P2's saved probabilities: argmax agreement
+  22/22, mean |Δp| 0.0011, max 0.054. Checkpoint sha256 `2fb8f5a5…` is P2's model.
+- It then scored every person window on the 8 golden clips with Team 1's blur: 28,553 windows,
+  1.6 GPU hours.
+- Every clip's `rgb_scores.jsonl` was checked:
+  - its person ids exist in the delivered tracks;
+  - probabilities are finite and sum to 1;
+  - one row per (person, end time): 28,537 rows. 16 windows were built twice with the same key and
+    scored once; the scorer refuses any unscored window.
+
+**Run.** `golden_eval.py` with the command above, at `6124df8` (the event code is unchanged since
+`08ab1cf`), into `outputs/p1-golden-events-d6-rgb/` (35 min, CPU). The keypoint-only D6 in
+`outputs/p1-golden-events-d6/` is kept as run.
+
+**Result** (`d6_rgb_vs_keypoint.json` in the RGB run's folder):
+
+| | Rules | Transformer |
+|---|---|---|
+| TP / FP / FN | 1 / 70 / 10 (same) | 0 / 170 / 11 (same) |
+| Events identical except `model_scores` | 71 / 71 | 170 / 170 |
+| Events carrying an action score | 52 (same) | 159 (same) |
+| Change in action score, fused − keypoint | mean −0.000, range −0.50 to +0.49 (80 scores) | mean +0.000, range −0.50 to +0.49 (197 scores) |
+
+- **Why nothing moved.** The indicators fire from ownership and object state
+  (`behavior/events/engine.py`). The action model only adds a score to `evidence.model_scores`. This
+  is by design: no indicator threshold reads an action probability. So D6 measures ownership and
+  tracking, not action recognition.
+- **What fusion changes in the evidence** (rules; transformer similar):
+  - handoff `action:transfer` 0.33 → 0.45 mean;
+  - taken_by_non_owner `action:carry` 0.84 → 0.65 and `action:pick_up` 0.08 → 0.18;
+  - left-object `action:put_down` 0.08 → 0.16.
+  - On val, fusion is the better action model (§4 of `p1-final-results.md`). Here 70 of 71 rule
+    events are false positives, so no claim is possible about whether the fused evidence separates
+    true events better.
+- **The one true positive** (G331 abandoned bag, 241.1 s): `action:put_down` is 0.21 from the
+  keypoint model and 0.11 fused. Neither model sees a clear put-down at the moment the rule fires.
+  The rule fires when the owner moves away, after the drop. This is one event, and nothing
+  general follows from it.
+- **Not done, on purpose:** using fused action scores to gate or confirm events. The rule would be
+  designed on these 8 clips, which are the held-out set.
 
 ## 4. What the indicators can and cannot say here
 
 | Indicator | Golden support | D5 (MEVA boxes) | Status |
 |---|---|---|---|
-| unattended_object | 5 | 0 TP; object boxed ≤ 23 % of every interval | **cannot be evaluated** on MEVA boxes; needs D6 |
-| abandoned_object | 4 | 0 TP; same | **cannot be evaluated** on MEVA boxes; needs D6 |
+| unattended_object | 5 | 0 TP; object boxed ≤ 23 % of every interval | **cannot be evaluated** on MEVA boxes; D6: 0 / 5 (rules 4 FP, transformer 25) |
+| abandoned_object | 4 | 0 TP; same | **cannot be evaluated** on MEVA boxes; D6: rules 1 / 4 (22 FP), transformer 0 / 4 (29 FP) |
 | handoff | 1 | 0 TP; 16 / 5 FP (21 / 22 FPs overall on `other` objects) | evaluated: missed (box-span artefact) and false positives in exhaustively labelled footage (in scope: bags only) |
 | taken_by_non_owner | 1 | 0 TP; 1 / 0 FP | evaluated on a 3-s event the boxes cover 23 % of: missed |
 | object_left_in_zone, restricted_zone_entry, loitering | not labelled | predictions none (no zones loaded) | **cannot be evaluated**: no zone files for the MEVA cameras |

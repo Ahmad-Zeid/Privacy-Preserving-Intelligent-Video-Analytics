@@ -1,6 +1,7 @@
 # P1 vs P2 on validation, and the frozen fusion weight (2026-12-13)
 
-**Validation only.** No test file was read. Test scoring waits for decision 0010 to be accepted.
+**Validation only.** No test file was read for this document. (The frozen weight was later scored once on
+the held-out test, 2026-12-14, in P1's independent mode: `p1-final-results.md` §4b.)
 Rule 1 of that decision (the fusion weight chosen on val and committed) is now met by
 `frozen_fusion_weights` in `configs/actions/p1_final.yaml`.
 

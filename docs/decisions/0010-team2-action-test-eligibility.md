@@ -40,7 +40,7 @@ scores are refused by `behavior/actions/final_eval.py`, which reads the Status l
 | Who | Role | Approval |
 |---|---|---|
 | @HananZ29 | P1 (keypoint model), proposer | **Approved 2026-12-11**; re-confirmed 2026-12-13: authorises the one scoring run as soon as the Status is Accepted |
-| @mms161 | P2 (RGB, VLM; owner of the split) | pending |
+| @mms161 | P2 (RGB, VLM; owner of the split) | **Approved 2026-12-13** (P2's test crops were extracted during data prep but never scored or viewed; the RGB model was chosen on val only) |
 | @Tia-Charaf | P3 (ownership, events, scorer) | pending |
 | @nour-sakr | golden set owner (0008) | pending |
 | Team 1 (@Ahmad-Zeid or @wardhashish for the team) | joint decision; golden clips also serve detection and tracking | pending |

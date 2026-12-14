@@ -37,6 +37,34 @@ def test_kaggle_config_is_valid_and_covers_the_driver_sequences():
         dm.check_config(bad)
 
 
+def test_every_sequence_pulls_the_p1_final_paths_its_notebooks_read():
+    """On Kaggle a notebook sees only what its sequence pulled: final-eval-independent failed at
+    its gate (2026-12-14) because the manifest it re-hashes was not in its pull list."""
+    cfg = dm.load_config(CFG)
+    driver = yaml.safe_load(open(ROOT / "configs/actions/p1_driver.yaml"))["sequences"]
+    final = yaml.safe_load(open(ROOT / "configs/actions/p1_final.yaml"))
+    paths = {
+        'F["manifest"]': final["manifest"],
+        'F["val_pose_dir"]': final["val_pose_dir"],
+        'F["test_pose_dir"]': final["test_pose_dir"],
+        'F["qwen_subset"]': final["qwen_subset"],
+        'F["selected"]["study"]': final["selected"]["study"],
+        "fe.delivered(F, ROOT)": final["p2_runs"][final["fuse_with"]],
+    }
+    missing = []
+    for name, seq in cfg["sequences"].items():
+        have = seq["pull"] + seq["push"]  # read from Drive, or written here and pushed
+        for nb in driver.get(name, []):
+            src = "".join("".join(c["source"]) for c in json.loads((ROOT / nb).read_text(
+                encoding="utf-8"))["cells"] if c["cell_type"] == "code")  # fmt: skip
+            if "run_final(" in src:  # reads the study's runs and P2's runs itself
+                src += ' F["selected"]["study"] fe.delivered(F, ROOT)'
+            for key, rel in paths.items():
+                if key in src and not any(rel == p or rel.startswith(p + "/") for p in have):
+                    missing.append((name, key, rel))
+    assert not missing, missing
+
+
 def _release(version="v9"):
     name = f"rclone-{version}-linux-amd64"
     buf = io.BytesIO()
@@ -543,3 +571,82 @@ def test_drive_api_moves_and_renames_by_id_with_rclones_token(tmp_path):
     assert "%27ROOT%27+in+parents" in seen[0][1] or "%27ROOT%27%20in%20parents" in seen[0][1]
     assert seen[1][0] == "PATCH" and "addParents=new&removeParents=old" in seen[1][1]
     assert seen[2][0] == "PATCH" and json.loads(seen[2][3]) == {"name": "packs-duplicate-T"}
+
+
+class _Resp(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _http_error(code, reason=None):
+    import urllib.error
+
+    body = json.dumps({"error": {"errors": [{"reason": reason}]}} if reason else {}).encode()
+    return urllib.error.HTTPError("u", code, "x", {}, io.BytesIO(body))
+
+
+def _api(tmp_path, answers, expiry=None, now=1_000_000.0):
+    """DriveAPI whose rclone call writes a new access token (AT1, AT2, ...) into the config."""
+    tok = {"access_token": "AT0", "refresh_token": "RT"}
+    if expiry is not None:
+        tok["expiry"] = expiry
+    conf = dm.write_rclone_conf(tmp_path / "r.conf", "g", "ROOT", json.dumps(tok))
+    ran, seen, slept = [], [], []
+
+    def runner(cmd, **k):  # rclone refreshes: a new token, valid for an hour
+        ran.append(cmd)
+        new = {"access_token": f"AT{len(ran)}", "refresh_token": "RT",
+               "expiry": "2100-01-01T00:00:00.123456789Z"}  # fmt: skip
+        text = conf.read_text().splitlines()
+        conf.write_text(
+            "\n".join(
+                ln if not ln.startswith("token = ") else f"token = {json.dumps(new)}" for ln in text
+            )
+        )
+
+    def opener(req, timeout):
+        seen.append(req.get_header("Authorization"))
+        a = answers.pop(0)
+        if isinstance(a, Exception):
+            raise a
+        return _Resp(json.dumps({"files": a}).encode())
+
+    api = dm.DriveAPI("rclone", conf, "g", runner=runner, opener=opener,
+                      sleep=slept.append, now=lambda: now)  # fmt: skip
+    return api, ran, seen, slept
+
+
+def test_drive_api_refreshes_a_token_about_to_expire(tmp_path):
+    # rclone's expiry format: RFC 3339 with nanoseconds; 60 s left < REFRESH_BEFORE_S
+    soon = dm._rfc3339_seconds("1970-01-12T13:47:40.5+00:00")
+    assert soon == 1_000_060.5
+    api, ran, seen, _ = _api(tmp_path, [[], [], []], expiry="1970-01-12T13:47:40.5+00:00")
+    api.children("A")
+    api.children("B")  # the refreshed token lasts: no second rclone call
+    assert len(ran) == 1 and seen == ["Bearer AT1", "Bearer AT1"]
+
+
+def test_drive_api_refreshes_once_after_a_401(tmp_path):
+    api, ran, seen, slept = _api(tmp_path, [[], _http_error(401), [{"id": "x"}]])
+    api.children("A")
+    assert api.children("B") == [{"id": "x"}]
+    assert len(ran) == 2 and seen == ["Bearer AT1", "Bearer AT1", "Bearer AT2"] and not slept
+    (tmp_path / "b").mkdir()
+    api2, *_ = _api(tmp_path / "b", [_http_error(401), _http_error(401)])
+    with pytest.raises(Exception, match="401"):
+        api2.children("A")  # a token that still fails after a refresh is a real error
+
+
+def test_drive_api_retries_rate_limits_but_not_permission_errors(tmp_path):
+    api, _, seen, slept = _api(
+        tmp_path, [_http_error(403, "userRateLimitExceeded"), _http_error(503), [{"id": "y"}]]
+    )
+    assert api.children("A") == [{"id": "y"}] and slept == [1, 2] and len(seen) == 3
+    (tmp_path / "c").mkdir()
+    api, _, _, slept = _api(tmp_path / "c", [_http_error(403, "insufficientFilePermissions")])
+    with pytest.raises(Exception, match="403"):
+        api.children("A")
+    assert slept == []

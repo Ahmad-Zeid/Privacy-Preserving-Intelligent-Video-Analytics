@@ -22,6 +22,10 @@ sequences:
     - notebooks/team2/hz-test-poses.ipynb
   final-eval: # final evaluation, step 2 (minutes): frozen W32 base, 3 seeds, test once (+ fusion)
     - notebooks/team2/hz-final-eval.ipynb
+  test-poses-independent: # as test-poses, in P1's documented independent mode (0010 Proposed)
+    - notebooks/team2/hz-test-poses.ipynb
+  final-eval-independent: # as final-eval, independent mode; results/p1-independent
+    - notebooks/team2/hz-final-eval.ipynb
   fusion: # P2's val check any time; fusion on test after final-eval (CPU, minutes)
     - notebooks/team2/hz-fusion.ipynb
   golden: # D6 inputs (GPU, ~1-2 h): Team 1's frozen pipeline on the 8 golden event clips, P2's RGB

@@ -1,8 +1,15 @@
 # P1 final results: appearance-free action recognition and its place in the behaviour pipeline
 
-Owner: @HananZ29 (Team 2, P1). Status on 2026-12-13. Every number below is traced to a file and a commit;
-"val" = validation split v2, "golden" = decision 0008's held-out event clips, "test" = the action test split
-(not scored yet: decision 0010 is Proposed). Detailed results: [p1-thinning-study-v2.md](p1-thinning-study-v2.md)
+Owner: @HananZ29 (Team 2, P1). Status on 2026-12-14. Every number below is traced to a file and a commit.
+- "val" = validation split v2.
+- "golden" = decision 0008's held-out event clips.
+- "test" = the action test split, scored **once** on 2026-12-14 (§4b).
+  - Decision 0010 is Proposed, so the run is P1's independent evaluation
+    ([p1-independent-evaluation.md](p1-independent-evaluation.md)), not yet the team's official test
+    result: Kaggle `final-eval-independent` at `c4ac74a`, run `results/p1-independent/20261214-075550`.
+  - Two earlier launches stopped before scoring anything
+    ([p1-independent-launches.md](p1-independent-launches.md)).
+  - Nothing was selected or changed after test was read. Detailed results: [p1-thinning-study-v2.md](p1-thinning-study-v2.md)
 (model selection), [p1-val-comparison.md](p1-val-comparison.md) (models and fusion),
 [p1-real-data-validation.md](p1-real-data-validation.md) (Team 1 tracks), [p1-golden-events.md](p1-golden-events.md)
 (golden events). Status per requirement: [p1-traceability.md](p1-traceability.md).
@@ -25,7 +32,7 @@ Owner: @HananZ29 (Team 2, P1). Status on 2026-12-13. Every number below is trace
 - **Windows:** one per labelled actor and activity.
   - Train ≈ 22.3k windows (P2: 22,319); a window whose skeleton is empty is dropped (`train_dropped`
     in each run's `study_v2.json`: 1 for W32-s0). Val: 5,120 windows from 265 clips.
-  - Test: 5,464 windows from 200 clips, untouched.
+  - Test: 5,463 windows from 200 clips, untouched until the one scoring run (§4b).
   - Train and val contain no golden clip (decision 0010 context).
 - **Poses:** RTMPose-m body7 (rtmlib), 192×256, keypoint threshold 0.3, sampled at 10 fps. These are
   Team 1's settings; Team 1's run `133f92b` uses the same model and parameters.
@@ -69,7 +76,7 @@ Longer windows help, and cropping never helps (`p1_fig1_configurations.png`).
 | Late fusion, w = 0.5 (3 seeds) | 0.8574 ± 0.0012 | ≈ 0.83–0.87 | 0.884 |
 | RGB MViTv2-S, **no blur**, 4 epochs (P2, reported) | 0.863 | — | 0.890 |
 | RGB MViTv2-S, blurred, 4 epochs (P2, reported) | 0.837 | — | 0.867 |
-| Qwen3-VL-4B zero-shot | **incompatible**: only an earlier 6-class, 148-window run (0.26) | | |
+| Qwen3-VL-4B zero-shot (P2) | balanced 400-window sample only: see below | | |
 
 All numbers were recomputed from the saved `val_probs.npz` of each model by
 `evaluation/team2/p1_final_figures.py`. They match the reported values to 4 decimals (keypoint
@@ -90,6 +97,35 @@ All numbers were recomputed from the saved `val_probs.npz` of each model by
     fixed, not re-chosen.
 - **Seed vs sampling uncertainty:** the seed SD (0.003) is about 20× smaller than the width of the clip
   bootstrap interval (≈ 0.06). Results are limited by the number of val clips, not by training noise.
+
+**All four models on P2's balanced Qwen3-VL sample** (400 val windows, 50 per class, P2's
+`qwen3vl-v2-bal50`, delivered 2026-12-13 20:51; `behavior/actions/subset_compare.py --split val`).
+
+The sample was checked before use:
+- every id is a val window of manifest v2;
+- the labels equal the manifest's, and the class order is P1's;
+- `val_predictions.csv` agrees with the argmax of `val_probs.npz` on 400 of 400 windows;
+- Qwen3-VL-4B-Instruct ran zero-shot, on 8 frames, with Team 1's blur.
+
+Every model is scored on exactly these windows. Balanced macro-F1 is not comparable to the full-val
+table above (other class mix).
+
+| Model (same 400 windows) | Macro-F1 | 95 % CI (clip bootstrap, s0) | Accuracy |
+|---|---|---|---|
+| Keypoint ST-GCN W32 (3 seeds) | 0.725 ± 0.010 | 0.670–0.768 | 0.724 |
+| RGB MViTv2-S, blurred (P2) | 0.860 | 0.814–0.896 | 0.860 |
+| Late fusion, w = 0.5 (3 seeds) | 0.874 ± 0.005 | 0.836–0.907 | 0.875 |
+| Qwen3-VL-4B zero-shot (P2) | 0.264 | 0.206–0.320 | 0.273 |
+
+- Qwen3-VL reproduces P2's reported 0.2643 / 0.2725 exactly.
+- It is far below every trained model. The paired clip-bootstrap differences (W32-s0) are all
+  negative:
+  - Qwen − keypoint −0.469 (−0.534 to −0.382);
+  - Qwen − RGB −0.595 (−0.667 to −0.519);
+  - Qwen − fusion −0.616 (−0.680 to −0.542).
+- It predicts carry for 179 and transfer for 110 of the 400 windows, so most fine-grained classes
+  collapse. Its best per-class F1s are stand_up 0.36, transfer 0.34 and sit_down 0.33.
+- Fusion is above RGB on this sample too (0.874 vs 0.860), consistent with the full-val result.
 
 **Per class** (F1, mean of 3 seeds; RGB is one run; `p1_val_confusion_matrices.png`):
 
@@ -132,6 +168,148 @@ Where each model fails:
   main caveat on the keypoint numbers.
 - P2's RGB windows were not probed this way.
 
+## 4a. Data-size ablation (P2's RGB model, val; added 2026-12-13)
+
+How much does MViTv2-S (head-blurred) lose with 35 % of the training data? The controlled comparison is
+**35 % vs 100 % of train at the same 4-epoch schedule**. Both runs:
+- used blur team1, seed 0, the same lr, weight decay and batch size;
+- were evaluated on the same 5,120 val windows.
+
+Script: `evaluation/team2/p2_data_size.py`; config `configs/actions/p2_data_size.yaml`. The 8-epoch
+final model is a longer schedule and is shown for reference only, never as the ablation.
+
+**Checks on P2's `35pct-4ep` folder** (delivered 2026-12-13 20:29):
+- `val_probs.npz` covers every val window of manifest v2 (`69ff8212…`), labels equal and in P1's class
+  order;
+- `n_train` 7,811 = ⌊0.35 × 22,319⌋;
+- `eval_test` false, so no test was read;
+- recomputed val macro-F1 0.8001, equal to the reported value.
+
+| Train data | Epochs | n train | Val macro-F1 (95 % clip CI) | Val acc | Source |
+|---|---|---|---|---|---|
+| 35 % | 4 | 7,811 | **0.800** (0.773–0.815) | 0.830 | recomputed from `val_probs.npz` |
+| 100 % | 4 | 22,319 | **0.837** (—) | 0.867 | P2 reported (`p2-mvit-actions.md` @ d9c4b41); predictions not shared |
+| **Δ (35 % − 100 %), controlled** | 4 | | **−0.037** | −0.037 | |
+| 100 % (final model, reference only) | 8 | 22,319 | 0.840 (0.816–0.853) | 0.871 | recomputed; longer schedule |
+
+- **Effect:** with 35 % of the data the model keeps 95.6 % of its macro-F1 (−0.037).
+- **Learning curves:** the gap shrinks every epoch: −0.187, −0.099, −0.062, −0.037. The 35 % run
+  takes 35 % of the optimiser steps per epoch, so at a matched step count the gap would be smaller,
+  and it is still closing at epoch 4.
+- **Per class** (35 %, 4 epochs): the object classes are lowest, as in the full model:
+  - carry 0.676, transfer 0.626, put_down 0.737;
+  - body actions stay at 0.87–0.92.
+- **Limits:**
+  - One seed per arm.
+  - The 100 % arm's predictions were not shared, so the −0.037 has **no paired interval**. The 35 %
+    run's own clip interval (0.773–0.815) excludes 0.837.
+  - The 35 % subset is a seeded random sample of train windows, not stratified by class or clip.
+
+Figure: `p2_data_size_ablation.png` (learning curves; final points with intervals).
+Outputs: Drive `results/p2-data-size/`.
+
+## 4b. Held-out test (5,463 windows, 200 clips; scored once, 2026-12-14)
+
+**Run.** Kaggle `final-eval-independent`, driver `20261214-075344`, results
+`results/p1-independent/20261214-075550/` (Drive; copy in `outputs/p1-independent/`).
+- Code `c4ac74a`, not dirty; 2× T4; 360 s. `PROTOCOL_DEVIATION.json`: `official: false`, decision 0010
+  Proposed at run time, protocol sha256 `ee9413ea…` (identical to the committed
+  [p1-independent-evaluation.md](p1-independent-evaluation.md)).
+- Inputs frozen before the run: the three W32 checkpoints, P2's `test_probs.npz` (`0824769e…`) and the
+  fusion weight 0.5 (`a01e56c`). Nothing was selected, tuned or rerun after test was read.
+- Checks: the val re-check matches the stored val probabilities exactly (max |Δp| 0.0, 3 seeds); all
+  5,463 windows paired by sample id with P2 (0 dropped, 0 abstained, 0 empty skeletons); labels equal
+  manifest v2 (`69ff8212…`). P1 recomputed every macro-F1 locally from the saved `test_probs.npz`
+  (identical to 4 decimals).
+- Consolidated by `evaluation/team2/p1_test_report.py` into `outputs/p1-test-report/`
+  (`p1_test_numbers.json`, `p1_test_tables.md`); figures in §12.
+
+**Models, same 5,463 windows.** Keypoint and fusion: mean ± SD over 3 seeds; CIs: clip bootstrap per
+seed (200 clips, 2,000 draws).
+
+| Model | Val macro-F1 | Test macro-F1 | Test 95 % CI | Test acc. | Test − val |
+|---|---|---|---|---|---|
+| Keypoint ST-GCN W32 | 0.724 ± 0.003 | **0.704 ± 0.009** (0.707, 0.711, 0.694) | 0.674–0.735; 0.675–0.740; 0.657–0.725 | 0.717 | −0.019 |
+| RGB MViTv2-S (heads blurred, P2) | 0.840 | **0.853** | 0.839–0.864 | 0.873 | +0.013 |
+| Late fusion, w = 0.5 | 0.857 ± 0.001 | **0.870 ± 0.004** (0.874, 0.871, 0.865) | 0.859–0.886; 0.856–0.884; 0.850–0.878 | 0.884 | +0.013 |
+
+**Paired differences** (paired clip bootstrap, 95 %; per seed s0; s1; s2):
+
+| Contrast | Val | Test | Test mean |
+|---|---|---|---|
+| RGB − keypoint | +0.118 (0.102–0.141); +0.113 (0.096–0.139); +0.118 (0.101–0.143) | +0.145 (0.121–0.177); +0.141 (0.115–0.176); +0.159 (0.131–0.193) | **+0.149** |
+| fusion − RGB | +0.017 (0.007–0.026); +0.019 (0.011–0.025); +0.016 (0.007–0.026) | +0.021 (0.013–0.028); +0.018 (0.008–0.026); +0.013 (0.003–0.021) | **+0.017** |
+| fusion − keypoint | +0.136 (0.120–0.155); +0.132 (0.116–0.154); +0.134 (0.119–0.158) | +0.166 (0.145–0.192); +0.160 (0.137–0.186); +0.172 (0.149–0.199) | **+0.166** |
+
+Every test interval excludes 0, on every seed.
+
+**Per class, test F1** (mean over seeds; val in brackets):
+
+| Class | Keypoint | RGB | Fusion |
+|---|---|---|---|
+| pick_up | 0.681 (0.722) | 0.820 (0.824) | 0.838 (0.848) |
+| put_down | 0.673 (0.714) | 0.791 (0.803) | 0.815 (0.830) |
+| carry | 0.632 (0.666) | 0.798 (0.736) | 0.817 (0.754) |
+| transfer | 0.567 (0.650) | 0.698 (0.644) | 0.762 (0.701) |
+| enter | 0.755 (0.755) | 0.936 (0.945) | 0.933 (0.946) |
+| exit | 0.746 (0.756) | 0.934 (0.944) | 0.935 (0.943) |
+| sit_down | 0.816 (0.791) | 0.932 (0.918) | 0.935 (0.925) |
+| stand_up | 0.763 (0.735) | 0.914 (0.904) | 0.925 (0.912) |
+
+Main confusions are the same on test as on val: pick_up ↔ put_down for all three models, and enter → exit
+for the keypoint model (227 of 1,150 enter windows, W32-s0; RGB 60).
+
+**By person height** (bins fixed on train; macro-F1, mean over seeds):
+
+| Height | n | Keypoint | RGB | Fusion | RGB − keypoint |
+|---|---|---|---|---|---|
+| < 50 px | 899 | 0.327 | 0.757 | **0.732** | +0.430 |
+| 50–100 px | 1,339 | 0.708 | 0.855 | 0.869 | +0.148 |
+| 100–200 px | 1,369 | 0.706 | 0.834 | 0.855 | +0.127 |
+| ≥ 200 px | 1,856 | 0.759 | 0.859 | 0.881 | +0.100 |
+
+**By site** (macro-F1 / accuracy): admin (168 windows, only enter and exit present) keypoint 0.263 / 0.917,
+RGB 0.982 / 0.982; bus (682) 0.705 / 0.742, 0.829 / 0.859, fusion 0.852 / 0.877; hospital (569) 0.644 / 0.656,
+0.795 / 0.833, 0.829 / 0.857; school (4,044) 0.698 / 0.713, 0.856 / 0.876, 0.871 / 0.885. The low admin
+macro-F1 is an artefact of averaging over classes the keypoint model predicts but that are absent there;
+its accuracy is 0.917.
+
+**Sensitivity:** without the two deliberate clips (G330, G331; 5,160 windows, 198 clips): keypoint 0.703,
+RGB 0.853, fusion 0.871. Without the 101 test clips on the golden candidate list (1,219 windows, 99 clips):
+keypoint 0.634, RGB 0.848, fusion 0.871.
+
+**Four models on P2's balanced Qwen test sample** (400 windows, 50 per class; CIs s0):
+
+| Model | Macro-F1 | Accuracy | 95 % CI |
+|---|---|---|---|
+| Keypoint | 0.744 ± 0.024 | 0.744 | 0.705–0.792 |
+| RGB MViTv2-S | 0.849 | 0.848 | 0.811–0.883 |
+| Fusion | **0.888 ± 0.004** | 0.888 | 0.860–0.923 |
+| Qwen3-VL-4B zero-shot | 0.260 | 0.275 | 0.204–0.315 |
+
+Paired (s0): Qwen − keypoint −0.493 (−0.558 to −0.429); Qwen − RGB −0.589 (−0.652 to −0.524);
+Qwen − fusion −0.633 (−0.693 to −0.572). Val on the same design: fusion 0.874, RGB 0.860, keypoint 0.725,
+Qwen 0.264.
+
+**Reading.**
+- Test reproduces every val ranking and every val conclusion: fusion > RGB > keypoint, with all paired
+  intervals excluding 0 on all seeds, and Qwen3-VL far below all three.
+- The keypoint model loses 0.019 from val to test, about 2 seed SDs; RGB and fusion gain 0.013. The
+  privacy–utility gap is therefore *larger* on test (+0.149 vs +0.116, means over seeds). The keypoint
+  drop is consistent with window and epoch selection on val (selection optimism); RGB was not selected
+  among variants the same way.
+- The fusion gain over RGB holds exactly (+0.017 val and test) and is again largest on transfer
+  (+0.064 F1 over RGB), the class behind handoff.
+- **Negative:** below 50 px fusion is 0.025 *worse* than RGB alone (0.732 vs 0.757). The fixed weight
+  lets the weak skeleton model pull small-person predictions down. A size-dependent weight could fix
+  this, but it would have to be chosen on val and checked on new data; it was not done.
+- **Negative:** keypoint transfer F1 falls from 0.650 (val) to 0.567 (test), the largest per-class drop.
+- **Negative:** on the 99 test clips outside the golden candidate list, the keypoint model drops to
+  0.634, while RGB and fusion do not move. These are different clips, not a leak (train and val contain
+  no golden clip); it shows the skeleton model varies more across scenes.
+- The annotation shortcut of §4 applies to test too (test windows are built like val ones), so test
+  keypoint accuracy also overstates deployment accuracy.
+
 ## 5. From annotated boxes to Team 1's tracks (9 val clips)
 
 Source: `p1-real-data-validation.md`, Team 1 run `20261212-133f92b`. The tracks pass the contract
@@ -164,7 +342,14 @@ validator, and keypoints are present on 100 % of person boxes.
     - 9 of the 11 events cannot be evaluated: MEVA boxes the object for at most 23 % of the labelled
       interval.
     - 21 of the 22 false positives are real interactions with non-bag objects, outside the label scope.
-  - **D6 (Team 1 tracks):** not run; Team 1 has no tracks for these clips.
+  - **D6 on Team 1's tracks** (Ahmad's delivery, verified frozen; run once at `08ab1cf`):
+    - rules: 1 / 11 found (G331's abandoned handbag, start error 0.1 s), 70 false positives;
+      micro P 0.014, R 0.091, F1 0.024.
+    - transformer: 0 / 11 found, 170 false positives.
+    - Objects are boxed in every labelled interval now, so the limit is no longer coverage. It is
+      wrong event types at the right moment (4 of the transformer's misses), 14–18-s timing errors,
+      static objects in an empty room (G299) and fragmented object tracks in crowds.
+    - Details in `p1-golden-events.md` §3.
 - **Zone indicators** (left in zone, restricted entry, loitering) cannot be evaluated: there are no zone
   files for MEVA cameras. They are verified only on synthetic scenes (micro F1 0.84, commit `096f171`).
 - **Throughput (Team 2 stage only):** 300-s clip, 3,004 frames, laptop CPU, 4 torch threads
@@ -201,7 +386,9 @@ before any golden or test use):
   - Not scored against labels: no MEVA activity covers these events. Outputs are under
     `outputs/p1-rgb-runtime/` (not in git).
 
-**D6 inputs:** Team 1 has no tracks for the 8 golden event clips, so P1 generates them with Team 1's frozen
+**D6 inputs** (superseded the same evening: Ahmad delivered Team 1's golden tracks, verified as the frozen
+run; D6 in §6 and `p1-golden-events.md` §3). The fallback below was: Team 1 had no tracks for the 8 golden
+event clips, so P1 would generate them with Team 1's frozen
 pipeline (`evaluation/team2/golden_tracks.py`, `configs/golden_tracks.yaml`, Kaggle notebook
 `hz-golden-tracks.ipynb`).
 - Exactly the val run `20261212-133f92b`:
@@ -221,8 +408,10 @@ pipeline (`evaluation/team2/golden_tracks.py`, `configs/golden_tracks.yaml`, Kag
 
 ## 7. Limitations
 
-- **No test result yet.** Every action number is val. Model and window selection used val, so these
-  numbers are optimistic for the selected configuration.
+- **Test is P1's independent evaluation.** It was scored once at `c4ac74a` while decision 0010 was
+  Proposed, so it becomes the team's official test result only if 0010 is accepted (the official
+  `final-eval` uses the same code, checkpoints and weight). Model and window selection used val only, so
+  val numbers are optimistic for the selected configuration; test is not (§4b).
 - **RGB comparability:**
   - P2's MViTv2-S is one run. Its `metrics.json` carries no commit hash; its doc ties it to
     `mvit_train.py` blob 7c0947d on `mariam/mvit-actions` (checked: the branch file has that blob), and
@@ -230,11 +419,17 @@ pipeline (`evaluation/team2/golden_tracks.py`, `configs/golden_tracks.yaml`, Kag
   - It used the same 5,120 windows, labels and class order, all verified by sample id.
   - Its window construction (pixel crops over the clip) differs from ours (pose grid), so the gap mixes
     modality with input design.
-  - The blur ablation now exists on split v2 (cost 0.026, above). The v1 result (0.044, 35 % of
-    train) is superseded and not used. A split-v2 data-size ablation and a split-v2 VLM run do not exist.
-  - P2's manifest (`meva_windows_v1.1`) has 5,463 test windows, ours 5,464: fusion matches by sample id
-    and reports the unmatched window (`dropped.only_a`), so the test table will cover 5,463.
-- **The shortcut above:** val keypoint accuracy overstates deployment accuracy.
+  - The blur ablation exists on split v2 (cost 0.026, above). So does the data-size ablation
+    (§4a). The v1 result (0.044, 35 % of train) is superseded and not used.
+  - Qwen3-VL was run on a balanced 400-window sample (val and test), not on the full split. It is
+    compared only on that sample.
+  - P2's test probabilities and manifest v2 hold the same 5,463 test windows; fusion matched all of
+    them by sample id (0 dropped). (An earlier draft counted 5,464: the test pose cache holds 5,463
+    windows plus its manifest file.)
+- **The shortcut above:** val and test keypoint accuracy overstate deployment accuracy (test windows
+  are built like val ones).
+- **Fusion on small people (test):** the fixed 0.5 weight is 0.025 below RGB alone under 50 px
+  (0.732 vs 0.757). A size-dependent weight was not tried (it would need val selection first).
 - **Privacy:**
   - Keypoints remove access to appearance (face, clothing, colour).
   - They are **not anonymous**: gait and body proportions can identify people.
@@ -250,80 +445,91 @@ pipeline (`evaluation/team2/golden_tracks.py`, `configs/golden_tracks.yaml`, Kag
 
 ## 8. Conclusions
 
-1. Keypoint-only recognition reaches 0.72 macro-F1 on MEVA val. That is 0.12 below a head-blurred RGB
-   model, and the gap is concentrated in people under 100 px tall.
-2. Late fusion at a fixed 0.5 weight beats RGB alone by 0.017 (CI excludes 0). Transfer, the most
-   behaviour-relevant class, gains most.
+1. Keypoint-only recognition reaches 0.72 macro-F1 on MEVA val and **0.70 on the held-out test**
+   (3 seeds). That is 0.12 (val) and 0.15 (test) below a head-blurred RGB model, and the gap is
+   concentrated in people under 100 px tall (test: +0.43 below 50 px, +0.10 at ≥ 200 px).
+2. Late fusion at a fixed 0.5 weight beats RGB alone by 0.017 on val and on test (every seed's interval
+   excludes 0), reaching 0.870 on test. Transfer, the most behaviour-relevant class, gains most. Below
+   50 px it is slightly worse than RGB alone.
 3. Moving from annotated boxes to a real detector and tracker costs about a third of the keypoint
    model's macro-F1 on the windows a track follows (0.740 → 0.502), and 42 % of the labelled windows
    (46 of 110) have no track following the actor at all.
 4. The integrated pipeline runs end to end, faster than real time on a CPU, with every trained component
-   loaded. On real footage its event accuracy is not yet established: golden D6 needs Team 1's tracks.
+   loaded. On the held-out golden clips with Team 1's tracks, event precision is very low (rules 1 TP,
+   70 FP; transformer 0 TP, 170 FP; 11 labels). Detection is not the bottleneck: the objects are boxed.
+   The errors are event typing, timing, and alerts on static or fragmented objects.
 
 ## 9. Findings for the Airbus presentation
 
 - **Privacy has a price, and we measured it.** Skeleton-only actions are 0.72 macro-F1 vs 0.84 for
-  head-blurred RGB on the same 5,120 val windows. Nearly all of the gap is in people smaller than
-  100 px.
+  head-blurred RGB on the same 5,120 val windows, and **0.70 vs 0.85 on the 5,463 held-out test
+  windows**. Most of the gap is in people smaller than 100 px.
 - **Faces are cheap to remove, appearance is not.** Blurring heads costs the RGB model 0.026
   macro-F1 (P2); dropping all pixels for skeletons costs another 0.12.
-- **Combining both wins.** A fixed 50/50 fusion reaches 0.857 on val. It helps most on object transfer,
-  the class that matters for handoffs.
-- **Camera placement matters more than model choice.** At ≥ 200 px the skeleton model is within 0.08 of
-  RGB; at < 50 px it is unusable (0.24).
+- **Combining both wins.** A fixed 50/50 fusion reaches 0.857 on val and 0.870 on test (+0.017 over
+  RGB on both). It helps most on object transfer, the class that matters for handoffs.
+- **Camera placement matters more than model choice.** At ≥ 200 px the skeleton model is within 0.08
+  (val) / 0.10 (test) of RGB; at < 50 px it is unusable (0.24 val, 0.33 test, vs 0.76 for RGB).
 - **Real tracking is the bottleneck.** Real detections lose 0.24 macro-F1 compared with annotated
   boxes on the windows a track follows, and 40 % of labelled people are not detected (9 val clips).
 - **Honest status:**
   - The pipeline runs end to end at 15× real time (behaviour stage, CPU).
-  - Held-out event accuracy is pending Team 1's golden tracks.
+  - Held-out event accuracy on Team 1's golden tracks is very low: rules 1 of 11 events found, 70 false
+    alarms; the learned transformer 0 of 11, 170 false alarms. RGB fusion does not change this,
+    because actions are evidence, not triggers (`p1-golden-events.md` §3).
+  - The held-out test confirms every val ranking (P1's independent evaluation; decision 0010 is still
+    Proposed).
   - On annotation-only boxes, the engine's false alarms are real exchanges of non-bag objects, a scoping
     question for Airbus (which objects matter).
 
 ## 10. Requirement completion
 
-Status: **done** = implemented and evaluated as specified; **done (val)** = evaluated on val, test pending
-decision 0010; **partial**; **blocked** (by whom); **not done**.
+Status: **done** = implemented and evaluated as specified (test results: P1's independent run at
+`c4ac74a`, official once decision 0010 is accepted); **done (val)** = evaluated on val only; **partial**;
+**blocked** (by whom); **not done**.
 
 | Req. | Requirement | Implementation | Evidence / result | Status | Remaining |
 |---|---|---|---|---|---|
-| A1 | Pose extraction on MEVA tracks | `pose_extract.py`, `pose_migrate.py` | 27,436 train+val windows; v2 gate passed | done (val) | test poses after 0010 |
+| A1 | Pose extraction on MEVA tracks | `pose_extract.py`, `pose_migrate.py` | 27,436 train+val windows; 5,463 test windows; v2 gate passed | done | — |
 | A2 | Same pose model as Team 1 | settings from `configs/perception.yaml` | Team 1 run 133f92b: identical model and settings; detector-box shift −0.238 | done | — |
 | A3 | Keypoint model from scratch, no pixels | ST-GCN (`stgcn.py`, `train.py`) | W32 0.7235 ± 0.0031 val | done | — |
 | A4 | P2's split and classes | split v2, manifest `69ff8212…` | identical ids, labels, class order to P2 (5,120 / 5,120) | done | — |
 | A5 | Shared loader | P2's manifest read as is | separate entry points by design | done | — |
-| A6 | Test macro-F1, per class | `final_eval.py` (refuses until 0010); `test_compare.py` (confusion, CIs, size, golden overlap, shared vs full set) | — | **blocked**: 0010 Proposed; P1 and P2 approved; P3, Nour, Team 1 pending (0011 would need Nour only) | `test-poses`, `final-eval` (one scoring run) |
-| A7 | Keypoint vs RGB table | `val_compare.py` | +0.118 val gap | done (val) | test |
-| A8 | Three seeds | W32 s0–s2 | seed SD 0.0031 | done (val) | test per seed |
-| B1 | Accuracy by person size | bins fixed on train | val per bin for 3 models; Team 1 recall by height | done (val) | test per bin |
-| C1 | Late fusion | `fusion.py`; weight frozen 0.5 (`a01e56c`); per-person RGB adapter `rgb_runtime.py` | +0.017 over RGB out-of-fold; adapter parity on val: see §6a | done (val) | test (after 0010: `test-poses`, `final-eval`) |
-| C2 | Four-model table | `val_compare.py` | 3 of 4 models; P2's only VLM run is 6-class / 148 windows | **partial** | Qwen3-VL on split v2 (P2), test |
-| C3 | Privacy headline | paired bootstrap + P2's blur ablation | +0.118 (0.102–0.141), by size; blur costs 0.026 more (P2) | done (val) | test |
-| — | Blur / data-size ablation | P2's (`mariam/mvit-actions` d9c4b41) | blur: v2, 0.863 → 0.837 (one seed, reported); data size: v1 only | blur **done (P2, reported)**; data size **not done** | data-size on v2 (P2), if still wanted |
+| A6 | Test macro-F1, per class | `final_eval.py`; `test_compare.py`; independent mode `independent_eval.py`; `p1_test_report.py` | test 0.704 ± 0.009 (3 seeds), per class, confusion, CIs, size, site, golden overlap (§4b); every number recomputed from `test_probs.npz` | **done** (independent run, once, `c4ac74a`) | official status: decision 0010 |
+| A7 | Keypoint vs RGB table | `val_compare.py`, `test_compare.py` | +0.116 val, +0.149 test (means over seeds) | done | — |
+| A8 | Three seeds | W32 s0–s2 | seed SD 0.0031 val, 0.0092 test | done | — |
+| B1 | Accuracy by person size | bins fixed on train | val and test per bin for 3 models; Team 1 recall by height | done | — |
+| C1 | Late fusion | `fusion.py`; weight frozen 0.5 (`a01e56c`); per-person RGB adapter `rgb_runtime.py` | +0.017 over RGB on val (out-of-fold) and on test; adapter parity 22/22 (§6a) | done | — |
+| C2 | Four-model table | `val_compare.py`, `test_compare.py` (3 models, full split); `subset_compare.py` (all 4 on P2's balanced Qwen sample) | test, 400 windows: fusion 0.888, RGB 0.849, keypoint 0.744, Qwen3-VL 0.260 (val: 0.874, 0.860, 0.725, 0.264) | done | — |
+| C3 | Privacy headline | paired bootstrap + P2's blur ablation | +0.118 (0.102–0.141) val, +0.145 (0.121–0.177) test (s0), by size; blur costs 0.026 more (P2, val) | done | — |
+| — | Blur / data-size ablation | P2's runs; `p2_data_size.py` (P1 check) | blur: 0.863 → 0.837 (4 ep, reported); data size: 35 % → 0.800 vs 0.837 at 4 ep, Δ −0.037 (§4a) | done (val; P2's runs, one seed each) | — |
 | D1 | 7 indicators | `behavior/events/` | 4 fire on real data; all 7 on synthetic (micro F1 0.84) | done (synthetic) / partial (real) | zone files for real cameras |
 | D2 | Thresholds and zones in config | `configs/indicators.yaml`, `configs/zones/` | no thresholds in code | done | — |
 | D3 | Tracks + actions + ownership → events | `behavior/run.py` (`--rgb-scores`) | contract-valid on 9 val + 8 golden clips; RGB fusion at 0.5 on Team 1 val tracks (§6a) | done | — |
 | D4 | Evidence on every event | `Event.evidence` | W32 scores on 7/7 and 49/49 val events | done | — |
 | D5 | Rules / models on ground-truth tracks | `golden_eval.py` (`b4f53fe`) | 0/11 on MEVA boxes; 9/11 cannot be evaluated; golden B GT checked and unusable (10-s windows, no labelled event inside) | **partial**: structurally limited | whole-clip GT tracks (none exist) |
-| D6 | Event F1 on Team 1's tracks | `golden_tracks.py` (Team 1's frozen pipeline, run by P1) → `golden_eval.py --pred-tracks [--rgb-dir]` | driver, checks and Kaggle notebook ready | **blocked**: access to Team 1's two frozen weight files (Ward / Team 1) | Kaggle `golden` (~1-2 h GPU), then one run |
+| D6 | Event F1 on Team 1's tracks | Ahmad's golden tracks (verified: commit, config, both weight hashes, 8 / 8 clips, coverage) → `golden_eval.py` at `08ab1cf` → `golden_d6_analysis.py`; RGB-fused rerun at `6124df8` with Kaggle `golden`'s RGB scores (parity 22/22 on val) | rules micro F1 0.024 (1 TP, 70 FP, 10 FN); transformer 0.000 (0 TP, 170 FP); RGB-fused: identical events and P/R/F1, only evidence values change (`p1-golden-events.md` §3.4) | **done** (golden, held out, keypoint-only and RGB-fused, each run once) | — |
 | — | Throughput | `p1-throughput` | 15× real time (Team 2 stage) | done (stage only) | end-to-end is Team 1's |
 | X1 | No tuning on test/golden | guards in `final_eval.py`, `meva_events.py`, `golden_eval.py` | `eval_test: false`; golden run once, committed first | done | — |
 | X2 | Design doc + review | `p1-design-keypoint-action-model.md` | teammate comment not recorded | partial | P3 comment |
-| X3 | W&B logging | offline runs on Drive | 13 runs, not synced | partial | W&B key |
+| X3 | W&B logging | offline runs on Drive | 13 offline training runs, the same 13 on Drive `wandb/` and in `outputs/wandb-offline/`; this machine has no W&B login | partial | P1: `wandb login`, then `wandb sync` (§11) |
 | X7 | "Why" note | `behavior/actions/README.md` | — | done | — |
 | X8 | Privacy in outputs | crops never saved; no images in git | CI + decision 0003 | done | — |
 
 **Missing from P1's original responsibilities:**
 
-1. The test-split scores (A6/A8/B1/C1–C3 on test). The code is ready; the run is gated by 0010.
-2. D6 golden events on Team 1's tracks: the tracks are generated by P1 with Team 1's frozen pipeline
-   (§6a) once Team 1 shares its two weight files.
-3. Valid whole-clip ground-truth tracks for D5.
+1. Official status of the test scores. They come from P1's independent evaluation (decision 0010
+   Proposed); acceptance of 0010 by P3, Nour and Team 1 would make them official without a rerun of
+   different code.
+2. Valid whole-clip ground-truth tracks for D5.
+3. W&B sync of the offline runs (needs P1's login).
 
 Everything else is complete on val or synthetic data, with the limits above.
 
 ## 11. Reproduce
 
 Code at `hanan/p1-integration` (this commit). Data, weights and run folders are on Drive, never in git.
+Stage-by-stage guide from raw video, with the verification record: [p1-pipeline-execution-guide.md](p1-pipeline-execution-guide.md).
 
 ```bash
 uv sync --extra behavior
@@ -348,23 +554,53 @@ uv run --extra behavior python -W error::UserWarning -m behavior.run <clip>/trac
     --out-dir OUT --actions-model <W32-s0/best.pt>  # ownership: configs/ownership/pipeline.yaml
 ```
 
-**Test, after decision 0010 is Accepted:** Kaggle driver `notebooks/team2/hz-p1-kaggle.ipynb`.
+**Test, independent P1 evaluation (decision 0010 Proposed):** Kaggle driver
+`notebooks/team2/hz-p1-kaggle.ipynb`. The driver clones `BRANCH` from GitHub, so push the branch first.
 
-1. Set `BRANCH = "hanan/p1-integration"` (it contains the frozen weight `a01e56c`).
-2. Run `SEQUENCE` = `test-poses` (CPU ~1 h), then `final-eval` (GPU, minutes: scores the three seeds
-   once, then P2's delivered `test_probs.npz` alone and fused at 0.5 on the matched windows), with Kaggle
-   Secrets `RCLONE_DRIVE_TOKEN` and `DRIVE_DATA_FOLDER_ID`. P2's run folder is copied to
-   `runs/p2-rgb-actions-mariam` in the data folder (§14).
+1. Check that `BRANCH = "hanan/p1-integration"` (it holds the frozen weight `a01e56c` and the
+   independent mode).
+2. Run `SEQUENCE` = `test-poses-independent` (CPU, ~1 h).
+3. Then run `final-eval-independent` (GPU, minutes). It:
+   - re-checks the three seeds on val and scores them on test once;
+   - scores P2's `test_probs.npz` alone and fused at 0.5 on the matched windows;
+   - runs `test_compare` (shared and full set, per class, confusion, clip CIs, person size, golden
+     overlap, two figures);
+   - compares all four models on P2's balanced Qwen test sample.
+4. Results land in `results/p1-independent/<timestamp>/`, marked by `PROTOCOL_DEVIATION.json`.
+   Protocol: [p1-independent-evaluation.md](p1-independent-evaluation.md).
+5. Done once, 2026-12-14: run `20261214-075550` at `c4ac74a`. Consolidation (reads the run only):
 
-**D6, when Team 1's two weight files are in Drive `models/team1-pipeline-final/`:** `SEQUENCE = "golden"`
-(GPU, ~1-2 h: 8 clips with Team 1's pipeline, P2's RGB model per person). Then locally:
+```bash
+uv run --extra behavior python -m evaluation.team2.p1_test_report \
+    --run outputs/p1-independent/20261214-075550 --val-compare outputs/p1-val-compare/val_compare.json \
+    --val-numbers outputs/p1-final/p1_final_numbers.json --out outputs/p1-test-report \
+    --figures docs/results/figures
+```
+
+Both runs need Kaggle Secrets `RCLONE_DRIVE_TOKEN` and `DRIVE_DATA_FOLDER_ID`. After an acceptance
+of 0010 the same notebooks run as `test-poses` / `final-eval` into `results/p1-final`.
+
+**D6** (done once, 2026-12-13). Ahmad's delivery was copied to Drive `tracks/team1-golden/` and verified
+(`golden_tracks.verify_delivered`). It was then scored locally at `08ab1cf`:
 
 ```bash
 uv run --extra behavior python -W error::UserWarning -m evaluation.team2.golden_eval --truth L.jsonl \
     --clips L.jsonl.clips.txt --ann-dir ANN --out outputs/p1-golden-events-d6 \
-    --pred-tracks <Drive>/tracks/team1-pipeline-by-p1/20261212-133f92b/golden \
-    --actions-model <W32-s0/best.pt> --rgb-dir <Drive>/results/p1-rgb-runtime/golden
+    --pred-tracks <Drive>/tracks/team1-golden --actions-model <W32-s0/best.pt>
+uv run --extra behavior python -m evaluation.team2.golden_d6_analysis --d6 outputs/p1-golden-events-d6 \
+    --d5 outputs/p1-golden-events --truth L.jsonl --tracks <Drive>/tracks/team1-golden \
+    --out outputs/p1-golden-events-d6/analysis.json --figure docs/results/figures/p1_golden_d6.png
 ```
+
+**W&B** (once, by P1, after `wandb login`), PowerShell:
+`Get-ChildItem outputs\wandb-offline -Directory | ForEach-Object { .venv\Scripts\wandb sync -p faceblind-va $_.FullName }`
+
+**RGB evidence** (GPU). In `hz-p1-kaggle.ipynb` set `SEQUENCE = "golden"`, then GPU T4 x1, Internet on,
+the same two Secrets, and Save & Run All (about 1–1.5 h).
+- The notebook re-verifies the delivered tracks and checks adapter parity on one val video.
+- It then writes `results/p1-rgb-runtime/golden/<clip>/rgb_scores.jsonl` to Drive.
+- Then run once locally with `--rgb-dir <Drive>/results/p1-rgb-runtime/golden --out
+  outputs/p1-golden-events-d6-rgb` (`p1-golden-events.md` §3.4).
 
 ## 12. Figures
 
@@ -378,10 +614,17 @@ uv run --extra behavior python -W error::UserWarning -m evaluation.team2.golden_
 | `p1_fusion_weight_sensitivity.png` | fusion weight curve, frozen 0.5 | val |
 | `detector_box_shift.png`, `team1_person_recall_by_height.png` | Team 1 tracks vs MEVA boxes | val, 9 clips |
 | `p1_golden_d5.png` | golden D5, evaluability | golden (held out) |
+| `p1_golden_d6.png` | golden D6 on Team 1 tracks, D5 → D6 false positives | golden (held out) |
 | `p1_throughput.png` | behaviour-stage speed | G331 val clip |
+| `p2_data_size_ablation.png` | 35 % vs 100 % train (4 epochs), learning curves and intervals | val (P2's runs) |
+| `p1_test_confusion.png`, `p1_test_models.png` | test confusions (3 models, W32-s0) and test macro-F1 | test (Kaggle run) |
+| `p1_test_vs_val_models.png` | val vs test per model, per seed, clip CIs | val, test |
+| `p1_test_paired_differences.png` | paired differences, val vs test, per seed | val, test |
+| `p1_test_by_height.png` | 3 models by person height | test |
 | `p1_system_architecture.png` | the integrated pipeline | — |
 
-The figures were generated by `evaluation/team2/p1_final_figures.py`, `val_compare.py`,
+The figures were generated by `evaluation/team2/p1_final_figures.py`, `p1_test_report.py`,
+`test_compare.py`, `val_compare.py`,
 `track_shift.py` and `study_report.py`, together with their numbers (`p1_final_numbers.json`). This
 repository keeps PNGs out of git (CI and decision 0003): copies are in `docs/results/figures/` on disk and
 on Drive `results/p1-figures/`. The team2 repository commits the charts its own code draws (its decision
@@ -395,7 +638,7 @@ decision on data, splits and held-out use, and reviewed the changes. All experim
 project's data, and every reported number was recomputed from saved predictions or run outputs, not
 generated by the assistant. Commits are authored by the student.
 
-## 14. Inputs inventory (Drive and repository, checked 2026-12-13 15:30; updated 18:50)
+## 14. Inputs inventory (Drive and repository, checked 2026-12-13 15:30; updated 21:00)
 
 Drive searched by modification date (everything changed by others since 2026-12-12), by name
 (`test_probs`, `qwen`, `golden`, `ablation`, `blur`, `per_person`, `rgb_scores`, `mvit`) and by listing
@@ -410,12 +653,12 @@ the shared folders recursively. Repository: `git fetch --all`, every branch upda
 | RGB val probabilities | shared `p2-rgb-actions-mariam/` | 12-13 11:14 | `val_probs.npz` (5,120), `metrics.json`, `history.csv`, `best.pt` | available, verified (0.8398 recomputed) |
 | RGB test probabilities | shared `p2-rgb-actions-mariam/` | 12-13 18:26 | `test_probs.npz` (sha256 `0824769e…`), `test_metrics.json` (`8564d5bb…`) | available, **verified without reading any score**: 5,463 unique ids = every test window of manifest v2 (`69ff8212…`), none in train/val, labels equal the manifest's, P1's class order, rows finite and summing to 1; same checkpoint as val (`best.pt` md5 unchanged, epoch 7, val 0.8398). Scored by P2 at 18:26, after her approval of 0010 (18:02) but **before 0010 was Accepted**; no commit hash recorded. Copied (not moved) to `faceblind-va-p1/data/runs/p2-rgb-actions-mariam/` for `final-eval`; md5 identical |
 | RGB per-person temporal scores | `behavior/actions/rgb_runtime.py` (P1, 12-13) | 12-13 | adapter around P2's frozen checkpoint (§6a) | **done (val)**: parity 22/22 on val |
-| Qwen3-VL | `p2-mvit-actions.md` (branch) | 12-13 | 0.26 on an earlier 6-class split, 148 windows; no outputs | **incompatible** |
+| Qwen3-VL | shared `p2-rgb-actions-mariam/qwen3vl-v2-bal50/` | 12-13 20:51 | Qwen3-VL-4B zero-shot, 8 frames, Team 1 blur; 400 val + 400 test windows (50 per class): probs, predictions CSV, metrics | available, **verified**: ids in the right split of manifest v2, labels equal, P1 class order, CSV = argmax 800/800; val 0.2643 reproduced. Copied to `faceblind-va-p1/data/runs/p2-rgb-actions-mariam/qwen3vl-v2-bal50/` |
 | Blur ablation v2 | `p2-mvit-actions.md` @ d9c4b41 | 12-13 13:45 | 0.863 (no blur) vs 0.837 (blur), 4 epochs, one seed | available, reported; unblurred outputs not shared, so not recomputed |
-| Data-size ablation v2 | — | — | only v1 (35 % of train) | **missing** |
+| Data-size ablation v2 | shared `p2-rgb-actions-mariam/35pct-4ep/` | 12-13 20:29 | `val_probs.npz`, `metrics.json`, `history.csv` (35 %, 4 epochs, blur, seed 0) | available, **verified** (§4a); 0.8001 recomputed. Copied to `faceblind-va-p1/data/runs/p2-rgb-actions-mariam/35pct-4ep/`. The 100 %, 4-epoch arm's predictions were not shared |
 | P2 training provenance | `mariam/mvit-actions` | 12-13 | `mvit_train.py` blob 7c0947d, history matches doc | available; no commit hash in `metrics.json` |
 | P3 ownership model | `faceblind-va/runs/ownership/ownership_models/transformer-s0/` | 12-12 10:05 | unchanged | available, verified (sha256 `cc3e8fd1…`) |
-| Decision 0010 | `docs/decisions/0010-…` on `origin/main`; P2's approval on `origin/mariam/approve-0010` (8ad336b, 18:02, not merged) | 12-13 | Proposed; P1 and P2 approved | **pending** (P3, Nour, Team 1); amendment 0011 would need Nour only |
+| Decision 0010 | `docs/decisions/0010-…`; P2's approval commit 8ad336b merged locally (8d7ef02) | 12-13 | Proposed; P1 and P2 approved | **pending** (P3, Nour, Team 1); 0011 Proposed (needs P2 and Nour). Test runs in P1's documented independent mode |
 | Other branches | `rozan/small-head-blur` (Team 1 blur docs), `mariam/team2-golden-events` (3f98747, unchanged) | 12-13 | no effect on P1 inputs | — |
 
 Nothing needed is inaccessible: every folder above listed without permission errors.

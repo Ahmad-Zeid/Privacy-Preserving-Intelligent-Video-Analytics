@@ -27,7 +27,11 @@ p2_runs:
   # epoch 7, val macro-F1 0.8398 recomputed here). Add it to $DATA_ROOT/runs/ as this name (Drive
   # shortcut). Delivered 2026-12-13: val_probs.npz only; test_probs.npz still missing.
   mvitv2_s: runs/p2-rgb-actions-mariam
-  qwen3_vl: null # not delivered
+  qwen3_vl: null # full test not run (P2 scored a balanced sample instead: qwen_subset below)
+# P2's Qwen3-VL-4B zero-shot on a class-balanced sample (50 per class, 400 val + 400 test windows of
+# manifest v2, Team 1 blur, 8 frames; delivered 2026-12-13 20:51). All four models are compared on
+# exactly these windows (behavior/actions/subset_compare.py); never mixed with full-test numbers.
+qwen_subset: runs/p2-rgb-actions-mariam/qwen3vl-v2-bal50
 # Decision 0010 rule 1: the fusion weight is chosen on val and committed before test poses are
 # extracted. Run SEQUENCE fusion (val check only, no test), paste the block it prints here, commit.
 # test-poses, final-eval and fusion on test refuse while this is null.
@@ -40,3 +44,9 @@ frozen_fusion_weights:
     W32-s1: 0.5
     W32-s2: 0.5
 out_dir: results/p1-final # one subfolder per launch
+# P1's independent evaluation (behavior/actions/independent_eval.py): the same frozen protocol run
+# while 0010 is still Proposed, as a documented deviation. Only with P1_EVAL_MODE=independent
+# (Kaggle sequences test-poses-independent, final-eval-independent). Never written to out_dir above.
+independent:
+  protocol: docs/results/p1-independent-evaluation.md
+  out_dir: results/p1-independent
