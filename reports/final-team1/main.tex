@@ -1,0 +1,663 @@
+% =====================================================================
+%  CMPS 364 - Final Project Report, Team 1 (Video AI & System Integration)
+%  Built on the course template (CMPS364-Report-Template): layout unchanged.
+%  Compile: Overleaf (pdfLaTeX + BibTeX), or `tectonic -X compile main.tex`.
+%  Page limit: 8 pages, excluding references and appendices.
+%  Open items are red \todo{...} marks: search for "\todo", replace the
+%  mark with your text, and keep the page count at 8 or below.
+%  Figures are drawn in TikZ/pgfplots: no image files (the repository's
+%  CI refuses images, and video frames never go into git).
+% =====================================================================
+\documentclass[10pt,a4paper,twocolumn]{article}
+
+% ---------- Layout (do not modify) ----------
+\usepackage[a4paper,top=2.2cm,bottom=2.5cm,left=1.8cm,right=1.8cm,columnsep=0.8cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{times}
+\usepackage{microtype}
+\usepackage{titlesec}
+\titleformat{\section}{\normalfont\large\bfseries}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{1.2ex plus .4ex}{0.8ex}
+\titlespacing*{\subsection}{0pt}{1.0ex plus .3ex}{0.5ex}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small CMPS 364 -- Deep Learning -- Final Project Report}
+\fancyhead[R]{\small American University of Beirut}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ---------- Useful packages ----------
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=*}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage{url}
+
+% ---------- Added for this report ----------
+\usepackage{tabularx}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\newcommand{\todo}[1]{\textcolor{red}{\textbf{[#1]}}}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+% ---------- Title information ----------
+\newcommand{\projecttitle}{Face-Blind Perception for Unattended-Object Analytics:\\Label-Efficient Detection, Head Blurring and Appearance-Aware Tracking}
+\newcommand{\projectgroup}{Airbus industry project, Team 1 (Video AI \& System Integration)}
+\newcommand{\repolink}{\url{https://github.com/Ahmad-Zeid/Privacy-Preserving-Intelligent-Video-Analytics}}
+
+\title{\vspace{-0.6cm}\Large\bfseries \projecttitle}
+\author{
+  Ward Hashish \quad Nour Sakr \quad Rozan Wehbe \quad Ahmad Zeid\\[2pt]
+  {\small Department of Computer Science, American University of Beirut}\\
+  {\small \projectgroup}\\
+  {\small Code: \repolink}
+}
+\date{}
+
+\begin{document}
+
+\maketitle
+\thispagestyle{fancy}
+
+% =====================================================================
+\begin{abstract}
+Airports and factories want cameras to flag an unattended bag, a handoff or an object taken by
+someone else, but they cannot run facial recognition on staff and travellers. We build the perception
+half of such a system for Airbus: from a recorded clip it produces tracks of every person and bag in
+which no downstream model ever sees a face. Heads are blurred right after detection, re-identification
+uses body and clothing only, and identities never leave the video. Our question is how few human
+labels and how little identity information good tracks need.
+
+An RF-DETR detector distilled from SAM~3 pseudo-labels, with no human training labels, raises
+mean AP on our hand-labeled test frames from 0.437 to 0.521 (+0.085, 95\% bootstrap interval
+$+0.034$ to $+0.131$). With it, the share of heads left visible falls from 28.9\% to 7.5\%. A DINOv2
+transformer fine-tuned on head-blurred MEVID crops re-identifies people at 20.6 mAP and 47.5\%
+rank-1. That beats a CNN trained the same way (16.7, 39.6\%) and frozen DINOv2 (2.7). Our tracker
+reaches 91.6 IDF1 for people and 74.3 for bags on held-out MEVA windows, up from 86.5 and 4.0 for
+plain ByteTrack. After two simulated 10-second camera outages, bag IDF1 is 64.2 against 26.4.
+Appearance-based stitching keeps one ID for a bag owner who leaves and comes back, which removes a
+false ``abandoned'' alert in our demonstration clip.
+\end{abstract}
+
+% =====================================================================
+\section{Introduction}
+Airbus asked for a proof of concept that turns recorded CCTV into an \emph{ownership timeline} (who
+owns which object, and whether it is carried, attended, unattended or abandoned) and an \emph{event
+list}: unattended or abandoned object, handoff, object taken by a non-owner, object left in a zone,
+restricted-zone entry and loitering. The constraint is strict: \textbf{no facial recognition}. Faces
+are personal data, and a system that could recognise employees would not be acceptable on a factory
+floor. Our project therefore removes identity at the source. Heads are blurred before any model after
+the detector sees a frame. No face features, demographics or appearance attributes are computed. A
+track ID lives inside one video and is never linked across videos or days.
+
+The work is split between two teams that meet at a file contract. Team~1 (this report) turns video
+into \texttt{tracks.jsonl}: per frame, every person and bag with a box, a class, a track ID and body
+keypoints. Team~2 turns these tracks into ownership and events. Everything Team~2 can detect depends
+on Team~1's tracks. If a bag is missed or its owner changes ID, the event is lost or a false alert
+appears. Removing identity makes this harder in two ways. Labels are costly in surveillance footage,
+and a person who leaves and comes back must be recognised from blurred body crops alone.
+
+\textbf{Research question.} \emph{How little human labeling, and how little identity information, does it
+take to get reliable tracks in a new scene?} We answer it with four components. Each is a trained
+model compared with a baseline on held-out data.
+
+Our main contributions are:
+\begin{itemize}
+  \item \textbf{Label-efficient detection:} RF-DETR-M fine-tuned on SAM~3 pseudo-labels, with no
+  human training labels, beats the COCO model on a hand-labeled test set. We also compare three
+  active-learning strategies for choosing frames to correct by hand.
+  \item \textbf{Measured privacy:} head blur driven by pose keypoints, with a missed-head rate on
+  750 hand-labeled people. The rate falls from 28.9\% to 7.5\%, and detection recall turns out to be
+  the main lever.
+  \item \textbf{Face-free re-ID:} on head-blurred crops, a fine-tuned vision transformer (DINOv2)
+  beats a CNN made for re-ID (OSNet). We also measure what blurring costs.
+  \item \textbf{Appearance-aware tracking:} ByteTrack with per-class settings, offline tracklet
+  stitching with a crowd-adaptive margin, and repairs for ID jumps, ghost tracks, duplicate bodies,
+  returning people and interrupted bags. We score it on a hand-labeled tracking set, in a simulated
+  outage test and on demonstration clips.
+\end{itemize}
+The system runs end to end, from an uploaded clip to a blurred, annotated video, on AWS and on a laptop.
+
+% =====================================================================
+\section{Related Work}
+\textbf{Abandoned-object detection.} Classical systems find static foreground blobs by background
+subtraction and then check whether a person stays near them~\cite{tian2011abandoned,lin2015aboda}.
+Benchmarks such as PETS~2006~\cite{ferryman2006pets} and ABODA~\cite{lin2015aboda} are short and
+staged. These methods assume a fixed camera and do not know \emph{whose} object it is. We instead
+detect and track bags and people explicitly, which gives an owner to hand to the event engine.
+
+\textbf{Detection and label efficiency.} DETR~\cite{carion2020detr} and real-time successors such as
+RT-DETR~\cite{zhao2024rtdetr} and RF-DETR~\cite{robinson2025rfdetr} remove anchors and hand-made
+post-processing. We use RF-DETR because its N--L sizes are Apache-2.0-licensed (the popular YOLO
+releases are AGPL). Training a small student on the outputs of a large teacher is knowledge
+distillation~\cite{hinton2015distilling}, and on unlabeled images it becomes
+self-training~\cite{xie2020noisystudent}. Our teacher is SAM~3~\cite{carion2025sam3}, an
+open-vocabulary segmenter prompted with class names. Active learning~\cite{settles2009active} picks
+the most useful frames to label, for example by uncertainty~\cite{lewis1994sequential}, disagreement
+between models~\cite{seung1992qbc} or diversity~\cite{sener2018coreset}. We use a teacher--student
+disagreement criterion and test it in a deployment-like setting: 20 frames per round, one per clip.
+
+\textbf{Privacy-preserving vision.} Face blurring at scale~\cite{frome2009streetview} and generative
+face replacement~\cite{hukkelas2019deepprivacy} protect identity in released images. Learned
+anonymisers trade privacy against downstream accuracy~\cite{ren2018anonymize,dave2022spact}.
+These works report the downstream accuracy but rarely report how often a face slips through. We
+blur with a pose-based head box, because faces in CCTV are often too small or turned away for a
+face detector. We measure the share of hand-labeled people whose head stays visible, and the
+accuracy that re-ID loses because of the blur.
+
+\textbf{Person re-identification.} Deep re-ID~\cite{ye2022reidsurvey} matches people across
+cameras with CNNs such as OSNet~\cite{zhou2019osnet} or transformers such as
+TransReID~\cite{he2021transreid}. MEVID~\cite{davila2023mevid} shows that outfit changes remain
+largely unsolved. Self-supervised DINOv2~\cite{oquab2024dinov2} features transfer well to many
+tasks. We test whether they transfer to re-ID without faces and find that they do not unless
+fine-tuned. Unlike most re-ID work, we deliberately restrict matching to one video and one outfit.
+
+\textbf{Multi-object tracking.} SORT~\cite{bewley2016sort} and ByteTrack~\cite{zhang2022bytetrack}
+associate boxes by motion. DeepSORT~\cite{wojke2017deepsort}, BoT-SORT~\cite{aharon2022botsort} and
+StrongSORT~\cite{du2023strongsort} add appearance online, and StrongSORT also links tracklets offline.
+These methods tune one confidence threshold for people on MOT benchmarks. Our scene has tiny
+low-confidence bags next to people, and an ID error matters only if it changes an event. We therefore
+give each class group its own settings, and our offline stitching bar rises by itself in crowds of
+similar-looking blurred people. We also judge tracker changes by their effect on events, not only
+by IDF1~\cite{ristani2016idf1} and HOTA~\cite{luiten2021hota}.
+
+% =====================================================================
+\section{Methodology}
+
+\subsection{Data}
+\label{sec:data}
+We use only public data collected with consent; no staged footage was recorded.
+\textbf{MEVA}~\cite{corona2021meva} (CC~BY~4.0) has five-minute clips from a school, a bus stop and a
+hospital. We split the 584 clips we use \emph{by date and hour}, so cameras that film the same moment
+fall in the same split: 324 train, 149 validation and 111 test clips. The training code refuses test
+clips. \textbf{MEVID}~\cite{davila2023mevid} (CC~BY~4.0) provides re-ID tracklets cut from MEVA. Train
+has 104 people and 6,338 tracklets, and test has 54 other people with 316 query tracklets. Licenses
+excluded Market-1501, MSMT17 and DukeMTMC. We built two hand-labeled \textbf{golden test sets} from
+test clips only, sampled with a fixed seed and never used for training or model selection:
+\begin{itemize}
+  \item \textbf{Golden A} (detection, head blur): 100 frames, one per test clip, stratified by site.
+  It has 750 people and hand-corrected boxes for person, backpack, handbag and suitcase, plus 103
+  ignore regions.
+  \item \textbf{Golden B} (tracking): 6 windows of 10\,s (3 school, 2 bus, 1 hospital) labeled at
+  5\,fps with identities. It has 25 people (1,040 boxes) and 18 bags (761 boxes, in 4 windows).
+\end{itemize}
+Two longer clips serve as checked case studies without identity labels. G331 (bus stop) is a woman
+who leaves her bag and returns, and G423 is a crowded school hallway. Both are outside the golden sets.
+
+\subsection{Pipeline}
+Figure~\ref{fig:pipeline} shows the fixed order: decode at 10\,fps, detect, estimate pose, blur heads,
+then track and re-identify. Every model after the blur sees only blurred pixels, and the order is
+enforced in code.
+
+\begin{figure*}[t]
+  \centering
+  \begin{tikzpicture}[
+      node distance=0.24cm,
+      box/.style={draw, rounded corners=2pt, align=center, font=\small, minimum height=1.05cm, inner sep=2pt},
+      io/.style={box, fill=black!6},
+      arr/.style={-{Latex[length=2mm]}, thick}]
+    \node[io]  (v)   {Video clip\\\footnotesize decoded at 10\,fps};
+    \node[box, right=of v]   (d) {Detect\\\footnotesize RF-DETR-M\\\footnotesize (SAM~3-distilled)};
+    \node[box, right=of d]   (p) {Body keypoints\\\footnotesize RTMPose-m};
+    \node[box, right=of p, fill=red!10] (b) {Blur heads\\\footnotesize pose head box\\\footnotesize + small-person rule};
+    \node[box, right=of b]   (t) {Track\\\footnotesize ByteTrack per\\\footnotesize class group};
+    \node[box, right=of t]   (s) {Repair IDs (offline)\\\footnotesize DINOv2 stitching, split,\\\footnotesize ghosts, bag continuity};
+    \node[io,  right=of s]   (o) {\texttt{tracks.jsonl}\\\footnotesize $\rightarrow$ Team~2};
+    \foreach \a/\b in {v/d, d/p, p/b, b/t, t/s, s/o} \draw[arr] (\a) -- (\b);
+    \draw[decorate, thick, red!60!black] ($(b.south west)+(0,-0.15)$) -- ($(o.south east)+(0,-0.15)$)
+      node[midway, below, font=\footnotesize, text=red!60!black] {only head-blurred pixels from here on};
+  \end{tikzpicture}
+  \caption{Team~1 pipeline. Each box is a separately trained or chosen model; the output file is the
+  contract with Team~2, who build ownership and events on it. The same code runs as one API call on
+  AWS (upload a clip, receive the blurred annotated video and the three JSONL files) and on a laptop.}
+  \label{fig:pipeline}
+\end{figure*}
+
+\subsection{Detection: distillation from SAM~3 and active learning}
+The detector finds people and three bag classes (backpack, handbag, suitcase). Bags in MEVA are tiny,
+with a median of 13--15\,px at model resolution, and the COCO detector sees them only at 10--30\%
+confidence. We compare three \emph{training regimes} on the same golden~A test.
+(1)~\textbf{COCO RF-DETR-M}, no training: the baseline.
+(2)~\textbf{Distillation, no human labels}: SAM~3 labels one frame every 5\,s of each training clip
+(every 20\,s for validation and test). It is prompted with 13 object names, keeps boxes with score
+$\geq 0.5$ and removes duplicate boxes at IoU $\geq 0.7$. Briefcases and shopping bags map to handbag.
+RF-DETR-M is fine-tuned on these labels at 704\,px. Rationale: SAM~3 is too slow for a pipeline but
+good enough to teach a fast student on in-domain frames. Each class starts from its own COCO
+classifier row, so nothing is learned from scratch.
+(3)~\textbf{Active learning, human-corrected frames}: a fixed pool of SAM~3-labeled training frames
+from which a strategy picks 20 frames per round for 3 rounds (at most one per clip). Humans correct
+the frames in CVAT, and we log the minutes spent. The strategies are \emph{random}, \emph{least
+confident} (frames whose RF-DETR scores are closest to 0.5) and \emph{teacher--student
+disagreement} (frames where SAM~3's and RF-DETR's boxes do not match). A \emph{control} trains on
+random's frames with raw SAM~3 labels, which isolates the value of the human correction. Each point
+is trained with 3 seeds.
+
+\subsection{Privacy: head blur}
+RTMPose-m~\cite{jiang2023rtmpose} (body-7 weights, $256{\times}192$) finds the head keypoints (nose,
+eyes, ears) of each detected person. The head box is the larger of $1.3\times$ the shoulder width,
+$2.5\times$ the spread of the head joints and $0.15\times$ the person height. We blur it in place: the
+head is pixelated to $4{\times}4$ blocks, then blurred with a Gaussian ($\sigma=6$). If no head joint
+passes the 0.3 confidence bar, we blur the top 30\% of the box instead. Our missed-head analysis
+showed that the pose model often puts head joints in the wrong place on small people. For a person
+box under 100\,px tall (head under about 15\,px), we therefore blur the union of the pose head box and
+the top 30\% of the box. We chose pose over a face detector because CCTV faces are small, turned
+away or hidden, while the body is still visible. The detector threshold is a low 0.2, so weak boxes
+are blurred too.
+
+\subsection{Face-free re-identification}
+Re-ID turns a blurred person crop into a vector (an \emph{embedding}) so that crops of the same
+person lie close together. We compare a CNN made for re-ID, \textbf{OSNet}~\cite{zhou2019osnet}
+(ImageNet start, all layers trained, $256{\times}128$), with a general vision transformer,
+\textbf{DINOv2 ViT-S/14}~\cite{oquab2024dinov2} (last 4 of 12 blocks trained, 7.1M of 22.1M parameters,
+$252{\times}126$), frozen and fine-tuned. Both use the same loop: softmax identity loss with label
+smoothing 0.1~\cite{szegedy2016inception}, batches of 16 people $\times$ 4 tracklets, 8 frames
+averaged per tracklet, 2 warm-up epochs and a cosine schedule, 12 epochs, seed 0. During training and
+test the top 25\% of every crop is blurred with the pipeline's own blur. Rationale: a transformer
+pretrained without labels might hold body-shape and clothing cues that a CNN must learn from
+scratch. Training only the last blocks keeps those cues and fits on a free T4 GPU.
+
+\subsection{Tracking with re-ID}
+\label{sec:tracker}
+\textbf{Online.} ByteTrack~\cite{zhang2022bytetrack} runs once per class group (people, bags), so a
+person box can never continue a bag's track. People use a 0.5 bar to start a track and remember lost
+tracks for 3\,s. Bags get their own settings. A track may start at the detector's own 0.2 threshold,
+because bags are seen weakly. A new bag needs 5 sightings (0.5\,s) before it gets an ID. Two bag boxes
+overlapping at IoU $\geq 0.5$ are one bag (the detector often boxes one bag as both handbag and
+suitcase), while people keep 0.9 because people really overlap in crowds.
+
+\textbf{Offline repairs.} The input is a recorded clip, so after the last frame we can repair IDs
+using the whole clip. \emph{Stitching} joins the pieces of one person. Each piece $A$ gets $f_A$, the
+mean fine-tuned-DINOv2 embedding of its sampled crops that are not cut by the frame edge, and
+$s(A,B)=\cos(f_A,f_B)$. Piece $A$ joins a later piece $B$ if they are never on screen together, $B$
+starts within 60\,s of $A$'s end, and
+\begin{equation}
+  s(A,B) \geq 0.75 \quad\text{and}\quad s(A,B) - \max(m_A, m_B) \geq 0.20,
+  \label{eq:stitch}
+\end{equation}
+where $m_X$ is the highest similarity of $X$ to any piece on screen at the same time as $X$, that is,
+to someone it surely is not. The margin makes the bar rise by itself in crowds of similar blurred people.
+We decide on whole pieces because an online re-linker, which decides once on a new ID's first crop,
+missed returning people whose first crop was cut by the frame edge. We added four rule-based repairs
+after errors we found in end-to-end runs, using fixed values rather than values tuned on the test sets:
+\begin{itemize}
+  \item \emph{Split and near-join.} We cut a piece where the mean look of 6 crops before and after
+  drops below 0.3, which catches an ID that jumped to another person. A piece that starts $\leq 3$\,s
+  after, and within half a body height of, where another ended is joined at similarity
+  $\geq 0.5$ (sitting down or passing a pillar).
+  \item \emph{Ghosts and duplicates.} A person ID seen for under 0.5\,s in the whole clip is removed,
+  since the shortest event timer is 10\,s. A weaker person ID whose body keypoints match the same
+  stronger person on every sighting is a duplicate box on one body, and it is dropped.
+  \item \emph{Returning people.} Consecutive pieces of a return sequence are joined first. A longer
+  gap at the same place is joined only if both halves of each piece prefer both halves of the other
+  over every competing ID, so several head-blurred views must agree.
+  \item \emph{Bag continuity.} The 5-sighting wait used to drop a bag's first boxes; up to 4 are now
+  restored when each has a unique match in both directions. Stationary bag pieces of the same class
+  are joined across gaps of up to 15\,s only with a stable position, a strong sighting on each side
+  and no other bag at that spot.
+\end{itemize}
+
+% =====================================================================
+\section{Experiments}
+
+\subsection{Experimental Setup}
+\textbf{Detection.} Regime~2: 19,662 training and 2,316 validation pseudo-labeled frames, RF-DETR~1.12
+Medium at 704\,px, AdamW with learning rate $10^{-4}$ (encoder $1.5{\times}10^{-4}$), 1 warm-up epoch,
+cosine schedule, 16 images per update, EMA weights. Training had a 40-epoch budget and stopped early
+after 16 epochs, with patience 10 on validation AP against the SAM~3 labels. Regime~3: frozen encoder,
+10 epochs, final EMA weights (never best-on-validation). 40\% of frames are degraded to look like a
+poor camera. Seed 0 picks the next round's frames. The metric is COCO mAP@[.5:.95] on golden~A,
+reported on clean frames and on the same frames degraded. The 95\% interval of a gain is a bootstrap
+over test videos~\cite{efron1993bootstrap}.
+
+\textbf{Privacy.} No head boxes were drawn by hand, so each golden~A head is approximated by the top
+15\% of its person box. A head counts as hidden when $\geq 50\%$ of its area is blurred, and we also
+report a strict $\geq 80\%$ rule. The 95\% intervals are Wilson intervals~\cite{wilson1927}.
+
+\textbf{Re-ID.} MEVID protocol with same-camera matches ignored. We report mAP and rank-1 over all
+queries and split by same and changed outfit. Training ran on a free Colab T4. DINOv2 used learning
+rate $3.5{\times}10^{-5}$ for the pretrained blocks and $3.5{\times}10^{-4}$ for the new classifier,
+which equals OSNet's rate.
+
+\textbf{Tracking.} The real pipeline runs once per golden~B window at its own 10\,fps on the original
+video, and every tracker version then runs on the same detections. We score only the 50 labeled frames
+per window, in their own pixels, with \texttt{trackers.eval} (equivalent to TrackEval). IDF1 is the
+share of boxes given the right identity~\cite{ristani2016idf1}. HOTA combines detection and
+association~\cite{luiten2021hota}. Inference is deterministic, so we use one seed. Golden~B's windows
+are too short for anyone to leave and return. We therefore add a \textbf{simulated outage} test: two
+10-second stretches of empty input, at one third and two thirds of each window, scored on the same
+labeled frames. Runs log commit, configuration, data version, weight hashes and metrics to W\&B.
+
+\subsection{Baselines}
+Each component has the natural baseline for its question. Detection: the off-the-shelf COCO RF-DETR-M,
+and for active learning the random strategy and the raw-label control. Re-ID: untrained models
+(ImageNet OSNet, frozen DINOv2) show what pretraining alone gives, and OSNet with heads visible prices
+the blur. Tracking: plain ByteTrack with one 0.5 bar, as most trackers ship, and each tracker repair
+added one at a time.
+
+\subsection{Results}
+\textbf{Detection.} Distillation beats COCO on golden~A without any human training label
+(Table~\ref{tab:det}). Every class improves, most of all backpacks (AP50 0.48 to 0.68). The interval
+of the overall gain excludes zero on clean and on degraded frames.
+
+\begin{table}[t]
+  \centering\footnotesize
+  \caption{Detection on golden~A (100 held-out frames). AP@[.5:.95]; 95\% bootstrap interval of the
+  gain over test videos. ``Degraded'': the same frames with simulated camera damage.}
+  \label{tab:det}
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{lccc}
+    \toprule
+    \textbf{Class} & \textbf{COCO} & \textbf{Distilled} & \textbf{AP50: COCO $\to$ ours} \\
+    \midrule
+    Person   & 0.532 & \textbf{0.642} & 0.83 $\to$ \textbf{0.92} \\
+    Backpack & 0.329 & \textbf{0.504} & 0.48 $\to$ \textbf{0.68} \\
+    Handbag  & 0.343 & \textbf{0.387} & 0.51 $\to$ \textbf{0.57} \\
+    Suitcase & 0.542 & \textbf{0.551} & 0.68 $\to$ \textbf{0.75} \\
+    \midrule
+    Mean, clean    & 0.437 & \textbf{0.521} & gain +0.085 [0.034, 0.131] \\
+    Mean, degraded & \multicolumn{2}{c}{--} & gain +0.097 [0.043, 0.154] \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{Active learning.} \todo{Nour: mAP on golden A vs.\ number of corrected frames (20/40/60) for
+random, least-confident, disagreement and the raw-label control, mean $\pm$ std over 3 seeds;
+labeling minutes per round; the three comparisons against random with their intervals. Results are
+in Drive \texttt{runs/al-v1/analysis/}; one table or one pgfplots figure, about 8 lines of text.}
+
+\textbf{Privacy.} Table~\ref{tab:blur} shows the missed-head rate. The small-person rule cuts misses
+among detected people from 11.6\% to 7.4\%. The fine-tuned detector finds 704 of 750 people instead
+of 544, so the share of \emph{all} heads left visible drops from about 1 in 3.5 to about 1 in 13.
+
+\begin{table}[t]
+  \centering\footnotesize
+  \caption{Heads left visible on golden~A (750 people; 95\% Wilson interval). ``Found'': people the
+  detector boxed (IoU $\geq 0.5$).}
+  \label{tab:blur}
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{lccc}
+    \toprule
+    & \textbf{COCO} & \textbf{+ small rule} & \textbf{Fine-tuned det.} \\
+    \midrule
+    All people, $\geq$50\% rule & 28.9\% & 25.5\% & \textbf{7.5\%} (5.8--9.6) \\
+    All people, $\geq$80\% rule & 51.2\% & 35.7\% & \textbf{18.0\%} (15.4--20.9) \\
+    Found people, $\geq$50\% rule & 11.6\% & 7.4\% & \textbf{5.7\%} \\
+    People found & 544 & 544 & \textbf{704} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{Re-ID.} Table~\ref{tab:reid}. Untrained features are near chance. Fine-tuning gives
+$\times 6$ (OSNet) and $\times 7.6$ (DINOv2). With heads blurred, DINOv2 beats OSNet by 3.9 mAP and
+7.9 rank-1 points, and its blurred rank-1 (47.5\%) passes OSNet's with heads visible (45.9\%).
+Blurring costs OSNet 7.4 mAP. Changed-outfit matching stays at 2--5\% mAP for every model.
+
+\begin{table}[t]
+  \centering\footnotesize
+  \caption{Re-ID on MEVID test (\%, one seed). SO/CO: same-/changed-outfit mAP.}
+  \label{tab:reid}
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{llcccc}
+    \toprule
+    \textbf{Model} & \textbf{Heads} & \textbf{mAP} & \textbf{R-1} & \textbf{SO} & \textbf{CO} \\
+    \midrule
+    OSNet, ImageNet only & visible & 4.0 & 10.4 & 5.8 & 1.1 \\
+    DINOv2, frozen & blurred & 2.7 & 5.1 & 3.3 & 1.1 \\
+    OSNet, fine-tuned & visible & 24.1 & 45.9 & 33.3 & 5.3 \\
+    OSNet, fine-tuned & blurred & 16.7 & 39.6 & 24.7 & 2.0 \\
+    \textbf{DINOv2, fine-tuned} & \textbf{blurred} & \textbf{20.6} & \textbf{47.5} & \textbf{29.9} & 2.8 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{Tracking.} Table~\ref{tab:track} adds one change at a time. Per-class bag settings raise bag
+IDF1 from 4.0 to 37.5. The distilled detector then nearly doubles it again (72.8) and raises person
+IDF1 to 91.6. Bag continuity recovers 21 more matched bag boxes (IDF1 74.3) at the cost of 5 more
+false positives. Person scores and ID switches stay the same. Under simulated outages
+(Table~\ref{tab:outage}), the final tracker keeps far more bag identities (IDF1 64.2 against 26.4,
+switches 10 against 26) and slightly more person identities (switches 16 against 18).
+
+\begin{table}[t]
+  \centering\footnotesize
+  \caption{Tracking ablation on golden~B (6 windows, 300 scored frames). IDF1/HOTA in \%; IDs: ID
+  switches. Rows 1--4 use the COCO detector; stitching changes nothing on golden~B (see text).}
+  \label{tab:track}
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{lccccc}
+    \toprule
+    & \multicolumn{2}{c}{\textbf{People}} & \multicolumn{3}{c}{\textbf{Bags}} \\
+    \cmidrule(lr){2-3}\cmidrule(lr){4-6}
+    \textbf{Tracker} & IDF1 & HOTA & IDF1 & HOTA & IDs \\
+    \midrule
+    ByteTrack, one 0.5 bar & 86.5 & 73.3 & 4.0 & 6.6 & 0 \\
+    + bags start at 0.2 & 86.5 & 73.3 & 37.0 & 33.3 & 9 \\
+    + one box per bag (IoU 0.5) & 86.5 & 73.3 & 37.6 & 33.7 & 6 \\
+    + 0.5\,s wait, stitching & 86.5 & 73.3 & 37.5 & 33.2 & 1 \\
+    + distilled detector & 91.6 & 80.4 & 72.8 & 65.3 & 4 \\
+    \textbf{+ person/bag continuity} & \textbf{91.6} & \textbf{80.4} & \textbf{74.3} & \textbf{67.6} & 4 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{table}[t]
+  \centering\footnotesize
+  \caption{Golden~B with two simulated 10\,s outages per window (same scored frames). Before:
+  tracker at commit \texttt{14aa8a5}; after: \texttt{8b5baad}. Same detector and re-ID weights.}
+  \label{tab:outage}
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabular}{llcccc}
+    \toprule
+    & & \textbf{IDF1} & \textbf{HOTA} & \textbf{Recall} & \textbf{ID sw.} \\
+    \midrule
+    \multirow{2}{*}{People} & before & 66.3 & 66.4 & 87.7 & 18 \\
+                            & after  & \textbf{67.9} & \textbf{67.5} & 87.7 & \textbf{16} \\
+    \multirow{2}{*}{Bags}   & before & 26.4 & 35.5 & 64.3 & 26 \\
+                            & after  & \textbf{64.2} & \textbf{63.4} & \textbf{71.2} & \textbf{10} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{End-to-end system.} One API call takes an uploaded clip to a blurred annotated video,
+\texttt{tracks.jsonl} and Team~2's ownership and event files, with every file validated against the
+contract. On a laptop (Apple M5, all trained models, commit \texttt{084d6b0}) the whole pipeline
+processes 3.6--3.8 frames/s on the bus-stop clips, so a minute of video takes about 2.7 minutes.
+On the crowded school clip G330 it drops to 0.8 frames/s, because pose runs once per person.
+\todo{Ward: AWS frames/s on the GPU server with the fine-tuned weights, and cost per video-minute,
+with the instance type and commit.}
+
+% =====================================================================
+\section{Analysis and Discussion}
+
+\textbf{Detection recall is the common bottleneck.} The same change, a detector trained on in-domain
+pseudo-labels, has the largest effect on three different goals (Figure~\ref{fig:recall}): mean AP (+8.5 points), bag tracking
+(IDF1 37.5 to 72.8) and privacy (visible heads 25.5\% to 7.5\%). A head can be blurred only if its
+person is detected, and a bag can be tracked only if it is seen. Before fine-tuning, 75\% of the bag
+boxes in golden~B were never found, so no tracker setting could fix them. Distillation reached this
+gain with zero human labels. The SAM~3 teacher cost GPU hours but no annotator time.
+\todo{Nour: one or two sentences on what active learning adds on top of distillation, per labeling minute.}
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}
+    \begin{axis}[
+        ybar, bar width=9pt, width=\columnwidth, height=4.1cm,
+        ymin=0, ymax=108, ytick={0,20,40,60,80,100}, ylabel={\%}, ylabel style={font=\footnotesize},
+        symbolic x coords={mAP, Bag IDF1, Person IDF1, Heads visible},
+        xtick=data, tick label style={font=\footnotesize},
+        nodes near coords, nodes near coords style={font=\scriptsize},
+        legend style={font=\footnotesize, at={(0.5,1.03)}, anchor=south, legend columns=2, draw=none},
+        enlarge x limits=0.18, axis lines*=left]
+      \addplot[fill=black!25, draw=black!60] coordinates {(mAP,43.7) (Bag IDF1,37.5) (Person IDF1,86.5) (Heads visible,25.5)};
+      \addplot[fill=blue!55, draw=blue!70!black] coordinates {(mAP,52.1) (Bag IDF1,72.8) (Person IDF1,91.6) (Heads visible,7.5)};
+      \legend{COCO detector, distilled detector (no human labels)}
+    \end{axis}
+  \end{tikzpicture}
+  \caption{One change, three goals: swapping only the detector improves detection (golden~A mAP),
+  tracking (golden~B IDF1, same tracker) and privacy (golden~A heads left visible, lower is better;
+  both columns with the small-person blur).}
+  \label{fig:recall}
+\end{figure}
+
+\textbf{Error analysis: bags.} Three failure modes explain the bag rows of Table~\ref{tab:track}.
+(i)~The detector sees MEVA's 10--30\,px bags at 0.1--0.3 confidence, below the usual 0.5 bar, so plain
+ByteTrack started almost no bag tracks (2\% recall).
+(ii)~One bag is often boxed twice as two classes (handbag and suitcase, IoU 0.5--0.9). Once weak
+boxes were allowed, the two boxes took turns and the ID kept breaking (9 switches).
+(iii)~Single-frame false bags. The 0.5\,s wait reduced false bag tracks from 61 to 21. Precision
+then fell from 89.7\% to 77.3\% with the distilled detector, because it also boxes unlabeled
+bag-like objects. Most remaining bag errors are misses of tiny or occluded bags.
+
+\textbf{Error analysis: people and events.} Golden~B scores hide the errors that matter most for
+events, so we also checked full clips by eye. Figure~\ref{fig:g331} shows the demonstration clip.
+\begin{itemize}
+  \item \emph{G331, owner leaves and returns.} Motion-only tracking gave the woman 3 IDs. Her bag's
+  owner seemed to have ``left for good'', and the bag stayed \emph{abandoned} after she returned.
+  The fine-tuned model scores her own pieces at 0.92--0.95 and everyone else at $\leq 0.29$, so
+  stitching (Eq.~\ref{eq:stitch}) joins them, and the bag returns to \emph{attended}.
+  \item \emph{G423, crowded hallway.} Blurred strangers look alike (up to 0.90), the margin raises
+  the bar, and stitching makes no join. The frozen model's online re-linker made 3 wrong joins in
+  the same minute.
+  \item \emph{Ghost owner.} While the woman bent down, the detector drew a partial second box on her
+  for 0.2\,s. It got its own ID, Team~2's ownership model made it the bag's owner, and the bag became
+  ``abandoned'' by a person who does not exist. The ghost filter fixed this.
+  \item \emph{G506, bus porch.} A man sitting by his bag got a new ID when someone sat next to him,
+  which raised a false abandoned alert. Split and near-join fixed it: alerts fell from 8 to 4, and
+  the man in red kept one ID for almost 3 minutes.
+\end{itemize}
+A better score once broke the demonstration. Letting weak bags in split the G331 bag into 7 IDs, and
+its alert vanished. Since then, every tracker change is checked on golden~B \emph{and} on the
+demonstration clips.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[x=0.1cm, y=0.42cm, font=\footnotesize]
+    % time axis 180..240 s mapped to 0..60
+    \draw[->] (0,0) -- (61,0) node[right] {s};
+    \foreach \t/\l in {0/180, 10/190, 20/200, 30/210, 40/220, 50/230, 60/240} {
+      \draw (\t,0.1) -- (\t,-0.1) node[below] {\l};
+    }
+    % ---- rows: filled in from the G331 runs (see README) ----
+    \node[anchor=east] at (-0.5,4.2) {ByteTrack};
+    \node[anchor=east] at (-0.5,3.0) {+ stitching};
+    \node[anchor=east] at (-0.5,1.6) {bag state};
+    \input{g331_timeline.tex}
+  \end{tikzpicture}
+  \caption{G331 (bus stop, 3:00--4:00), final models. Top: the owner's track pieces from ByteTrack
+  alone (3 IDs) and after stitching (1 ID); gaps are times she is off screen. Bottom: her bag's state
+  from Team~2's ownership model on our final tracks. Because she keeps one ID, the bag turns back to
+  attended each time she returns; with 3 IDs her bag would have no owner on screen after she left.}
+  \label{fig:g331}
+\end{figure}
+
+\textbf{Ablations.} Each tracker repair is an ablation row in Table~\ref{tab:track}. Re-ID in the
+tracker has no effect on golden~B \emph{by construction}: within 10\,s nobody leaves for longer than
+ByteTrack's 3\,s memory, so there is nothing to join. Its value appears in the outage test and in
+the case studies above. For re-ID itself, the heads-visible row prices the blur (7.4 mAP for OSNet).
+Part of that cost may come from blurring hair and shoulders, because the 25\% band is larger than
+the face.
+
+\textbf{Limitations.}
+\begin{itemize}
+  \item \emph{Small test sets.} Golden~B has 25 people and 18 bags, and only 4 windows contain bags,
+  so differences of a few points are noise. All 16 avoided bag switches in the outage test come from
+  one gym scene.
+  \item \emph{Test sets seen during development.} The bag settings were chosen with golden~B and G331
+  in view (round values, not fitted decimals). G506 was used to fix the tracker, so it is no longer
+  unseen.
+  \item \emph{What the outage test can and cannot show.} It measures recovery after lost input, not
+  real exits, where a person may move or change appearance while out of view. No long clip has
+  identity labels, so re-ID inside the tracker is shown on checked cases, not scored.
+  \item \emph{One seed and one domain.} Re-ID models were trained with one seed, and all data comes
+  from MEVA's three sites. Airbus cameras are untested.
+  \item \emph{Approximate privacy measure.} The missed-head rate uses a top-15\% head approximation,
+  not hand-drawn head boxes.
+  \item \emph{Offline only.} Stitching needs the whole clip. That is fine for uploaded recordings,
+  but a live camera would need the online re-linker.
+\end{itemize}
+
+\textbf{Ethical considerations.} The main risk of video analytics is surveillance of individuals,
+and we design against it rather than adding it. (i)~No face detection features, face embeddings,
+emotion, demographic or appearance attributes are computed; CI and code review enforce this.
+(ii)~Heads are blurred before any later model sees a frame, and our re-ID is trained to work without
+faces. (iii)~IDs live inside one video, and changed-outfit re-ID is near chance (2--5\% mAP), so the
+system cannot follow a person across days even if misused. (iv)~The remaining privacy hole is
+measured: 7.5\% of heads stay visible, mostly people the detector misses, so blurred outputs still
+need access control. (v)~Bias: blur and detection quality depend on person size and posture
+(seated and far-away people are missed more often), and an operator must not treat a missing alert
+as proof that nothing happened. (vi)~Data: only public, consented, CC~BY data. No video, weights or
+outputs are stored in the repository.
+
+% =====================================================================
+\section{Conclusion}
+Team~1 built a face-blind perception pipeline that turns a recorded clip into person and bag tracks
+for the event engine, without any model after the detector seeing a face. On our research question:
+(1)~\emph{no} human training labels are needed to beat the COCO detector on MEVA (+8.5 AP), because a
+SAM~3 teacher can be distilled into a fast RF-DETR. (2)~Head-blurred body crops are enough to
+reconnect a person inside one video once DINOv2 is fine-tuned (20.6 mAP, ahead of OSNet's 16.7).
+(3)~Detection recall, not the tracker, limited both bag tracking and privacy. (4)~ID errors matter
+through events: whole-clip stitching with a crowd-adaptive margin, plus continuity repairs, keeps a
+returning owner's ID and removes false abandoned-bag alerts.
+Future work: hand-drawn head boxes and more seeds; labeled long clips to score re-ID inside the
+tracker; a higher input resolution for tiny bags; online stitching for live cameras; and testing on
+Airbus footage, the true unseen domain.
+
+% =====================================================================
+%  References (do not count towards the page limit)
+% =====================================================================
+{\small
+\bibliographystyle{plainnat}
+\bibliography{references}}
+
+% =====================================================================
+%  Appendices (do not count towards the page limit)
+% =====================================================================
+\clearpage
+\onecolumn
+\appendix
+
+\section{Contribution Statement}
+Team~1 split the work into two workstreams (detection and identity) with two roles each, so that every
+member trained and compared models and owned one systems piece. Team~2 built ownership, actions and events on our tracks and reports separately.
+\begin{itemize}
+  \item \textbf{Ward Hashish (P1, detection by distillation; serving):} SAM~3 pseudo-labeling of the
+  MEVA splits; RF-DETR-M fine-tuning on pseudo-labels and its golden~A evaluation with bootstrap
+  intervals; the class-index bug fix; AWS deployment, upload API and dashboard.
+  \todo{Ward: check and complete}
+  \item \textbf{Nour Sakr (P2, active learning; labeling):} active-learning experiment (three
+  strategies plus control, 3 rounds, 3 seeds) and its analysis; CVAT labeling workflow and
+  labeling-time measurement; labeling of golden test sets A and B. \todo{Nour: check and complete}
+  \item \textbf{Rozan Wehbe (P3, CNN re-ID; privacy):} OSNet re-ID on MEVID with and without head blur;
+  the head-blur module, the missed-head evaluation on golden~A and the small-person blur rule.
+  \todo{Rozan: check and complete}
+  \item \textbf{Ahmad Zeid (P4, transformer re-ID; tracking):} frozen and fine-tuned DINOv2 re-ID and
+  the three-model comparison; the tracker (per-class ByteTrack, bag settings, tracklet stitching,
+  split and near-join, ghost and duplicate filters, returning-person and bag continuity); golden~B
+  evaluation and the outage test; the end-to-end runner, the \texttt{tracks.jsonl} contract and
+  integration with Team~2; repository and CI setup.
+  \item \textbf{All:} report sections for their own components, poster and demonstration.
+\end{itemize}
+
+\section{AI Use Statement}
+AI tools helped us understand the project end to end, research how to approach it, understand
+the models we use, and write some of the code.
+
+\section{Reproducing the Main Results}
+The repository README lists the setup, the trained model files (shared Drive folder, with SHA-256
+checksums) and one command per result: golden~A detection and missed-head rate, MEVID re-ID, golden~B
+tracking and the outage test (\texttt{perception.tracking.eval\_golden\_b}), and the end-to-end demo
+(\texttt{serving.pipeline.run}). Detailed per-component results with commits:
+\texttt{docs/results/} (\texttt{p1-final-detector-results.md}, \texttt{p3-reid-head-blur.md},
+\texttt{p4-reid-comparison.md}, \texttt{p4-tracker.md}). Design decisions: \texttt{docs/decisions/}.
+
+\end{document}
