@@ -3,11 +3,15 @@
 import csv
 import json
 
-import cv2
 import numpy as np
+import pytest
 
-from behavior.actions import qwen_actions as q
-from behavior.actions.mvit_train import CLASSES
+cv2 = pytest.importorskip("cv2")  # CI installs the base extra only
+pytest.importorskip("torch")
+pytest.importorskip("torchvision")
+
+from behavior.actions import qwen_actions as q  # noqa: E402
+from behavior.actions.mvit_train import CLASSES  # noqa: E402
 
 
 def _clips(root, per_class=3):

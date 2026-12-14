@@ -3,12 +3,15 @@
 import json
 from types import SimpleNamespace
 
-import cv2
 import numpy as np
-import torch
+import pytest
 
-from behavior.actions import rgb_scores
-from behavior.actions.mvit_train import CLASSES
+cv2 = pytest.importorskip("cv2")  # CI installs the base extra only
+torch = pytest.importorskip("torch")
+pytest.importorskip("torchvision")
+
+from behavior.actions import rgb_scores  # noqa: E402
+from behavior.actions.mvit_train import CLASSES  # noqa: E402
 
 DC = {"frames": 32, "fps": 10}
 IC = {"stride_s": 1.0, "min_pose_frames": 8}
