@@ -112,7 +112,11 @@ def track(frames, fps: float, tcfg: dict, embedder):
     """Run one tracker version: [(source frame, id, class, box, conf)] and the stitching joins."""
     from perception.tracking.grouped_bytetrack import GroupedTracker
     from perception.tracking.reid_relink import ReidRelinker
-    from perception.tracking.short_tracks import duplicate_person_ids, short_track_ids
+    from perception.tracking.short_tracks import (
+        duplicate_person_ids,
+        same_body_merges,
+        short_track_ids,
+    )
     from perception.tracking.stitch import TrackletStitcher
 
     tracker = GroupedTracker(tcfg, fps)
@@ -174,6 +178,15 @@ def track(frames, fps: float, tcfg: dict, embedder):
     drop = short_track_ids(((t, c) for _, t, c, *_ in out), tcfg.get("min_track_seconds"),
                            tcfg["groups"], fps)  # fmt: skip
     drop |= duplicate_person_ids(poses_by_frame(), tcfg.get("duplicate_pose"))
+    merges = same_body_merges(poses_by_frame(), tcfg.get("same_body"), fps)
+    merges = {new: old for new, old in merges.items() if not {new, old} & drop}
+    if merges:  # one body under two ids: keep the older id, and the surer box where both are seen
+        out = [(f, merges.get(t, t), *rest) for f, t, *rest in out]
+        best = {}
+        for row in out:
+            if row[:2] not in best or row[4] > best[row[:2]][4]:
+                best[row[:2]] = row
+        out = [row for row in out if best[row[:2]] is row]
     out = [row[:5] for row in out if row[1] not in drop]
     links = stitcher.links if stitcher else []
     if tracker.bags:

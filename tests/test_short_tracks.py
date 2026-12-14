@@ -58,3 +58,31 @@ def test_duplicate_pose_requires_the_same_stronger_body_on_every_frame():
     assert duplicate_person_ids([pair, [a, person(2, 0.6, joints=5)]], cfg) == set()
     assert duplicate_person_ids([pair, [a, weak | {"kpts": None}]], cfg) == set()
     assert duplicate_person_ids([[a, weak | {"cls": "backpack"}]], cfg) == set()
+
+
+def test_same_body_merges_newer_id_into_older_only_for_one_body_handing_over():
+    from perception.tracking.short_tracks import same_body_merges
+
+    cfg = dict(min_shared_seconds=0.3, min_contained=0.9, min_share=0.9,
+               min_score=0.3, min_joints=6, max_distance=0.05)  # fmt: skip
+
+    def person(tid, box, dx=0):
+        points = [(0, 0, 1)] * 5 + [(10 + dx, 10 + 5 * i, 1.0) for i in range(12)]
+        return dict(track_id=tid, cls="person", score=0.8, bbox=box, kpts=points)
+
+    full, part = [0, 0, 40, 100], [0, 0, 40, 60]
+    hand_over = (
+        [[person(3, full)]] + [[person(3, full), person(29, part)]] * 4 + [[person(29, full)]]
+    )
+    assert same_body_merges(hand_over, cfg, fps=10) == {29: 3}
+    assert same_body_merges(hand_over, None, fps=10) == {}
+    assert same_body_merges(hand_over[:3], cfg, fps=10) == {}  # 2 shared frames < 0.3 s
+    assert same_body_merges(hand_over[:-1] + [[person(3, full)]], cfg, fps=10) == {}  # old outlives
+    apart = (
+        [[person(3, full)]]
+        + [[person(3, full), person(29, part, dx=20)]] * 4
+        + [[person(29, full)]]
+    )
+    assert same_body_merges(apart, cfg, fps=10) == {}  # joints disagree: two people
+    crowd = [f + [person(40, [0, 0, 40, 90])] for f in hand_over]
+    assert same_body_merges(crowd, cfg, fps=10) == {}  # 29 sits inside two people
