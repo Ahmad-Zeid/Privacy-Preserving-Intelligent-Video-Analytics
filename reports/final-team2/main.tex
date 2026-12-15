@@ -1,0 +1,776 @@
+% =====================================================================
+%  CMPS 364 - Deep Learning - Final Project Report
+%  American University of Beirut, Department of Computer Science
+%
+%  Team 2 (Behavioral AI & Pattern Recognition) of the Airbus face-blind
+%  video-analytics project. Team 1's perception work is reported in the
+%  companion report reports/final-team1/ and only summarised here.
+%  Built on the official template CMPS364-Report-Template: layout unchanged.
+%  Compile: pdfLaTeX + BibTeX (Overleaf), or `tectonic -X compile main.tex`.
+%  Page limit: 8 pages, excluding references and appendices.
+%  Every number is traced to its source file in TRACEABILITY.md.
+% =====================================================================
+\documentclass[10pt,a4paper,twocolumn]{article}
+
+% ---------- Layout (do not modify) ----------
+\usepackage[a4paper,top=2.2cm,bottom=2.5cm,left=1.8cm,right=1.8cm,columnsep=0.8cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{times}
+\usepackage{microtype}
+\usepackage{titlesec}
+\titleformat{\section}{\normalfont\large\bfseries}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\normalfont\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titlespacing*{\section}{0pt}{1.2ex plus .4ex}{0.8ex}
+\titlespacing*{\subsection}{0pt}{1.0ex plus .3ex}{0.5ex}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small CMPS 364 -- Deep Learning -- Final Project Report}
+\fancyhead[R]{\small American University of Beirut}
+\fancyfoot[C]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ---------- Useful packages ----------
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=*}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{xcolor}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage{url}
+
+% ---------- Added for this report ----------
+\usepackage{tabularx}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc,fit}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+% Items a teammate must confirm before submission (see TEAMMATE_CHECKLIST.md). Rendered in red.
+\newcommand{\confirm}[1]{\textcolor{red}{[#1]}}
+
+% ---------- Title information ----------
+\newcommand{\projecttitle}{Face-Blind Behaviour Analytics: Appearance-Free Action Recognition,\\Learned Object Ownership and Event Detection on Privacy-Preserving Tracks}
+\newcommand{\projectgroup}{Airbus industry project, Team 2 (Behavioral AI \& Pattern Recognition)}
+\newcommand{\repolink}{\href{https://github.com/Ahmad-Zeid/Privacy-Preserving-Intelligent-Video-Analytics}{GitHub repository}}
+
+\title{\vspace{-0.6cm}\Large\bfseries \projecttitle}
+\author{
+  Hanan Zoueihed \quad Tia Charaf \quad Mariam Sonji\\[2pt]
+  {\small Department of Computer Science, American University of Beirut}\\
+  {\small \projectgroup \;--\; Code: \repolink}
+}
+\date{}
+\makeatletter
+\setlength{\@fptop}{0pt}
+\setlength{\@dblfptop}{0pt}
+\makeatother
+\begin{document}
+
+\maketitle
+\thispagestyle{fancy}
+
+% =====================================================================
+\begin{abstract}
+Operators of airports and factories want video analytics that flag unattended objects, hand-offs and
+objects taken by someone other than their owner, without recognising the people they film. We study the
+behavioural half of such a system: given face-blind tracks (boxes, body keypoints and track identities
+produced after head blurring), how well can actions, object ownership and events be inferred from motion,
+pose and interaction alone? We train a keypoint-only spatio-temporal graph network (ST-GCN), compare it with
+a head-blurred RGB video transformer (MViTv2-S), a zero-shot vision-language model (Qwen3-VL) and a late
+fusion of the first two, learn object ownership with recurrent and attention-based pair models, and connect
+everything through a configurable engine for seven event indicators.
+
+On a held-out MEVA test split of 5,463 action windows, scored once with all models and the fusion weight
+frozen on validation, the keypoint model reaches 0.704\,$\pm$\,0.009 macro-F1 (three seeds), the blurred RGB
+model 0.853 and their fusion 0.870\,$\pm$\,0.004. Removing all appearance therefore costs 0.149 macro-F1,
+concentrated in people under 50\,px tall, while fusion adds 0.017 over RGB with every paired clip-bootstrap
+interval above zero. Zero-shot Qwen3-VL reaches only 0.260 on a matched 400-window subset. A pair transformer
+improves synthetic owner accuracy from 63.7\% (rules) to 81.3\%. End to end, however, event detection on
+eight held-out clips with real tracks is poor: rule-based ownership finds 1 of 11 labelled events with 70
+false alarms, the learned ownership none with 170, and adding RGB evidence changes no event decision. Strong
+window-level action recognition thus does not yet translate into reliable event detection.
+\end{abstract}
+
+% =====================================================================
+\section{Introduction}
+Recorded surveillance video is routinely reviewed for a small set of behaviours: an object left behind, an
+object passed between people, or an object picked up by someone who did not bring it. Airbus asked for a
+proof of concept that produces such an \emph{event list}, together with an \emph{ownership timeline} stating
+who owns each object and whether it is carried, attended, unattended or abandoned, under one strict
+constraint: no facial recognition. Faces are personal data, and a system able to recognise employees or
+travellers would not be acceptable on a factory floor or in a terminal.
+
+The project is therefore split along a privacy boundary. Team~1~\cite{team1report2026} detects people and
+bags, estimates body pose, blurs heads and tracks everyone, writing a file of per-frame boxes, keypoints and
+track identities. Team~2 (this report) uses these tracks and head-masked RGB clips for appearance inference. Missed heads can remain visible. The
+boundary creates the central tension of our work: appearance carries most of the information that
+recognition models exploit, yet it is exactly what we want to expose as little as possible. Skeletons
+remove face, clothing and colour, but small or occluded people yield poor poses. Blurring only the head keeps
+the rest of the appearance. And even accurate per-window action labels must still be connected to objects,
+owners and time before they become an event.
+
+We address three research questions. \textbf{RQ1:} how much recognition accuracy is lost when actions are
+recognised from body keypoints alone instead of head-blurred RGB, and where does the loss arise?
+\textbf{RQ2:} can ownership be learned from track geometry better than with hand-written rules?
+\textbf{RQ3:} does the integrated pipeline (tracks $\rightarrow$ actions $\rightarrow$ ownership
+$\rightarrow$ events) detect real events, and what limits it?
+
+Our contributions are: (i)~a keypoint-only ST-GCN trained from scratch with the deployment pose estimator,
+compared with blurred MViTv2-S, zero-shot Qwen3-VL and a frozen late fusion under one protocol, with paired
+clip-level confidence intervals and a single scoring of a held-out test split; (ii)~an analysis of
+\emph{where} appearance matters (person size, class, site) and a negative finding that the keypoint model
+partly exploits an annotation-timing shortcut in MEVA; (iii)~learned ownership models (GRU, LSTM, pair
+transformer) trained on synthetic and MEVA episodes; and (iv)~an event engine with seven configurable
+indicators, evaluated on synthetic scenes, on ground-truth boxes and on held-out clips with real tracks. The
+main finding is a gap between components and system: the action models are accurate and the fusion gain is
+statistically supported, but end-to-end event detection fails mostly through ownership and event logic on
+fragmented tracks, not through action recognition.
+
+% =====================================================================
+\section{Related Work}
+
+\textbf{Privacy-preserving video analytics.}
+Prior work studies the trade-off between action recognition
+and privacy through learned visual transformations~\cite{dave2022spact}
+and extreme low-resolution inputs~\cite{ryoo2017lowres}.
+We compare two representations available in our pipeline
+(head-blurred RGB and pose skeletons) on identical windows,
+quantifying recognition utility rather than claiming
+guaranteed anonymity.
+
+\textbf{Detection, tracking and re-identification.}
+Team~1's pipeline uses RF-DETR~\cite{robinson2025rfdetr}
+distilled from SAM~3~\cite{carion2025sam3} pseudo-labels,
+RTMPose~\cite{jiang2023rtmpose},
+ByteTrack~\cite{zhang2022bytetrack} and
+DINOv2~\cite{oquab2024dinov2} fine-tuned on head-blurred
+MEVID~\cite{davila2023mevid} crops, with
+OSNet~\cite{zhou2019osnet} as a baseline.
+Complementing tracking metrics such as
+IDF1~\cite{ristani2016idf1}, we examine how perception
+errors propagate into action and event recognition.
+
+\textbf{Skeleton-based action recognition.}
+ST-GCN~\cite{yan2018stgcn} models joints as a
+spatio-temporal graph. We train this architecture on
+surveillance poses and examine performance as a function
+of person size and temporal window construction,
+including people below 50\,px.
+
+\textbf{RGB and vision-language models.}
+MViTv2~\cite{li2022mvitv2} pretrained on
+Kinetics~\cite{kay2017kinetics} provides our RGB reference,
+while Qwen3-VL~\cite{bai2025qwen3vl} provides a zero-shot
+baseline. Both receive head-blurred input, allowing us
+to assess whether zero-shot recognition substitutes for
+in-domain training on fine-grained surveillance actions.
+
+\textbf{Multimodal late fusion.}
+Following the two-stream principle of combining
+complementary class scores~\cite{simonyan2014twostream},
+we select a single fusion weight on validation, freeze
+it before test evaluation and measure its gain using
+paired intervals and subgroup analyses.
+
+\textbf{Ownership and event recognition.}
+Prior abandoned-object detection uses temporal consistency
+and stationary-object evidence~\cite{tian2011abandoned},
+with staged benchmarks such as
+PETS~2006~\cite{ferryman2006pets}.
+We formulate ownership as a sequence problem over
+person--object pairs, comparing rules with
+recurrent~\cite{cho2014gru} and
+attention-based~\cite{vaswani2017attention} models.
+Event recognition remains rule-based, with configurable
+thresholds and zones.
+
+% =====================================================================
+\section{Methodology}
+Figure~\ref{fig:arch} shows the system. Team~2 reads only \texttt{tracks.jsonl}, a versioned contract
+validated by a shared schema, and writes \texttt{ownership.jsonl} and \texttt{events.jsonl}.
+
+\begin{figure*}[t]
+  \centering
+  \begin{tikzpicture}[
+      node distance=0.22cm and 0.30cm,
+      box/.style={draw, rounded corners=2pt, align=center, font=\footnotesize, minimum height=0.95cm, inner sep=2.5pt},
+      t1/.style={box, fill=black!6},
+      kp/.style={box, fill=blue!10},
+      rgb/.style={box, fill=orange!14},
+      own/.style={box, fill=green!10},
+      io/.style={box, fill=white},
+      arr/.style={-{Latex[length=1.8mm]}, thick, black!70}]
+    \node[io] (v) {Recorded\\video};
+    \node[t1, right=of v] (p) {\textbf{Team 1 perception}\\RF-DETR-M, RTMPose-m,\\head blur, ByteTrack\\+ DINOv2 re-ID};
+    \node[io, right=of p] (tr) {\texttt{tracks.jsonl}\\boxes, keypoints,\\track IDs (10\,fps)};
+    \node[kp, right=1.0cm of tr, yshift=1.25cm] (k) {\textbf{Keypoint ST-GCN}\\17 joints, 3.1\,s window\\no pixels};
+    \node[rgb, below=of k] (r) {\textbf{MViTv2-S}\\head-blurred person\\clip, 16 frames};
+    \node[own, below=0.45cm of r] (o) {\textbf{Ownership}\\rules $\mid$ pair transformer\\owner + object state};
+    \node[box, right=0.6cm of k, yshift=-0.55cm] (f) {\textbf{Late fusion}\\$w=0.5$, frozen};
+    \node[box, right=0.6cm of o, minimum width=2.4cm] (e) {\textbf{Event engine}\\7 indicators,\\\texttt{indicators.yaml}};
+    \node[io, right=of e] (out) {\texttt{ownership.jsonl}\\\texttt{events.jsonl}};
+    \draw[arr] (v) -- (p); \draw[arr] (p) -- (tr);
+    \draw[arr] (tr.east) -- ++(0.35,0) |- (k.west);
+    \draw[arr] (tr.east) -- ++(0.35,0) |- (r.west);
+    \draw[arr] (tr.east) -- ++(0.35,0) |- (o.west);
+    \draw[arr] (k.east) -- ++(0.22,0) |- ([yshift=2pt]f.west);
+    \draw[arr] (r.east) -- ++(0.22,0) |- ([yshift=-2pt]f.west);
+    \draw[arr] (o) -- (e); \draw[arr] (e) -- (out);
+    \draw[arr, dashed, black!75] (f.south) -- node[right, font=\scriptsize, align=left, text=black!75]{evidence only:\\scores attached,\\never trigger} (e.north -| f.south);
+    \node[font=\scriptsize, text=black!75, below=0.08cm of p] {detected head regions masked};
+    \node[font=\scriptsize, black!60, above=0.05cm of k] {Team 2};
+  \end{tikzpicture}
+  \caption{Integrated pipeline as implemented. Team~1 (grey) produces the tracks contract; Team~2 uses the tracks and, for RGB inference, head-masked video. The keypoint and RGB action models (blue, orange) score each person once per second; their
+  fused probabilities are written to each event's evidence but do not decide whether an event fires.
+  Ownership (green) and object motion drive the seven indicators. RGB scoring and fusion are run offline in
+  the evaluated configuration; the deployed web application currently runs the ownership stage and, when
+  configured, the keypoint model (Sec.~\ref{sec:engine}).}
+  \label{fig:arch}
+\end{figure*}
+
+\subsection{Perception input (Team 1)}
+Team~1's pipeline~\cite{team1report2026} decodes video at 10\,fps, detects people and three bag classes with
+an RF-DETR-M detector distilled from SAM~3 pseudo-labels (mean AP on hand-labelled test frames 0.521 versus
+0.437 for the COCO model), estimates 17 COCO keypoints per person with RTMPose-m, blurs a pose-derived head
+box (7.5\% of hand-labelled heads remain visible), and tracks with per-class ByteTrack plus offline
+re-identification stitching (person IDF1 91.6, bag IDF1 74.3 on hand-labelled windows). These numbers are
+Team~1's; we report them only to characterise our input.
+
+\subsection{Data and splits}
+\label{sec:data}
+\textbf{Action windows.} We use MEVA~\cite{corona2021meva} (CC~BY~4.0), multi-camera surveillance video from
+a school, a bus station, a hospital and an administration building. Eight activity types relevant to object
+handling and movement were kept: pick\_up, put\_down, carry, transfer, enter, exit, sit\_down and stand\_up.
+One window is built per labeled actor and activity. The split (``v2'') groups clips by recording date and
+start hour, so that cameras filming the same moment never fall in different splits, and contains 22,319
+training, 5,120 validation (265 clips) and 5,463 test windows (200 clips); the pinned manifest has SHA-256
+prefix \texttt{69ff8212}. Version~2 corrects the actor of 6,616 object-action windows: MEVA often lists the
+object before the person, and v1 had centered those windows on the object. All eight golden event clips
+(below) lie in the test split, and training and validation contain none of them.
+
+\textbf{Keypoint preprocessing.} Poses are extracted with exactly Team~1's estimator and settings
+(RTMPose-m body7, $192{\times}256$ input, keypoint threshold 0.3, 10\,fps), so training and deployment poses
+come from the same model. A window is a $(3,T,V)$ tensor with $T{=}32$ time steps (3.1\,s) and $V{=}17$
+joints, channels $(x,y,c)$. Coordinates are centered on the mid-hip of the first time step with both hips
+visible and divided by the median person-box height of the window, so that the model sees motion and body
+shape rather than image position or distance. Joints with confidence below 0.3 and time steps without a pose
+are set to zero (no interpolation), so the network sees missing observations explicitly.
+
+\textbf{RGB preprocessing.} For each window, a $224{\times}224$ crop around the union of the person's boxes
+(20\% padding) is extracted at 10\,fps; every second frame is kept (16 frames). The top 36\% of the padded
+crop, which covers the top 30\% of the person box, is pixelated to $4{\times}4$ blocks and Gaussian-blurred
+($\sigma{=}6$) with Team~1's own blur function. This over-blurs relative to the pose-based head box used in
+deployment, so the RGB results do not rely on facial detail.
+
+\textbf{Golden event clips.} Eight five-minute test clips were fixed before any event result (six from Team~1's
+tracking test set, two selected for containing left-object scenes) and labelled by one annotator (P2) from the
+video, with MEVA's own activity labels as a checklist: 11 events (5 unattended, 4 abandoned, 1 handoff,
+1 taken by non-owner). No camera has a zone file, so the three zone indicators have no real labels.
+
+\subsection{Keypoint action model}
+We use ST-GCN~\cite{yan2018stgcn}: six blocks (channels 64--64--128--128--256--256, temporal strides
+1,1,2,1,2,1), each a spatial graph convolution over the symmetrically normalised skeleton adjacency
+$\tilde{A}=D^{-1/2}(A+I)D^{-1/2}$ with a learnable edge-importance mask, followed by a temporal convolution
+with kernel 9 and a residual connection; global pooling and a linear layer give eight logits. The model is
+trained from scratch and receives no pixels and no object information. Skeletons were chosen because they
+are the least identifying representation the pipeline already computes and are invariant to clothing,
+colour and lighting; the cost is sensitivity to pose quality, which RQ1 measures. Training minimises the
+class-weighted cross-entropy of Eq.~\ref{eq:loss},
+\begin{equation}
+  \mathcal{L}=-\frac{1}{N}\sum_{i=1}^{N}\alpha_{y_i}\log\hat{p}_{i,y_i},\qquad \alpha_c\propto 1/n_c,
+  \label{eq:loss}
+\end{equation}
+with $n_c$ the training count of class $c$, so the minority classes (transfer: 815 training windows) are not
+ignored. Horizontal flips (with left/right joint swap) and $\pm10\%$ scale jitter augment training windows,
+which are sampled at a random position inside the activity; evaluation windows are centred.
+
+\subsection{RGB, zero-shot and fused action models}
+\textbf{MViTv2-S} (P2): the torchvision Kinetics-400 checkpoint~\cite{li2022mvitv2} with a new eight-class
+head, fully fine-tuned on the blurred clips. Kinetics pretraining supplies motion and context features that
+22k windows could not teach from scratch.
+\textbf{Qwen3-VL-4B-Instruct} (P2): eight head-blurred frames of the same window and a multiple-choice prompt;
+class probabilities are the model's normalised scores for the eight answer letters. No training.
+\textbf{Late fusion} (P1): for window $i$,
+\begin{equation}
+  \hat{p}^{\,\mathrm{fus}}_i = w\,\hat{p}^{\,\mathrm{kp}}_i + (1-w)\,\hat{p}^{\,\mathrm{rgb}}_i,\qquad
+  \hat{y}_i=\arg\max_c \hat{p}^{\,\mathrm{fus}}_{i,c}.
+  \label{eq:fusion}
+\end{equation}
+In Eq.~\ref{eq:fusion}, $w$ was selected on a grid in $[0,1]$ by five-fold cross-validation over validation \emph{clips}; it was 0.5
+in every fold for every seed, and was committed (\texttt{a01e56c}) before any test data were extracted.
+Fusion is motivated by complementary errors: skeletons capture articulated motion of two interacting people
+while RGB sees objects, doors and scene context.
+
+\subsection{Ownership models (P3)}\label{sec:own}
+Ownership is cast as a per-frame decision over all person--object pairs. Each pair has 13 inputs per frame:
+seven shared with the rules (person--object distance, box overlap, wrist distance and wrist visibility, contact,
+object motion and co-motion) and six learned-only (vertical foot offset, contact depth, approach speed, and
+three cues for which person brought the object).
+The \emph{rules} combine contact, co-motion and distance into an evidence score. The learned models are
+per-pair logistic regression and gradient boosting on 44 history features~\cite{pedregosa2011sklearn}, an
+MLP, a per-pair GRU~\cite{cho2014gru} or LSTM with memory frozen while a person is out of view, and a
+\emph{pair transformer}: GRU memory per pair followed by attention~\cite{vaswani2017attention} across all
+people near the object, with an additional ``no owner'' token and a softmax over candidates. Models were
+trained on 15,629 episodes, half from 1,000 synthetic scenes that simulate detector misses and track breaks,
+half from MEVA training activities (label: the activity's people), with AdamW~\cite{loshchilov2019adamw}
+(learning rate 0.002, cosine schedule, 15 epochs, epoch chosen by validation loss, seed 0). All models are
+online. The object state (with owner, unattended, abandoned) is derived from the predicted owner with the
+event thresholds below, so all models share it. For the pipeline, a new owner replaces the previous one only
+after leading for 0.5\,s at probability $\geq$0.3 (``switch hold''), selected on validation hand-offs.
+
+\subsection{Event engine (P1)}
+\label{sec:engine}
+The engine evaluates seven indicators over tracks, ownership and zones, each a temporal state machine whose
+thresholds live in \texttt{configs/indicators.yaml} (no thresholds in code). Distances use a metric floor
+estimate (1.7\,m person height); conditions absent for less than 1\,s, or interrupted by track gaps shorter
+than the tracker's 3\,s memory, do not end a state. Contact means $\geq$30\% of the object box lies inside
+the person box.
+\emph{Unattended object}: an owned, still object ($\leq$0.3\,m motion) whose owner is more than 2\,m away or
+out of view for $\geq$10\,s.
+\emph{Abandoned object}: the same with a 3\,m distance.
+\emph{Handoff}: owner A and person B touch the object together for $\geq$0.5\,s, and within 3\,s ownership
+moves to B or B moves the object $\geq$0.5\,m without A.
+\emph{Taken by non-owner}: a non-owner touches and moves the object $\geq$0.5\,m for $\geq$1\,s without the
+owner's contact and without a confirmed handoff.
+\emph{Object left in zone}: the unattended rule restricted to tool-control zones.
+\emph{Restricted-zone entry}: a person's foot point enters a restricted polygon.
+\emph{Loitering}: a person stays in a zone for $\geq$60\,s.
+Thresholds follow PETS-style conventions~\cite{ferryman2006pets}, shortened from 30\,s to 10\,s for
+demonstration-length scenes, and were fixed before any golden evaluation. Each indicator lists supporting
+action classes (put\_down for unattended and abandoned, transfer for handoff, pick\_up and carry for taken by
+non-owner); the highest probability of those classes for the event's people, from 2\,s before the start to the
+end, is written to \texttt{evidence.model\_scores}. \textbf{Actions are supporting evidence only: in the
+evaluated implementation they never create, suppress or re-type an event.} We kept them out of the decision
+because any gating rule would have to be designed and validated on labelled events, which we did not have
+beyond the held-out set.
+
+\textbf{Offline versus deployed configuration.} All results below were produced offline with
+\texttt{behavior.run}, which loads the keypoint model, the ownership model and, optionally, per-person RGB
+scores computed on a GPU by an adapter around P2's checkpoint. The deployed application uses the same code
+path but loads the ownership transformer and keypoint model only when their weights are configured, falls
+back to rules otherwise, and does not compute RGB scores.
+
+% =====================================================================
+\section{Experiments}
+
+\subsection{Experimental setup}
+\textbf{Training.} ST-GCN: AdamW, learning rate $10^{-3}$ with cosine decay, weight decay
+$5{\times}10^{-4}$, batch 64, 60 epochs, best epoch by validation macro-F1 (36, 33 and 54), seeds 0, 1, 2,
+PyTorch~\cite{paszke2019pytorch} on Kaggle T4 GPUs. The window length and crop variant were chosen by a
+pre-registered study on validation (W8, W16, W32; full frame versus person crop). MViTv2-S: AdamW, learning
+rate $10^{-4}$, weight decay 0.05, cosine schedule, batch 8, mixed precision, class-weighted cross-entropy,
+8 epochs (checkpoint chosen by validation macro-F1: the last), seed 0, one T4 GPU ($\approx$65\,min per epoch).
+Ownership: as in Sec.~\ref{sec:own}.
+
+\textbf{Evaluation protocol.} All model, window, weight and threshold choices used validation only. The test
+split was scored \emph{once} (commit \texttt{c4ac74a}): the run re-scored validation with the stored
+checkpoints (maximum $|\Delta p|=0$), paired all 5,463 test windows with P2's predictions by sample
+identifier (none dropped, none abstained) and changed nothing afterwards. The golden clips were scored once
+after code and configuration were committed. The test run was executed as P1's documented independent
+evaluation while the team's decision on test use (decision 0010) was still \emph{Proposed}; it uses the same
+code, checkpoints and weight as the official protocol but does not carry formal joint approval.
+
+\textbf{Metrics.} Actions: macro-F1 over the eight classes (primary; classes are imbalanced), accuracy and
+per-class F1. Ownership: \emph{MEVA owner agreement} (whether the predicted owner at the end of a
+pick-up/put-down/carry/transfer is one of the activity's people; MEVA has no ownership labels, so this is
+agreement, not accuracy; chance 11.1\%), synthetic owner and state accuracy on frames where the simulated
+detector sees the object, and time to the correct owner. Events: a prediction matches a label of the same
+clip and type whose start lies within $\pm$2\,s, one-to-one; precision, recall and micro-F1 pooled over
+types.
+
+\textbf{Uncertainty.} Windows of one clip are correlated, so 95\% intervals come from a \emph{clip-level}
+bootstrap (2,000 resamples of clips)~\cite{efron1993bootstrap}. Model comparisons use a \emph{paired} bootstrap that resamples the same
+clips for both models. Training variability is reported separately as the standard deviation (SD) over the
+three seeds; the two are never combined, and the RGB model, trained once, has no seed SD.
+
+\textbf{Baselines.} For actions: blurred MViTv2-S (the appearance reference), zero-shot Qwen3-VL (no
+in-domain training) and each single stream versus fusion. Qwen3-VL was run on a class-balanced sample of
+400 windows per split (50 per class); every model is re-scored on exactly those windows for comparison. For
+ownership: nearest person and the rules. For events: rule-based versus learned ownership, and keypoint-only
+versus RGB-fused evidence.
+
+\subsection{Action recognition results}
+Table~\ref{tab:actions} and Fig.~\ref{fig:actions} give the main results. On the full test split fusion is
+best (0.870), followed by blurred RGB (0.853) and keypoints (0.704). The ranking and the conclusions are
+identical on validation. On the matched 400-window subset all four models are compared on the same windows;
+Qwen3-VL is far below every trained model (test 0.260; paired difference to the keypoint model $-0.493$,
+95\% CI $-0.558$ to $-0.429$) and predicts carry or transfer for most windows.
+
+\begin{table*}[t]
+  \centering\small
+  \caption{Action recognition on MEVA (macro-F1, accuracy). Keypoint and fusion: mean\,$\pm$\,SD over three
+  training seeds; brackets: 95\% clip-bootstrap interval of seed~0. RGB: one training run. Top: full splits
+  (validation 5,120 windows / 265 clips; test 5,463 / 200, scored once). Bottom: the class-balanced 400-window
+  subsets on which Qwen3-VL was run; balanced macro-F1 is not comparable with the rows above.}
+  \label{tab:actions}
+  \setlength{\tabcolsep}{4.5pt}
+  \begin{tabular}{lcccc}
+    \toprule
+    \textbf{Model (input)} & \textbf{Val macro-F1} & \textbf{Val acc.} & \textbf{Test macro-F1} & \textbf{Test acc.} \\
+    \midrule
+    ST-GCN (keypoints only) & 0.724\,$\pm$\,0.003 [0.683, 0.743] & 0.734 & 0.704\,$\pm$\,0.009 [0.674, 0.735] & 0.717 \\
+    MViTv2-S (head-blurred RGB) & 0.840 [0.816, 0.853] & 0.871 & 0.853 [0.839, 0.864] & 0.873 \\
+    Late fusion, $w=0.5$ frozen & \textbf{0.857}\,$\pm$\,0.001 & \textbf{0.884} & \textbf{0.870}\,$\pm$\,0.004 [0.859, 0.886] & \textbf{0.884} \\
+    \midrule
+    \multicolumn{5}{l}{\emph{Matched balanced subsets, 400 windows per split (50 per class), identical windows for all four models}} \\
+    ST-GCN (keypoints only) & 0.725\,$\pm$\,0.010 [0.670, 0.768] & 0.724 & 0.744\,$\pm$\,0.024 [0.705, 0.792] & 0.744 \\
+    MViTv2-S (head-blurred RGB) & 0.860 [0.814, 0.896] & 0.860 & 0.849 [0.811, 0.883] & 0.848 \\
+    Late fusion, $w=0.5$ frozen & \textbf{0.874}\,$\pm$\,0.005 [0.836, 0.907] & \textbf{0.875} & \textbf{0.888}\,$\pm$\,0.004 [0.860, 0.923] & \textbf{0.888} \\
+    Qwen3-VL-4B, zero-shot & 0.264 [0.206, 0.320] & 0.273 & 0.260 [0.204, 0.315] & 0.275 \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig_actions.pdf}
+  \caption{Full-split action results. (a)~Validation mean ($\diamond$) and test macro-F1 per seed with 95\%
+  clip-bootstrap intervals (RGB: one run). (b)~Macro-F1 by person height, test (solid, mean of three seeds)
+  and validation (dashed); bins fixed on the training distribution before any result. (c)~Paired
+  differences per seed with paired clip-bootstrap intervals; every test interval excludes zero.}
+  \label{fig:actions}
+\end{figure*}
+
+\textbf{Paired comparisons.} The privacy--utility gap (RGB minus keypoints) is $+0.118$ on validation
+(seed~0; CI 0.102--0.141) and $+0.145$ on test (CI 0.121--0.177); the mean over seeds is $+0.116$ and
+$+0.149$. Fusion improves on RGB by $+0.017$ on both splits (test, seed~0: $+0.021$, CI 0.013--0.028); the
+lower bound is positive for every seed (smallest 0.003). Fusion improves on keypoints by $+0.166$ on test.
+The seed SD of the keypoint model (0.003--0.009) is an order of magnitude smaller than the width of the
+clip-bootstrap intervals ($\approx$0.06): results are limited by the number of evaluation clips, not by
+training noise.
+
+\textbf{Per class, size and site.} Table~\ref{tab:perclass} gives test F1 per class and Fig.~\ref{fig:confusion}
+(Appendix~D) the confusion matrices. Both modalities confuse pick\_up with put\_down; the keypoint model additionally
+predicts exit for 227 of 1,150 enter windows (RGB: 60). Fig.~\ref{fig:actions}b shows the size effect: below
+50\,px the keypoint model reaches 0.327 on test against 0.757 for RGB, while at $\geq$200\,px the gap shrinks
+to 0.100 (0.759 vs.\ 0.859). By site (test), the gap is smallest at the bus station (0.705 vs.\ 0.829).
+
+\begin{table}[t]
+  \centering\footnotesize
+  \caption{Per-class test F1 (keypoint and fusion: mean of three seeds). Support in brackets.}
+  \label{tab:perclass}
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabular}{lccccc}
+    \toprule
+    \textbf{Class} & \textbf{Keypoint} & \textbf{RGB} & \textbf{Fusion} & \textbf{Fus.$-$RGB} \\
+    \midrule
+    pick\_up (940)  & 0.681 & 0.820 & \textbf{0.838} & $+0.018$ \\
+    put\_down (814) & 0.673 & 0.791 & \textbf{0.815} & $+0.024$ \\
+    carry (457)     & 0.632 & 0.798 & \textbf{0.817} & $+0.019$ \\
+    transfer (181)  & 0.567 & 0.698 & \textbf{0.762} & $+0.064$ \\
+    enter (1,150)   & 0.755 & \textbf{0.936} & 0.933 & $-0.003$ \\
+    exit (1,108)    & 0.746 & 0.934 & \textbf{0.935} & $+0.001$ \\
+    sit\_down (428) & 0.816 & 0.932 & \textbf{0.935} & $+0.003$ \\
+    stand\_up (385) & 0.763 & 0.914 & \textbf{0.925} & $+0.011$ \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Ablations}
+Table~\ref{tab:ablation} collects the validation ablations. Longer windows help the keypoint model
+monotonically and person-centred crops never help. Blurring heads costs the RGB model 0.026 at a matched
+four-epoch schedule (one seed per arm, so without interval), and training on 35\% of the data costs 0.037.
+Two analyses probe validity rather than accuracy. In the \emph{temporal-shortcut probe}, every time step of
+the window is filled with pose, including steps outside MEVA's annotated activity span, which in training
+are empty: the keypoint model falls from 0.724 to 0.399, and a rule that only counts posed time steps
+already reaches 0.276. In the \emph{track-shift probe} on nine validation clips, the same keypoint model is
+fed Team~1's real tracks instead of MEVA's annotated boxes.
+
+\begin{table}[t]
+  \centering\footnotesize
+  \caption{Ablations and probes on validation (macro-F1). Window study: mean\,$\pm$\,SD over 2 seeds (W32
+  base: 3). RGB rows: one seed per arm. Track shift: W32 seed~0 on the 64 windows a Team~1 track follows.}
+  \label{tab:ablation}
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabularx}{\columnwidth}{Lr}
+    \toprule
+    \textbf{Variant} & \textbf{Macro-F1} \\
+    \midrule
+    \multicolumn{2}{l}{\emph{Keypoint window and crop (10\,fps)}} \\
+    W8 (0.7\,s) / W16 (1.5\,s), full frame & 0.608\,$\pm$\,0.002 / 0.694\,$\pm$\,0.007 \\
+    W16 / W32, person crop & 0.681\,$\pm$\,0.003 / 0.712\,$\pm$\,0.000 \\
+    \textbf{W32 (3.1\,s), full frame (selected)} & \textbf{0.724\,$\pm$\,0.003} \\
+    \midrule
+    \multicolumn{2}{l}{\emph{RGB (MViTv2-S, 4 epochs)}} \\
+    No blur $\rightarrow$ head blur & 0.863 $\rightarrow$ 0.837 \\
+    35\% of training data, head blur & 0.800 [0.773, 0.815] \\
+    \midrule
+    \multicolumn{2}{l}{\emph{Validity probes (keypoint W32)}} \\
+    Pose filled outside annotated span & 0.399 \\
+    Rule: count of posed time steps & 0.276 \\
+    MEVA boxes $\rightarrow$ Team~1 tracks & 0.740 $\rightarrow$ 0.502 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{Ownership results}
+Table~\ref{tab:ownership} summarises P3's ownership evaluation. On validation the pair transformer agrees
+with MEVA's activity participants in 66.0\% of cases (rules 54.3\%, nearest person 46.9\%) and, on the
+synthetic test scenes (scored once), identifies the owner in 81.3\% of detected frames versus 63.7\% for the
+rules, finding the correct owner after a median of 0.5\,s instead of 2.1\,s. On MEVA validation hand-offs
+(96 transfers, ground-truth boxes), however, the transformer at its accuracy-optimal threshold raises 675
+hand-offs (F1 0.21) because each owner switch during contact is read as a transfer; the switch hold reduces
+this to 203 (F1 0.43 vs.\ 0.38 for the rules), at the cost of lower MEVA agreement (58.6\%).
+
+\begin{table}[t]
+  \centering\footnotesize
+  \caption{Ownership (P3; one seed each). MEVA agreement on validation; synthetic owner/state accuracy on
+  detected frames and median time to correct owner on the synthetic test scenes (200 scenes, scored once).}
+  \label{tab:ownership}
+  \setlength{\tabcolsep}{2.6pt}
+  \begin{tabular}{lcccc}
+    \toprule
+    \textbf{Model} & \textbf{MEVA agr.} & \textbf{Syn.\ owner} & \textbf{Syn.\ state} & \textbf{Time} \\
+    \midrule
+    Nearest person & 46.9 & 44.0 & 31.8 & 0.1\,s \\
+    Rules & 54.3 & 63.7 & 58.9 & 2.1\,s \\
+    Logistic regression & 59.8 & 73.9 & 63.5 & 0.6\,s \\
+    Gradient boosting & 62.4 & 79.0 & 66.7 & 0.6\,s \\
+    GRU & 61.2 & 80.0 & 69.4 & 0.5\,s \\
+    MLP & 51.6 & 74.5 & 65.3 & 0.8\,s \\
+    LSTM & 59.4 & 79.9 & 70.1 & 0.5\,s \\
+    \textbf{Pair transformer} & \textbf{66.0} & \textbf{81.3} & \textbf{70.4} & 0.5\,s \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Event detection results}\label{sec:events}
+Table~\ref{tab:events} reports the event evaluations in order of realism. On 160 synthetic validation scenes
+with all seven indicators, replacing scripted (true) ownership with rule-based or learned ownership yields
+event micro-F1 of 0.839 and 0.842 relative to the scripted reference; this isolates ownership effects with
+the engine fixed and is not a measure of real-world accuracy. On ground-truth MEVA boxes for the golden clips
+(D5) no event is found, because MEVA boxes an object only while an annotated activity involves it (at most
+23\% of the labelled interval for 9 of the 11 events), so the unattended and abandoned rules can never hold
+for 10\,s. On nine \emph{validation} clips with Team~1's tracks, both ownership models found the one
+MEVA-labelled theft (G331) and missed all six hand-offs. On the golden clips with Team~1's real tracks (D6), objects are boxed in 95--100\% of every labelled interval; rule
+ownership finds one event (G331's abandoned handbag, start error 0.1\,s) with 70 false alarms, the
+transformer none with 170. Table~\ref{tab:d6} (Appendix~D) breaks these down by indicator. Re-running both with RGB-fused evidence leaves all 71 and 170 events, and hence
+precision, recall and F1, unchanged; only the attached evidence values differ.
+
+\begin{table}[t]
+  \centering\footnotesize
+  \caption{Event detection ($\pm$2\,s start tolerance). Synthetic: micro-F1 against scripted ownership.
+  Golden: 8 held-out clips, 11 labels, each configuration run once.}
+  \label{tab:events}
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{llcccc}
+    \toprule
+    \textbf{Setting} & \textbf{Ownership} & \textbf{TP} & \textbf{FP} & \textbf{FN} & \textbf{F1} \\
+    \midrule
+    \multirow{2}{*}{Synthetic, 7 ind.} & rules & \multicolumn{3}{c}{160 scenes} & 0.839 \\
+                                         & transformer & \multicolumn{3}{c}{} & 0.842 \\
+    \midrule
+    \multirow{2}{*}{Golden, MEVA boxes} & rules & 0 & 5 & 11 & 0.000 \\
+                                         & transformer & 0 & 17 & 11 & 0.000 \\
+    \midrule
+    \multirow{2}{*}{Golden, Team~1 tracks} & rules & 1 & 70 & 10 & 0.024 \\
+                                         & transformer & 0 & 170 & 11 & 0.000 \\
+    \quad + RGB-fused evidence & either & \multicolumn{4}{c}{identical events} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{Throughput.} The behaviour stage processes a 300\,s clip (3,004 frames) at 15$\times$ real time
+with the transformer and keypoint model on four laptop CPU threads (6.7\,ms per frame), 22$\times$ with rules
+and keypoints, and 203$\times$ with rules alone. Perception dominates end-to-end cost: Team~1 reports
+3.6--3.8 frames/s for the whole pipeline on a laptop~\cite{team1report2026}. Per-person RGB scoring took
+$\approx$2.7\,s per window on a CPU and therefore needs a GPU.
+
+% =====================================================================
+\section{Analysis and Discussion}
+\textbf{Why RGB outperforms keypoints (RQ1).} The gap has two sources. First, \emph{pose quality}: below
+50\,px the keypoint model is close to unusable (0.33 on test) while RGB retains 0.76, and at $\geq$200\,px the
+gap falls to 0.10; RTMPose localises joints poorly on people a few dozen pixels tall, and missing joints are
+zeros. Second, \emph{missing context}: the largest keypoint-specific error, enter versus exit, is a
+direction-of-motion question that RGB resolves from doors and scene layout, which a mid-hip-normalised
+skeleton does not see. Head blurring, by contrast, costs RGB only 0.026: removing the face is cheap,
+removing all appearance is not. The person-size bins differ in class mix, which we did not adjust, so part of
+the size effect is compositional.
+
+\textbf{Why fusion helps, and where it does not.} Fusion helps most where the two streams err differently.
+Its largest gain is on transfer ($+0.064$ F1 over RGB on test), an interaction of two people whose
+coordinated arm motion is visible in pose while the object is small in pixels; pick\_up, put\_down and carry
+gain about 0.02. Enter and exit, where RGB is already at 0.93 and the skeleton is confused, gain nothing.
+The fixed weight also hurts one subgroup: below 50\,px fusion is 0.025 \emph{below} RGB alone, because an
+uninformative skeleton still receives half the weight. A size-dependent weight is the obvious remedy, but it
+must be chosen on validation and confirmed on new data; we did not try it after seeing test results.
+
+\textbf{Generalisation from validation to test.} RGB and fusion gain 0.013 from validation to test, while the
+keypoint model loses 0.019 ($\approx$2 seed SDs), so the privacy gap widens from 0.116 to 0.149. The keypoint
+loss is consistent with selection optimism, since window length and epoch were chosen on validation, and with
+higher cross-scene variance: on the 99 test clips outside the golden candidate list the keypoint model drops
+to 0.634 while RGB (0.848) and fusion (0.871) are stable. Transfer shows the largest keypoint drop (0.650 to
+0.567). Because four of the six test hours border a training hour, all test scores may still be mildly
+optimistic for unseen sites.
+
+\textbf{The annotation shortcut.} MEVA annotates only the activity span, and our windows were built from
+it, so in training the presence of pose itself carries timing information about the label. The
+\texttt{pad\_full} probe shows that the keypoint model uses this cue: it loses almost half its accuracy when
+pose is present throughout, as it always is in deployment. Test windows are built the same way, so the test
+score also overstates live keypoint accuracy. We did not probe the RGB windows in the same way. This is the
+main caveat on the keypoint numbers and a general warning for track-centred clip datasets.
+
+\textbf{Error propagation from perception (RQ3).} Moving from annotated boxes to real tracks removes a third
+of the keypoint model's accuracy on the windows that a track follows (0.740 to 0.502, CI of the drop
+0.070--0.369), and 46 of 110 labelled windows have no track following the actor at all; Team~1's detector
+finds 60\% of the labelled people, 34\% of those under 50\,px. Errors compound: a missed person yields no
+pose, a fragmented object track starts a new ownership episode, and a new episode can complete an
+``abandoned'' timer that the true object never satisfied.
+
+\textbf{Why learned ownership did not improve events (RQ2, RQ3).} The transformer is the best ownership
+model by every frame-level measure, yet the worst event detector on real tracks (170 false alarms). The two
+targets differ: frame-level accuracy rewards switching quickly to the currently most plausible person, while
+events are triggered by \emph{changes} of owner and by long stable states. On fragmented real tracks each
+re-identified fragment is a new candidate, and quick switches become spurious hand-offs and abandonment
+episodes. The rules, which change owner slowly, are less accurate per frame but fire less. Of the
+transformer's misses, four occur at the right moment with the wrong event type, and other errors are
+14--18\,s timing offsets, alerts on static objects in an empty room, and fragmented object tracks in crowds.
+On MEVA's own boxes, 21 of 22 false alarms are genuine interactions with objects outside the bag-only label
+scope, which is a scoping question for the operator rather than a model failure.
+
+\textbf{Why RGB fusion did not change events.} Action probabilities are attached to events as evidence but
+never gate them (Sec.~\ref{sec:engine}), so better actions cannot fix ownership-driven errors by
+construction. The fused evidence did change (e.g., put\_down support for one abandoned bag rose from 0.012 to
+0.43 on validation), but on the single golden true positive it was lower than the keypoint evidence. The
+contrast between 0.87 window-level macro-F1 and 0.024 event F1 is therefore not a contradiction: the action
+models answer ``what is this person doing in this 3-second window, given a correct track'', whereas events
+require the right object, owner, onset and duration over minutes of imperfect tracks.
+
+\textbf{Limitations.} The held-out action test was scored once as P1's independent evaluation while decision
+0010 remained Proposed; it is not formally the team's joint result. The RGB model is one run and builds its
+windows from pixel crops rather than the pose grid, so the gap mixes modality and input design; the blur and
+data-size ablations have one seed per arm and no paired interval. The event evaluation rests on 11 labels
+from one annotator, 9 of them in two hand-picked clips (recall intervals span roughly 0--0.8); a $\pm$2\,s
+tolerance penalises correct but late detections and does not score event ends, five of which are censored at
+the clip end. No whole-clip ground-truth tracks exist, so the event engine cannot be evaluated on correct
+tracks with left objects visible. The three zone indicators were verified only on synthetic scenes, the
+synthetic evaluation compares against scripted ownership rather than reality, and learned ownership was
+trained on synthetic scenes plus MEVA activities with one seed and never on real ownership labels. MEVA
+covers four US sites; Airbus environments are untested. We could not complete a fresh-installation run of
+the full pipeline from video, because perception requires Team~1's GPU environment and weights; the
+behaviour stage was verified byte for byte on Team~1's delivered tracks. The deployed application differs
+from the evaluated configuration (Sec.~\ref{sec:engine}).
+
+\textbf{Ethical considerations.} Skeletons and head blur \emph{reduce} exposure; they do not anonymise. Gait
+and body proportions can identify people, the RGB stream still sees clothing, and people the detector misses
+are not blurred at all (Team~1 measures 7.5\% of heads left visible), so outputs require access control. The
+system computes no face features, demographics or appearance attributes, and track identities are scoped to
+one video, which limits but does not prevent misuse for following individuals. Accuracy depends on person
+size and therefore on camera placement; groups more often filmed far away or seated would be served worse,
+and with 0.024 event F1 the absence of an alert must never be read as the absence of an event, nor an alert
+as an accusation: the system is a triage aid for a human reviewer. MEVA is released under CC~BY~4.0 and
+was used under its terms; pretrained weights (MViTv2-S, RTMPose, Qwen3-VL, DINOv2) are used under their
+licences, and no video, frame or weight is stored in the repository.
+
+% =====================================================================
+\section{Conclusion}
+We built and evaluated the behavioural half of a face-blind video-analytics system. For RQ1, keypoint-only
+action recognition reaches 0.704 macro-F1 on held-out MEVA test windows, 0.149 below head-blurred RGB, with
+the loss concentrated in small people and in direction-dependent classes; a frozen late fusion is best
+(0.870, $+0.017$ over RGB with every paired interval above zero), helps most on object transfer, and hurts
+slightly below 50\,px; zero-shot Qwen3-VL is not a substitute for in-domain training. For RQ2, a pair
+transformer learns ownership substantially better than rules at the frame level. For RQ3, the integrated
+pipeline runs end to end faster than real time, but event detection on real tracks is poor, limited by
+ownership switching on fragmented tracks and by event typing and timing rather than by action recognition. We
+also identified an annotation-timing shortcut that inflates keypoint accuracy on MEVA.
+
+What remains unresolved is reliable event detection. The findings point to specific next steps: more robust
+perception for small and occluded people; ownership models trained for stable, event-level targets on real
+tracks; event thresholds calibrated on a labelled validation set of events; integration of fused action
+evidence into event decisions, designed and validated before held-out use; size-aware fusion; windows not
+derived from annotation spans; and evaluation on staged footage with zone files and on Airbus cameras.
+
+% =====================================================================
+%  References (do not count towards the page limit)
+% =====================================================================
+{\small
+\bibliographystyle{plainnat}
+\bibliography{references}}
+
+% =====================================================================
+%  Appendices (do not count towards the page limit)
+% =====================================================================
+\clearpage
+\onecolumn
+\appendix
+
+\section{Contribution Statement}
+Team~2 had three members in two workstreams (actions: P1, P2; ownership: P3), each owning one systems piece.
+Perception (detection, pose, head blur, tracking, re-identification, serving) was built by Team~1 (Ward
+Hashish, Nour Sakr, Rozan Wehbe, Ahmad Zeid) and is reported in their companion report~\cite{team1report2026};
+Ahmad Zeid delivered the frozen golden-clip tracks used in Sec.~\ref{sec:events}.
+\begin{itemize}
+  \item \textbf{Hanan Zoueihed (P1, keypoint actions and event engine):} pose extraction on MEVA with
+  Team~1's estimator; the split-v2 data gate; the ST-GCN model, training code and window/crop study (three
+  seeds); the late-fusion method and its frozen weight; the four-model and paired-bootstrap comparisons; the
+  person-size, site and temporal-shortcut analyses; the track-shift probe on Team~1's tracks; the per-person
+  RGB adapter around P2's checkpoint; the seven-indicator event engine and \texttt{configs/indicators.yaml};
+  the integrated runner \texttt{behavior.run}; the synthetic event scenarios; the golden event evaluations
+  (D5, D6, RGB-fused) and their failure analysis; the held-out test protocol and its single scoring; and
+  the drafting of this report.
+  \item \textbf{Mariam Sonji (P2, appearance actions and data):} MEVA dataset split (v1 then v2 with actor fix); clip extraction; MViTv2-S fine-tuning with head blur; the blur and training-data-size ablations; the Qwen3-VL baseline with no training on balanced samples; RGB test
+  predictions; the golden event labels, labeling guide and converter.
+  \item \textbf{Tia Charaf (P3, ownership and scoring):} MEVA person--object pairs; the synthetic trajectory
+  generator; rules, nearest-person, logistic regression, gradient-boosting, MLP, GRU, LSTM and pair-transformer
+  ownership models; ownership metrics and evaluation; the switch-hold pipeline setting; the event scoring
+  command (\texttt{evaluation/team2/score.py}).
+\end{itemize}
+
+\section{AI Use Statement}
+\textbf{Hanan Zoueihed (P1).} Claude Code (Anthropic) was used throughout P1's work as a coding assistant under the my direction
+\textbf{Mariam Sonji (P2).} I used Anthropic's Claude as a coding help throughout the project, directing it and reviewing any code it has written.
+\textbf{Tia Charaf (P3).} I worked with Claude Anthropic as an assistant in coding, all under my supervision
+
+\section{Reproducing the Main Results}
+The repository README lists installation (\texttt{uv sync} with pinned \texttt{uv.lock} and
+\texttt{requirements.txt}), the data scripts, the trained weights (shared release folder with SHA-256
+checksums) and the inference command \texttt{python -m serving.pipeline.run <video>}. Team~2's numbers are
+reproduced by: \texttt{behavior.actions.train} (ST-GCN, \texttt{configs/actions/stgcn\_pose.yaml});
+\texttt{behavior.actions.val\_compare} and \texttt{test\_compare} (Tables~\ref{tab:actions}--\ref{tab:perclass},
+Fig.~\ref{fig:actions}); \texttt{behavior.actions.subset\_compare} (matched subsets);
+\texttt{evaluation.team2.p1\_test\_report} (consolidation of the single test run);
+\texttt{behavior/actions/mvit\_train.py} (P2); \texttt{behavior.ownership.train} and
+\texttt{evaluation.team2.ownership\_eval} (Table~\ref{tab:ownership}); \texttt{evaluation.team2.event\_scenarios}
+and \texttt{golden\_eval} (Table~\ref{tab:events}). A stage-by-stage guide from raw video, with a verification
+record, is \texttt{docs/results/p1-pipeline-execution-guide.md}; per-component results with commits are in
+\texttt{docs/results/}. Training and evaluation runs were logged offline with Weights \& Biases; the offline
+logs are preserved and are not required for reproduction.
+
+\section{Supplementary Results}
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=0.9\textwidth]{figures/fig_confusion.pdf}
+  \caption{Test confusion matrices (5,463 windows; row-normalised, \% of each true class; keypoint and fusion
+  for seed~0). No window was dropped or abstained. Time-reversed pairs (pick\_up/put\_down, enter/exit)
+  dominate the keypoint errors; fusion recovers most transfer windows that RGB confuses with pick\_up.}
+  \label{fig:confusion}
+\end{figure}
+
+\begin{table}[h]
+  \centering\small
+  \caption{Golden event clips per indicator: predicted events / true positives, for ownership by rules and by
+  the pair transformer, on MEVA's annotated boxes (D5) and on Team~1's tracks (D6). Eight held-out clips,
+  11 labels, $\pm$2\,s start tolerance, each configuration run once. RGB-fused evidence gives identical D6
+  rows. The zone indicators have no labels (no zone files for these cameras).}
+  \label{tab:d6}
+  \begin{tabular}{lccccc}
+    \toprule
+    & & \multicolumn{2}{c}{\textbf{D5: MEVA boxes}} & \multicolumn{2}{c}{\textbf{D6: Team 1 tracks}} \\
+    \cmidrule(lr){3-4}\cmidrule(lr){5-6}
+    \textbf{Indicator} & \textbf{Labels} & Rules & Transformer & Rules & Transformer \\
+    \midrule
+    Unattended object  & 5 & 0 / 0 & 0 / 0  & 4 / 0  & 25 / 0 \\
+    Abandoned object   & 4 & 0 / 0 & 0 / 0  & 23 / 1 & 29 / 0 \\
+    Handoff            & 1 & 5 / 0 & 16 / 0 & 16 / 0 & 78 / 0 \\
+    Taken by non-owner & 1 & 0 / 0 & 1 / 0  & 28 / 0 & 38 / 0 \\
+    \midrule
+    Total              & 11 & 5 / 0 & 17 / 0 & 71 / 1 & 170 / 0 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\end{document}

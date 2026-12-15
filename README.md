@@ -51,7 +51,7 @@ anyone**: no face recognition, no face embeddings, no demographic or appearance 
 | Members | Ward Hashish, Nour Sakr, Rozan Wehbe, Ahmad Zeid | Hanan Zoueihed, Mariam Sonji, Tia Charaf |
 | Builds | detection, head blur, tracking, re-ID, end-to-end runner, API, dashboard | action recognition, late fusion, object-to-owner linking, event engine, event scoring |
 | Code | [`perception/`](perception), [`serving/`](serving), [`evaluation/team1/`](evaluation/team1) | [`behavior/`](behavior), [`evaluation/team2/`](evaluation/team2) |
-| Report | [`reports/final-team1/`](reports/final-team1) | submitted separately (see [Documentation](#documentation)) |
+| Report | [`reports/final-team1/`](reports/final-team1) | [`reports/final-team2/`](reports/final-team2) |
 
 The teams connect only through three JSON Lines files (`tracks.jsonl`, `ownership.jsonl`,
 `events.jsonl`), defined and validated in [`contracts/`](contracts).
@@ -317,7 +317,7 @@ W32, 203× with rules alone. Perception, the dominant cost, is not included.
 | `data/` | Download scripts and split ID lists only (`splits/`: train/val/test clip lists, golden set lists) |
 | `notebooks/` | Thin Colab/Kaggle drivers that install the repo and call its modules (`team1/`, `team2/`) |
 | `docs/` | `results/` (one page per result, with commits), `decisions/` (decision log), labeling guides, scope |
-| `reports/` | LaTeX reports: `progress-checkin/`, `final-team1/` |
+| `reports/` | LaTeX reports: `progress-checkin/`, `final-team1/`, `final-team2/` |
 | `tests/` | pytest, CPU only, no downloads |
 
 ## Installation
@@ -587,7 +587,7 @@ number. Stage-by-stage guide with the verification record:
 | Project scope and team split | [project-scope.md](docs/project-scope.md), [team-split-plan.md](docs/team-split-plan.md), [decision 0001](docs/decisions/0001-pipeline-team-split.md), [decision 0007](docs/decisions/0007-team1-work-split.md) |
 | Interface between the teams | [`contracts/`](contracts), [team2-required-tracks.md](docs/integration/team2-required-tracks.md) |
 | Team 1 report | [`reports/final-team1/`](reports/final-team1) |
-| Team 2 report | submitted to the course as a separate PDF; not yet in this repository |
+| Team 2 report | [`reports/final-team2/`](reports/final-team2) (LaTeX source, vector figures, [number traceability](reports/final-team2/TRACEABILITY.md)) |
 | P1 results, design and traceability | [p1-final-results.md](docs/results/p1-final-results.md), [p1-design-keypoint-action-model.md](docs/results/p1-design-keypoint-action-model.md), [p1-traceability.md](docs/results/p1-traceability.md), [p1.0-meva-action-data.md](docs/results/p1.0-meva-action-data.md) |
 | P1 studies | [p1-thinning-study-v2.md](docs/results/p1-thinning-study-v2.md), [p1-val-comparison.md](docs/results/p1-val-comparison.md), [p1-real-data-validation.md](docs/results/p1-real-data-validation.md), [p1-golden-events.md](docs/results/p1-golden-events.md) |
 | Held-out protocol | [p1-independent-evaluation.md](docs/results/p1-independent-evaluation.md), [p1-independent-launches.md](docs/results/p1-independent-launches.md) |
@@ -604,7 +604,8 @@ number. Stage-by-stage guide with the verification record:
 Team 1 report ([`reports/final-team1/main.tex`](reports/final-team1/main.tex), *Contribution
 Statement*).
 
-**Team 2:**
+**Team 2:** full contribution statement in the Team 2 report
+([`reports/final-team2/main.tex`](reports/final-team2/main.tex), Appendix A).
 
 - **Hanan Zoueihed (P1):** pose extraction, ST-GCN, window, shortcut and person-size studies, late
   fusion, statistical evaluation, event engine, pipeline integration, synthetic/D5/D6 evaluations.
@@ -615,10 +616,11 @@ Statement*).
 
 **Use of generative AI.** Team 1's statement is in its report (*AI Use Statement*): Claude, Claude
 Code and Codex helped with research, code and editing; the team chose the methods and checked the
-results. Team 2: P1's code, analyses and documentation were written with Claude Code (Anthropic) as
-a coding assistant under P1's direction; P1 set the research questions, data and held-out protocol,
-ran the experiments and reviewed every change. Every reported number is computed by committed code
-from saved predictions or run outputs. P2's and P3's statements are in the Team 2 report.
+results. Team 2's statements, as in its report (Appendix B):
+
+- **Hanan Zoueihed (P1).** Claude Code (Anthropic) was used throughout P1's work as a coding assistant under the my direction
+- **Mariam Sonji (P2).** I used Anthropic's Claude as a coding help throughout the project, directing it and reviewing any code it has written.
+- **Tia Charaf (P3).** I worked with Claude Anthropic as an assistant in coding, all under my supervision
 
 **Development.** `make setup` installs the environment and pre-commit hooks; `make check` runs the
 linter and the tests, as CI does on every pull request.
